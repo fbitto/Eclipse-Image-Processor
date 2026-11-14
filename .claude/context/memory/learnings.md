@@ -89,3 +89,9 @@
 - Tangential source-relative encoding is an optional filter-owned combo below opacity (Standard/Expert), defaulting to Follow filter normalization. Its reference uses allowed source statistics independently of output limits. In source_relative mode, exclude global normalization_mode from its cache key/metadata; changing that unrelated setting must reuse the layer. Keep approximate preview and empirical-noise warnings explicit.
 
 - Basic six-layer starter is applied only after first direct-image heuristics via apply_basic_starter. Never apply it in apply_ui_level or reset_filter_defaults: that would overwrite mode-switch edits or omitted controls in old JSON recipes. Basic now permits FNRGF and Tangential.
+
+- DSE is a presentation-only effect: snapshot its controls in display settings, debounce with presentation_timer, and apply after colour appearance but before edge antialias/original prominences. Preview and export share normalized observed-support B3 smoothing and nearest dyadic native scale adaptation; keep old recipes off and bypass it in View Original. Photoshop uses a hideable Normal snapshot layer.
+
+- Basic starter now enables NRGF at its existing 40% opacity instead of FNRGF; FNRGF remains available but initially off. This user correction supersedes the earlier six-layer FNRGF starter note; saved recipes and later mode switches retain their settings. DSE controls are hidden in Basic and visible in Standard/Expert.
+
+- Reset Filter Settings sits beside Controls and defaults its confirmation to No. Reuse reset_filter_defaults, current-image heuristics and the Basic starter under _restoring_settings, then invalidate once. Preserve geometry/background/Appearance/export; reset shared filter normalization/statistics explicitly.

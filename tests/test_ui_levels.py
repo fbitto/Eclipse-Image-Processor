@@ -5,7 +5,7 @@ from copy import deepcopy
 import unittest
 from unittest.mock import patch
 import numpy as np
-from PySide6.QtWidgets import QApplication,QLabel
+from PySide6.QtWidgets import QApplication,QLabel,QMessageBox
 from gui.app import EclipseProcessorApp
 from gui.project_settings import capture_settings,restore_settings,validate_settings
 from gui_wait import close_window,wait_for_gui
@@ -20,6 +20,59 @@ class UILevelTests(unittest.TestCase):
         self.w.txt_r.setText('12')
 
     def tearDown(self):close_window(self.w)
+
+    def test_reset_filters_button_placement_and_cancel(self):
+        w = self.w
+        row = w.ui_level.parentWidget().layout().itemAt(1).layout()
+        self.assertEqual(row.indexOf(w.btn_reset_filters), row.indexOf(w.ui_level)+1)
+        w.sl_nafe_opacity.setValue(77)
+        before = capture_settings(w)
+        with patch('gui.app.QMessageBox.question', return_value=QMessageBox.StandardButton.No) as question:
+            w.btn_reset_filters.click()
+        self.assertEqual(capture_settings(w), before)
+        self.assertIn('Are you sure', question.call_args.args[2])
+        self.assertEqual(question.call_args.args[-1], QMessageBox.StandardButton.No)
+
+    def test_confirmed_reset_uses_mode_defaults_and_keeps_other_settings(self):
+        w = self.w
+        w.full_raw_image = w.raw_image = w.preview_image = np.ones((64,80), np.float32)
+        w.txt_x.setText('40'); w.txt_y.setText('32')
+        for level in (0, 1, 2):
+            w.ui_level.setCurrentIndex(level)
+            w.sl_nafe_opacity.setValue(77)
+            w.sec_fnrgf.chk_active.setChecked(True)
+            w.sl_dark_structure_amount.setValue(30)
+            w.sl_psb_exposure.setValue(120)
+            w.combo_normalization_mode.setCurrentIndex(1)
+            w.chk_statistics_bright.setChecked(True)
+            geometry = tuple(field.text() for field in (w.txt_x, w.txt_y, w.txt_r))
+            revision = w._preview_revision
+            with patch('gui.app.QMessageBox.question', return_value=QMessageBox.StandardButton.Yes), \
+                 patch.object(w, 'dispatch_pipeline_request_if_auto', wraps=w.dispatch_pipeline_request_if_auto), \
+                 patch.object(w, 'render_matrix_to_screen'):
+                w.btn_reset_filters.click()
+                self.assertEqual(w._preview_revision, revision+1)
+            self.assertEqual(w.sl_nafe_opacity.value(), 40)
+            self.assertEqual(w.combo_normalization_mode.currentIndex(), 0)
+            self.assertFalse(w.chk_statistics_bright.isChecked())
+            self.assertEqual(w.sec_nrgf.is_filter_active(), level == 0)
+            self.assertEqual(w.sec_fnrgf.is_filter_active(), level != 0)
+            self.assertEqual(w.sl_dark_structure_amount.value(), 30)
+            self.assertEqual(w.sl_psb_exposure.value(), 120)
+            self.assertEqual(tuple(field.text() for field in (w.txt_x,w.txt_y,w.txt_r)), geometry)
+            self.assertEqual(w.ui_level.currentIndex(), level)
+            self.assertFalse(w.auto_calculate)
+
+    def test_dse_is_hidden_only_in_basic_and_retains_settings(self):
+        w = self.w
+        w.sl_dark_structure_amount.setValue(40)
+        for level in (0, 1, 2, 0):
+            w.ui_level.setCurrentIndex(level)
+            for slider in (w.sl_dark_structure_amount, w.sl_dark_structure_layers,
+                           w.sl_dark_structure_iterations):
+                self.assertEqual(slider.parameter_row.isHidden(), level == 0)
+                self.assertEqual(slider.isHidden(), level == 0)
+            self.assertEqual(w.sl_dark_structure_amount.value(), 40)
 
     def test_layout_and_two_declared_input_types(self):
         w=self.w
@@ -134,7 +187,9 @@ class UILevelTests(unittest.TestCase):
                 w.load_image_action();wait_for_gui(w)
         self.assertEqual(w.ui_level.currentData(),'basic')
         params=w.collect_filter_parameters(w.full_raw_image.shape)
-        self.assertTrue(params['fnrgf_enabled'])
+        self.assertTrue(params['nrgf_enabled'])
+        self.assertEqual(params['nrgf_opacity'],40)
+        self.assertFalse(params['fnrgf_enabled'])
         self.assertEqual(params['fnrgf_mode'],'legacy')
         self.assertEqual(params['fnrgf_opacity'],15)
         self.assertEqual(params['fnrgf_rad'],10)
@@ -144,7 +199,7 @@ class UILevelTests(unittest.TestCase):
         self.assertEqual(params['fnrgf_seg'],64)
         for name in ('nafe','wow','tangential'):
             self.assertTrue(params[name+'_enabled'])
-        for name in ('mgn','nrgf','rhef','larson_sekanina'):
+        for name in ('mgn','fnrgf','rhef','larson_sekanina'):
             self.assertFalse(params[name+'_enabled'])
         self.assertEqual(params['tangential_encoding'],'source_relative')
         self.assertEqual(params['nafe_method'],'ael')

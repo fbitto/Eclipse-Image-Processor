@@ -2,7 +2,7 @@
 
 ## Changes
 
-- Basic starts the first directly opened image with the reviewed six-layer preset: NAFE original 40%, Reference-compatible FNRGF 15%, AEL guided WOW 10%, Source-relative Tangential 10%, and Bounded ISO04/Angular at contrast 3 and 10% each. FNRGF uses 2-native-pixel rings and an inner radius of 1 R. Experimental AEL support separation is enabled. NRGF and MGN remain available but off.
+- Basic starts the first directly opened image with the reviewed six-layer preset: NAFE original 40%, NRGF 40%, AEL guided WOW 10%, Source-relative Tangential 10%, and Bounded ISO04/Angular at contrast 3 and 10% each. FNRGF uses 2-native-pixel rings and an inner radius of 1 R. Experimental AEL support separation is enabled. FNRGF and MGN remain available but off.
 - Basic now exposes FNRGF and Tangential. Mode switches and subsequent direct image loads retain eligible filter settings; loading JSON restores its own controls rather than applying the starter.
 - Optional Revised normalization, Source-relative Tangential and per-variant Bounded ACHF contrast provide alternative display mappings. Existing recipes retain their selected mappings; absent optional controls use compatibility defaults.
 - AEL guided WOW gains optional noise reduction. NAFE preview scales its internal Gaussian widths with resolution, and offers an experimental Limb-aware response while retaining AEL original as the default method.

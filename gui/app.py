@@ -659,6 +659,17 @@ class EclipseProcessorApp(QMainWindow):
             divisor=100, formatter=None,
             tooltip='Automatic native-image scale plus exposure compensation: +1 EV doubles exposure; -1 EV halves it. Affects presented TIFF, JPEG and Photoshop layer presentation. The preview toggle changes only the viewport. Float32 working sources retain their units. Double-click to restore 0 EV.')
         self.sl_psb_exposure.valueChanged.connect(self._on_psb_exposure_changed)
+        self.sl_dark_structure_amount, _ = create_slider(
+            'Dark structures (DSE)', 0, 99, 0, psb_group, divisor=100,
+            tooltip='Selectively darken structures below a B3-smoothed background. Experimental PixInsight-style approximation. Zero bypasses it. Applies to presented preview, TIFF/JPEG and an editable Photoshop layer; original prominences are added afterward. Inspect native limbs and noise before export.')
+        self.sl_dark_structure_layers, _ = create_slider(
+            'DSE layers (native scale)', 1, 12, 8, psb_group,
+            tooltip='Number of B3 wavelet layers removed. Higher values include broader dark structures. Scale is specified at native resolution; fast preview uses the nearest dyadic scale and is approximate.')
+        self.sl_dark_structure_iterations, _ = create_slider(
+            'DSE iterations', 1, 10, 1, psb_group,
+            tooltip='Repeat masked midtones darkening with a fixed mask. Start with one iteration.')
+        for slider in (self.sl_dark_structure_amount, self.sl_dark_structure_layers, self.sl_dark_structure_iterations):
+            slider.valueChanged.connect(lambda _: self.presentation_timer.start(100))
         self.btn_psb_preview = QPushButton('Preview PSB presentation')
         self.btn_psb_preview.setCheckable(True)
         self.btn_psb_preview.setChecked(True)
@@ -842,9 +853,59 @@ class EclipseProcessorApp(QMainWindow):
         self._colour_revision += 1
         self.render_matrix_to_screen()
 
+    def reset_filter_settings(self):
+        if self.full_raw_image is not None:
+            try:
+                geometry = [float(field.text()) for field in (self.txt_x, self.txt_y, self.txt_r)]
+                if not np.isfinite(geometry).all() or geometry[2] <= 0:
+                    raise ValueError
+            except ValueError:
+                QMessageBox.warning(self, 'Reset Filter Settings',
+                                    'Enter a valid disk center and positive radius before resetting filters.')
+                return
+        mode = self.ui_level.currentText()
+        answer = QMessageBox.question(
+            self, 'Reset Filter Settings',
+            f'Are you sure you want to reset filter settings?\n\n'
+            f'This will replace filter parameters, opacities, active filters and filter '
+            f'statistics with the defaults for {mode} mode, including hidden filter controls. '
+            'Image-dependent defaults will use the current image and disk radius.\n\n'
+            'Geometry, background correction, Appearance (including DSE), and export settings '
+            'will stay unchanged. Custom filter settings will be lost unless saved.\n\n'
+            'Auto Calculate will refresh the result; in manual mode, press Calculate afterward.',
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No)
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        self._restoring_settings = True
+        try:
+            reset_filter_defaults(self, ael=True)
+            self.combo_normalization_mode.setCurrentIndex(0)
+            self.chk_statistics_lunar.setChecked(True)
+            self.chk_statistics_bright.setChecked(False)
+            self.chk_statistics_separate_ael.setChecked(False)
+            self.sl_statistics_guard.setValue(0)
+            self.sl_statistics_percentile.setValue(995)
+            self.sl_statistics_outer.setValue(15)
+            if self.full_raw_image is not None:
+                h, w = self.full_raw_image.shape[:2]
+                self.apply_recommended_parameters_to_gui(float(self.txt_r.text()), w, h)
+            if self.ui_level.currentData() == 'basic':
+                apply_basic_starter(self)
+            self.apply_ui_level(recalculate=False)
+        finally:
+            self._restoring_settings = False
+            self.presentation_timer.stop()
+        self.dispatch_pipeline_request_if_auto()
+        self.render_matrix_to_screen()
+
     def collect_display_parameters(self):
-        """Native normalization for the un-stretched composition; no GUI tone curve."""
-        settings=dict(blend=1.)
+        """Snapshot normalization and presentation-only dark-structure controls."""
+        settings=dict(blend=1., dark_structure=dict(
+            amount=self.sl_dark_structure_amount.value()/100,
+            layers=self.sl_dark_structure_layers.value(),
+            iterations=self.sl_dark_structure_iterations.value(),
+            native_shape=list(self.full_raw_image.shape) if self.full_raw_image is not None else [1, 1]))
         if self._display_reference_source is self.full_raw_image and self._display_bounds is not None:
             settings['normalization_range']=list(self._display_bounds)
         return settings
@@ -1785,6 +1846,7 @@ class EclipseProcessorApp(QMainWindow):
                 source_identity=self.full_raw_image,
                 source=source, params=params, display=display, native=native, half=half,
                 fallback=cache[2] if native else (self.processed_image if self.processed_image is not None else source),
+                show_original=self.show_original_mode,
                 has_layers=native or getattr(self,'_has_layer_result',False),
                 engine=engine_for(self.filter_worker), worker=self.filter_worker,
                 rgb=self.full_source_rgb, white=self.source_rgb_white,

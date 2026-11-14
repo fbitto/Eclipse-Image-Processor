@@ -121,7 +121,7 @@ def apply_basic_starter(window):
         from core.layer_engine import ORDER
         for name in ORDER+('achf',):
             getattr(window,'sec_'+name).chk_active.setChecked(
-                name in ('nafe','fnrgf','wow','tangential','achf'))
+                name in ('nafe','nrgf','wow','tangential','achf'))
     finally:
         window.auto_calculate=previous
         window.recalculation_timer.stop()
@@ -170,7 +170,7 @@ def validate_settings(window,settings):
     values=settings.get('controls')
     if isinstance(values,dict):
         values={k:v for k,v in values.items() if k != 'sl_achf_background'}
-    optional=set(filter_widgets(window)) | {'combo_normalization_mode','chk_statistics_separate_ael','btn_psb_preview','chk_prominences','sl_prominence_exposure','combo_background_degree','sl_warmth','sl_general_warmth','chk_reduce_green_sky','sl_green_reduction','sl_prominence_saturation','sl_prominence_contrast','sl_prominence_edge_softness'}
+    optional={'sl_dark_structure_amount','sl_dark_structure_layers','sl_dark_structure_iterations'} | set(filter_widgets(window)) | {'combo_normalization_mode','chk_statistics_separate_ael','btn_psb_preview','chk_prominences','sl_prominence_exposure','combo_background_degree','sl_warmth','sl_general_warmth','chk_reduce_green_sky','sl_green_reduction','sl_prominence_saturation','sl_prominence_contrast','sl_prominence_edge_softness'}
     if (not isinstance(values,dict) or set(values)-set(widgets) or
             set(widgets)-set(values)-optional):
         raise ValueError('Settings controls do not match this application version')
@@ -254,6 +254,9 @@ def _apply_settings(window,settings):
         window.sl_prominence_saturation.setValue(65)
         window.sl_prominence_contrast.setValue(20)
         window.sl_prominence_edge_softness.setValue(30)
+        window.sl_dark_structure_amount.setValue(0)
+        window.sl_dark_structure_layers.setValue(8)
+        window.sl_dark_structure_iterations.setValue(1)
         window.sl_warmth.setValue(0)
         window.sl_general_warmth.setValue(0)
         window.chk_reduce_green_sky.setChecked(False)

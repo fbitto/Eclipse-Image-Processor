@@ -21,6 +21,28 @@ class ProjectSettingsTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):cls.app=QApplication.instance() or QApplication([])
 
+    def test_dse_controls_round_trip_and_older_recipes_bypass(self):
+        from copy import deepcopy
+        w = EclipseProcessorApp(); w.auto_calculate = False
+        try:
+            w.sl_dark_structure_amount.setValue(40)
+            w.sl_dark_structure_layers.setValue(7)
+            w.sl_dark_structure_iterations.setValue(2)
+            saved = capture_settings(w)
+            w.sl_dark_structure_amount.setValue(0)
+            restore_settings(w, saved)
+            options = w.collect_display_parameters()['dark_structure']
+            self.assertEqual((options['amount'], options['layers'], options['iterations']), (.4, 7, 2))
+            older = deepcopy(saved)
+            for name in ('sl_dark_structure_amount', 'sl_dark_structure_layers', 'sl_dark_structure_iterations'):
+                older['controls'].pop(name)
+            restore_settings(w, older)
+            self.assertEqual(w.sl_dark_structure_amount.value(), 0)
+            self.assertEqual(w.sl_dark_structure_layers.value(), 8)
+            self.assertEqual(w.sl_dark_structure_iterations.value(), 1)
+        finally:
+            close_window(w)
+
     def test_experimental_ael_support_is_optional_and_defaults_off_in_old_recipes(self):
         from copy import deepcopy
         w=EclipseProcessorApp();w.auto_calculate=False

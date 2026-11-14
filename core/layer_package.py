@@ -97,7 +97,8 @@ def _produce_layers(worker, source, valid, params, display, rgb, colour_report, 
     from .presentation import quantize_u16
     from .presentation import psb_presentation_settings, psb_base
     if display.get('mode') != 'ael_presentation':
-        display = psb_presentation_settings(source, params.get('valid_mask'), rgb=rgb, params=params)
+        display = dict(psb_presentation_settings(source, params.get('valid_mask'), rgb=rgb, params=params),
+                       dark_structure=display.get('dark_structure', {}))
         base_colour = None
     params = {k:v for k,v in params.items() if k != 'layer_display'}
     engine=engine_for(worker)
@@ -156,6 +157,16 @@ def _produce_layers(worker, source, valid, params, display, rgb, colour_report, 
                         sampling=warmth_background if name=='reduce_green_sky' else None))
             emit(name.upper()+'_Normal',tuple(image[...,c] for c in range(3)),None,fields,mask=mask)
             combined=blend_warmth(combined,tint)
+    if display.get('dark_structure', {}).get('amount', 0.):
+        from .dark_structure import presentation_dark_structure
+        combined, _ = presentation_dark_structure(combined, valid, display)
+        dse = quantize_u16(combined)
+        planes = (dse,)*3 if dse.ndim == 2 else tuple(dse[..., c] for c in range(3))
+        emit('DARK_STRUCTURE_Normal', planes, observed_alpha,
+             dict(name='Dark structures (DSE)', filter='dark_structure', mode='Normal',
+                  opacity=1., opacity_255=255, visible=True,
+                  normalization=display['dark_structure'],
+                  role='Enhanced presentation snapshot; hide to restore underlying layers'))
     from .presentation_edges import finish_presentation, EDGE_WIDTH_NATIVE_PX
     edge=engine.edge_alpha(source,params)
     if edge is not None:
@@ -229,7 +240,8 @@ def export_layered_package(worker, source, params, display, original_path, desti
     if display.get('mode') != 'ael_presentation':
         # Before the destination checks, as always: a failure here creates no folder.
         from .presentation import psb_presentation_settings
-        display = psb_presentation_settings(source, params.get('valid_mask'), rgb=rgb, params=params)
+        display = dict(psb_presentation_settings(source, params.get('valid_mask'), rgb=rgb, params=params),
+                       dark_structure=display.get('dark_structure', {}))
         base_colour = None
     destination=Path(destination)
     if destination.exists():

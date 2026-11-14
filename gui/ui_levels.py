@@ -1,6 +1,6 @@
 """Interface levels and independent ACHF cards; numerical filter parameters stay canonical."""
 from PySide6.QtCore import QSignalBlocker
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QSlider
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QSlider
 
 from .components import CollapsibleSection, ScrollSafeComboBox
 from .filter_controls import set_control_visible
@@ -57,9 +57,13 @@ def add_ui_levels(window, header_layout):
     for title,value in [('Basic','basic'),('Standard','standard'),('Expert','expert')]:
         window.ui_level.addItem(title,value)
     window.ui_level.setCurrentIndex(0)
-    window.ui_level.setToolTip('Basic starts the first directly opened image with NAFE, FNRGF, WOW, Tangential, ISO04 and Angular; NRGF and MGN are also available. Standard shows all filters with common controls; Expert adds numerical parameters and statistical exclusions. Switching levels preserves eligible settings and does not reapply the starter. Basic disables excluded filters.')
+    window.ui_level.setToolTip('Basic starts the first directly opened image with NAFE, NRGF, WOW, Tangential, ISO04 and Angular; FNRGF and MGN are also available. Standard shows all filters with common controls; Expert adds numerical parameters and statistical exclusions. Switching levels preserves eligible settings and does not reapply the starter. Basic disables excluded filters.')
     label.setToolTip(window.ui_level.toolTip())
     row.addWidget(label);row.addWidget(window.ui_level,1)
+    window.btn_reset_filters = QPushButton('Reset Filter Settings')
+    window.btn_reset_filters.setToolTip('Restore default filter parameters, opacity and active filters after confirmation.')
+    window.btn_reset_filters.clicked.connect(window.reset_filter_settings)
+    row.addWidget(window.btn_reset_filters)
     header_layout.insertLayout(1,row)
     window.ui_level_note=QLabel()
     window.ui_level_note.setWordWrap(True)
@@ -81,6 +85,9 @@ def apply_ui_level(window, *, recalculate=True):
     from .project_settings import filter_widgets
     mode=window.ui_level.currentData()
     basic=mode=='basic';expert=mode=='expert'
+    for slider in (window.sl_dark_structure_amount, window.sl_dark_structure_layers,
+                   window.sl_dark_structure_iterations):
+        set_control_visible(slider, not basic)
     window.filter_settings_layout.parentWidget().parentWidget().setVisible(not basic)
     window.combo_normalization_mode.setVisible(not basic)
     widgets=filter_widgets(window)

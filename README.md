@@ -5,9 +5,11 @@
 
 A Python/PySide6 desktop application for enhancing solar-eclipse corona images. Preview, full-resolution verification and export share independent filter layers and Photoshop blend modes. These are visualization products, not calibrated brightness measurements.
 
+> **Preferred pipeline:** We recommend [Agentic Eclipse Library (AEL)](https://github.com/PeterWar/Agentic-Eclipse-Library), by **Pere Guerra Serra**, for eclipse calibration, stacking and coronal processing. For a desktop workflow, [CoronaHDR](https://github.com/fbitto/CoronaHDR), by Francisco Bitto, creates linear HDR masters from bracketed eclipse photographs, and Eclipse Image Processor provides further visual enhancement. This application includes adapted AEL filters, presentation and PSB export code; see [full attribution](ATTRIBUTIONS.md).
+
 ![Eclipse Image Processor in Basic mode showing a corona preview and available filters](docs/images/basic-overview.png)
 
-*Earlier Basic-mode layout with a fast, approximate preview. The current Basic starter also includes FNRGF and Tangential.*
+*Earlier Basic-mode layout with a fast, approximate preview. The current Basic starter includes NRGF and Tangential; FNRGF is available but starts off.*
 
 ![Eclipse Image Processor in Expert mode showing NAFE noise and support controls](docs/images/expert-nafe.png)
 
@@ -105,19 +107,29 @@ The first direct image load in Basic enables these six independent layers:
 | Layer | Starting settings | Opacity |
 | --- | --- | ---: |
 | NAFE | AEL original; automatic sigma, window 129 | 40% |
-| FNRGF | Reference-compatible; 2 native px rings, inner radius 1 R, outer radius 12.6 R, order 16, 64 sectors, MAD, Log spacing | 15% |
+| NRGF | AEL radial normalization; prepared default parameters | 40% |
 | WOW | AEL guided edge-aware; eight scales, Noise reduction 3 | 10% |
 | Tangential | Source-relative; gain 1, angular sigma 3° | 10% |
 | ACHF ISO 04 | Bounded signed; Detail contrast 3 | 10% |
 | ACHF Angular | Bounded signed; Detail contrast 3 | 10% |
 
-Experimental AEL support separation is enabled. NRGF and MGN remain available but off. RHEF, ISO01, adaptive ACHF and Larson–Sekanina are excluded in Basic. Basic retains simple opacity controls plus the available NAFE method, WOW noise reduction and bounded ACHF contrast controls; use Standard/Expert for further numerical adjustments.
+Experimental AEL support separation is enabled. FNRGF and MGN remain available but off. RHEF, ISO01, adaptive ACHF and Larson–Sekanina are excluded in Basic. Basic retains simple opacity controls plus the available NAFE method, WOW noise reduction and bounded ACHF contrast controls; use Standard/Expert for further numerical adjustments.
 
 The starter applies once after first-image initialization. Later direct loads preserve filter edits; changing control levels does not reapply it. Saved recipes restore their own settings, with omitted filters disabled. Disk geometry is detected for each image; Full-resolution preview remains a separate viewing choice.
 
 This preset was visually selected on one master, accepting slight background noise and a visible but acceptable limb ring. Inspect native detail and boundaries on other images. Small images may lack support for eight-scale WOW noise reduction: reduce scales in Expert or set Noise reduction to 0 if its support error appears.
 
+### Dark Structure Enhancement (DSE)
+
+In **Standard** or **Expert**, **Appearance → Dark structures (DSE)** selectively darkens features below a B3-wavelet-smoothed background. All DSE controls are hidden in Basic. Amount starts at **0** (bypass); try **0.40**, **8 layers**, and **1 iteration**. More layers include broader structures; more iterations repeat darkening with the same mask. Layer scale uses native pixels, with approximate scale adaptation in fast preview.
+
+DSE runs after colour appearance and before edge antialiasing and the separate original-prominence layer. Missing samples are excluded from smoothing. It affects preview and presented TIFF/JPEG exports; Photoshop export includes a **Dark structures (DSE)** Normal snapshot layer that can be hidden to reveal the underlying composition. View Original bypasses DSE. Review native-resolution dark edges and noise before exporting: this is a visual enhancement, not a photometric measurement.
+
+The implementation is inspired by **DarkStructureEnhance v1.1 (2009)** for PixInsight: original algorithm by **Carlos Sonnenstein (PTeam)**, JavaScript/PixInsight implementation by **Oriol Lehmkuhl (PTeam)**. The Python implementation in [`core/dark_structure.py`](core/dark_structure.py) approximates the multiscale-mask and masked-midtones approach; its mask cleanup does not reproduce PixInsight's deringing and recursive noise reduction, and numerical parity is not claimed.
+
 ### Editing and saved settings
+
+**Reset Filter Settings**, to the right of the Controls selector, asks for confirmation before restoring the selected mode's filter defaults, including hidden parameters, opacity, active filters and statistical settings. It recalculates image-dependent defaults using the current image and disk radius. Geometry, background correction, Appearance (including DSE) and export settings remain unchanged. Save custom settings first if you want to keep them.
 
 Settings JSON version 4 records the current controls. Only schema version 4 is accepted. Earlier v4 control layouts are supported: the old Advanced flag maps to Standard or Expert, and unspecified input defaults to Linear. Larson–Sekanina Gain is stored separately from opacity.
 
@@ -258,6 +270,7 @@ NRGF, guided WOW, all three AEL ACHF variants and global continuous RHEF are ver
 ### Other processing and presentation credits
 
 - **Gaussian filtering, histogram ranking, Asinh presentation** are established image-processing techniques. Their application-specific composition and controls are implemented here using NumPy and SciPy; no single new scientific authorship is claimed for these standard operations.
+- **Dark Structure Enhancement (DSE):** inspired by PixInsight's *DarkStructureEnhance v1.1*, copyright © 2009 **Carlos Sonnenstein and Oriol Lehmkuhl (PTeam)**. Credit to Sonnenstein for the original algorithm and Lehmkuhl for the JavaScript/PixInsight implementation. This application's Python approximation uses B3 multiscale mask extraction and masked midtones darkening, with different support handling and simplified mask cleanup. The original script is GPLv3; it is not bundled with this application.
 - **Tangential Detail:** credit to Laurent Voillot’s Eclipse_HDR for the angular-blur residual approach studied during implementation; the support normalization, periodic sampling, threshold and radial blend here are independently implemented.
 - **Color/Overlay compositing:** the reference layer reconstruction uses the nonseparable `SetLum` / `ClipColor` and Overlay blending conventions documented in [W3C Compositing and Blending Level 1](https://www.w3.org/TR/compositing-1/). The Photoshop JSX applies native blend modes; Adobe Photoshop is a separate product.
 

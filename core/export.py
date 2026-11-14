@@ -86,6 +86,7 @@ def export_images(source, parameters, display, file_path, original_path,
     layers_path = None
     package_display = psb_presentation_settings(source, parameters.get('valid_mask'),
         rgb=colour_rgb, params=parameters, exposure_ev=psb_exposure_ev)
+    package_display['dark_structure'] = display.get('dark_structure', {})
     presentation = None
     if layers_requested:
         # The layer package and the final image share one 16-bit presentation base (same inputs).
@@ -140,6 +141,10 @@ def export_images(source, parameters, display, file_path, original_path,
                 reduce_green_sky=reduce_green_sky, green_reduction=green_reduction, background=warmth_background,
                 valid=np.isfinite(source) & parameters.get('valid_mask',True)):
             img_norm=blend_warmth(img_norm,layer)
+    if package_display['dark_structure'].get('amount', 0.):
+        from .dark_structure import presentation_dark_structure
+        img_norm, _ = presentation_dark_structure(img_norm,
+            np.isfinite(source) & parameters.get('valid_mask', True), package_display)
     edge=engine.edge_alpha(source,parameters)
     img_norm=finish_presentation(img_norm,edge)
     if prominences is not None:

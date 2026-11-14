@@ -37,6 +37,8 @@ This guide describes the active 0.7.1 implementation. See the [documentation ind
 
 The linear input declaration is an assumption. It does not invert a transfer curve in an already stretched file. Enhanced composites are not photometric linear masters.
 
+Appearance includes an optional experimental **Dark structures (DSE)** effect, off at amount zero. `core/dark_structure.py` builds a positive B3 residual-minus-image mask and applies repeated masked midtones darkening after colour appearance and before edge antialias and original prominences. Layers use native pixels; fast preview selects the nearest dyadic scale. Missing pixels are excluded from normalized smoothing and retain zero mask. TIFF/JPEG and Photoshop merged images share the preview operation; Photoshop includes a Normal presentation snapshot layer that can be hidden to restore the underlying composition. This approximates the PixInsight DSE approach, including simplified mask cleanup rather than its proprietary deringing/noise reduction. It is a display effect; inspect dark limb response and noise at native resolution.
+
 Observed support and statistical support are distinct: missing samples cannot be reconstructed by excluding the Moon from statistics. Float export stores missing samples as zero with a separate validity mask. Native source units remain available in working float products; they are not the original file if background correction is enabled.
 
 ## Resolutions and viewing

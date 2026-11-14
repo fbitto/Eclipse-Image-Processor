@@ -170,6 +170,9 @@ def render_snapshot(job):
                 green_reduction=job.get('green_reduction',.75),
                 background=job.get('warmth_background'), native_shape=job['rgb'].shape[:2], valid=np.isfinite(source)):
             final = blend_warmth(final, layer)
+    if display.get('dark_structure', {}).get('amount', 0.) and not job.get('show_original', False):
+        from core.dark_structure import presentation_dark_structure
+        final, _ = presentation_dark_structure(final, params['valid_mask'], display)
     final = finish_presentation(final, engine.edge_alpha(source, params))
     if job.get('prominences_enabled') and job.get('original_rgb') is not None:
         from core.prominences import prominence_settings, prominence_layer

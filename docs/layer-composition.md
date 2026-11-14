@@ -31,7 +31,7 @@ Directly opening another image preserves all filter parameters, activations and 
 
 ### Basic first-load starter
 
-Basic enables NAFE original at 40%, Reference-compatible FNRGF at 15%, AEL guided WOW at 10%, Source-relative Tangential at 10%, and ISO04/Angular Bounded contrast 3 at 10% each. FNRGF uses 2-native-pixel rings, inner radius 1 R, outer radius 12.6 R, Fourier order 16 and 64 sectors. WOW uses eight scales and noise reduction 3; experimental AEL statistics separation is on. Other numerical controls retain their prepared defaults. NRGF/MGN remain available but off; RHEF, ISO01, adaptive ACHF and Larson–Sekanina remain excluded in Basic.
+Basic enables NAFE original at 40%, NRGF at 40%, AEL guided WOW at 10%, Source-relative Tangential at 10%, and ISO04/Angular Bounded contrast 3 at 10% each. FNRGF uses 2-native-pixel rings, inner radius 1 R, outer radius 12.6 R, Fourier order 16 and 64 sectors. WOW uses eight scales and noise reduction 3; experimental AEL statistics separation is on. Other numerical controls retain their prepared defaults. FNRGF/MGN remain available but off; RHEF, ISO01, adaptive ACHF and Larson–Sekanina remain excluded in Basic.
 
 This applies once after first-image heuristics, only for a direct image load in Basic. Later image loads, eligible mode switches and saved recipes retain their controls. Geometry is measured from the loaded image; no reviewed-master coordinates or source paths are installed. Native-preview selection remains a viewport choice. This recipe was visually accepted on one master, with slight noise distraction and a visible but acceptable limb ring; it is not general multi-image qualification.
 
