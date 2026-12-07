@@ -18,7 +18,7 @@ import tifffile
 
 from .cancellation import check_cancelled
 from .colour import set_luminosity
-from .warmth import colour_layers, blend_warmth
+from .warmth import colour_layer_mode, colour_layers, blend_warmth
 from .image_data import recipe_parameters, zero_missing
 from .layer_engine import engine_for, requests, opacity, LABELS
 
@@ -98,7 +98,7 @@ def _produce_layers(worker, source, valid, params, display, rgb, colour_report, 
     from .presentation import psb_presentation_settings, psb_base
     if display.get('mode') != 'ael_presentation':
         display = dict(psb_presentation_settings(source, params.get('valid_mask'), rgb=rgb, params=params),
-                       dark_structure=display.get('dark_structure', {}))
+                       dark_structure=display.get('dark_structure', {}), **({'neutral_grade': display['neutral_grade']} if 'neutral_grade' in display else {}))
         base_colour = None
     params = {k:v for k,v in params.items() if k != 'layer_display'}
     engine=engine_for(worker)
@@ -139,9 +139,14 @@ def _produce_layers(worker, source, valid, params, display, rgb, colour_report, 
              dict(filter='colour',mode='Color',opacity=1.,opacity_255=255,visible=True))
         combined=set_luminosity(color,combined)
         for name,tint in colour_layers(combined,warmth=warmth,general_warmth=general_warmth,
-                reduce_green_sky=reduce_green_sky,green_reduction=green_reduction,background=warmth_background,valid=valid):
+                reduce_green_sky=reduce_green_sky,green_reduction=green_reduction,background=warmth_background,valid=valid, neutral_grade=display.get('neutral_grade'), grade_rgb=rgb):
             image,mask = tint
-            if name == 'warmth':
+            mode = colour_layer_mode(name)
+            if mode == 'Linear Light':
+                fields = dict(name='Sky grade' if name == 'grade_sky' else 'Corona grade',
+                    filter=name,mode=mode,opacity=1.,opacity_255=255,visible=True,
+                    mask_file=name.upper()+'_MASK.tif',normalization=display['neutral_grade'])
+            elif name == 'warmth':
                 fields = dict(name='Warmth - enhanced corona',filter='warmth',mode='Normal',opacity=1.,
                       opacity_255=255,visible=True,mask_file='WARMTH_MASK.tif',amount=warmth,
                       normalization=dict(method='robust sampled sky plane; enhanced contrast and neutral-colour support',
@@ -155,8 +160,8 @@ def _produce_layers(worker, source, valid, params, display, rgb, colour_report, 
                     normalization=dict(method='global RGB warmth' if name=='general_warmth' else
                         'adjustable positive green excess above mean red/blue; supported sky only',
                         sampling=warmth_background if name=='reduce_green_sky' else None))
-            emit(name.upper()+'_Normal',tuple(image[...,c] for c in range(3)),None,fields,mask=mask)
-            combined=blend_warmth(combined,tint)
+            emit(name.upper()+'_'+mode.replace(' ', ''),tuple(image[...,c] for c in range(3)),None,fields,mask=mask)
+            combined=blend_warmth(combined,tint,name)
     if display.get('dark_structure', {}).get('amount', 0.):
         from .dark_structure import presentation_dark_structure
         combined, _ = presentation_dark_structure(combined, valid, display)
@@ -241,7 +246,7 @@ def export_layered_package(worker, source, params, display, original_path, desti
         # Before the destination checks, as always: a failure here creates no folder.
         from .presentation import psb_presentation_settings
         display = dict(psb_presentation_settings(source, params.get('valid_mask'), rgb=rgb, params=params),
-                       dark_structure=display.get('dark_structure', {}))
+                       dark_structure=display.get('dark_structure', {}), **({'neutral_grade': display['neutral_grade']} if 'neutral_grade' in display else {}))
         base_colour = None
     destination=Path(destination)
     if destination.exists():

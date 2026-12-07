@@ -138,7 +138,7 @@ class BackgroundGuiTests(unittest.TestCase):
         w.full_raw_image=self.base['full'];w.full_source_rgb=self.base['rgb']
         w.raw_image=w.preview_image=self.base['preview'];w.processed_image=w.raw_image
         w.txt_x.setText('160');w.txt_y.setText('120');w.txt_r.setText('15')
-        w.chk_calibrate_colour.setChecked(False);wait_for_gui(w)
+        w.chk_neutral_grade.setChecked(False);wait_for_gui(w)
         w.background.reset_source(self.base,None)
         w.recalculation_timer.stop();w.presentation_timer.stop()
 
@@ -168,8 +168,7 @@ class BackgroundGuiTests(unittest.TestCase):
         w.background.points = None
         w.background.invalidate(False);wait_for_gui(w)
         w.combo_input_state.setCurrentIndex(w.combo_input_state.findData('linear'))
-        w.chk_calibrate_colour.setChecked(True);wait_for_gui(w)
-        self.assertEqual(w._colour_cache[2]['method'], 'gain-only P1/P99-span neutralization')
+        self.assertEqual(w._colour_cache[2]['method'], 'none')
         with tempfile.TemporaryDirectory() as tmp:
             w.chk_export_layers.setChecked(False)
             with patch('gui.app.QFileDialog.getSaveFileName', return_value=(str(Path(tmp)/'warm.tif'), '')), \

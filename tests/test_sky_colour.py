@@ -313,6 +313,11 @@ class ColourUIAcceptance(unittest.TestCase):
         w.full_source_rgb=rgb;w.on_input_state_changed()
         for level in range(3):
             w.ui_level.setCurrentIndex(level)
+            w.chk_neutral_grade.setChecked(True)
+            self.assertTrue(w.sl_sky_temperature.isVisibleTo(w))
+            self.assertTrue(w.sl_corona_temperature.isEnabled())
+            self.assertFalse(w.chk_reduce_green_sky.isVisibleTo(w))
+            w.chk_neutral_grade.setChecked(False)
             self.assertTrue(w.sl_general_warmth.isVisibleTo(w))
             self.assertTrue(w.chk_reduce_green_sky.isVisibleTo(w))
             self.assertTrue(w.sl_general_warmth.isEnabled())
@@ -353,7 +358,7 @@ class ColourUIAcceptance(unittest.TestCase):
         w.preview_image=w.raw_image;w.processed_image=w.raw_image.copy()
         for name,value in zip(('x','y','r'),bg['geometry']):
             getattr(w,'txt_'+name).setText(str(value))
-        w.chk_calibrate_colour.setChecked(False)
+        w.chk_neutral_grade.setChecked(False)
         wait_for_gui(w)
         for zoom in (None,.5,1.):
             with patch.object(w,'_start_presentation'):
@@ -427,7 +432,7 @@ class ColourUIAcceptance(unittest.TestCase):
         w.full_source_rgb=w.original_source_rgb=rgb
         for name,value in zip(('x','y','r'),bg['geometry']):
             getattr(w,'txt_'+name).setText(str(value))
-        w.chk_calibrate_colour.setChecked(False)
+        w.chk_neutral_grade.setChecked(False)
         w.sl_background_radius.setValue(60)
         w.sl_general_warmth.setValue(35);w.sl_warmth.setValue(60)
         w.chk_reduce_green_sky.setChecked(True)
@@ -454,7 +459,7 @@ class ColourUIAcceptance(unittest.TestCase):
         w.full_raw_image=w.raw_image=w.preview_image=source
         for name,value in zip(('x','y','r'),bg['geometry']):
             getattr(w,'txt_'+name).setText(str(value))
-        w.on_input_state_changed();w.chk_calibrate_colour.setChecked(False)
+        w.on_input_state_changed();w.chk_neutral_grade.setChecked(False)
         w.sl_general_warmth.setValue(35);w.sl_warmth.setValue(40)
         w.chk_reduce_green_sky.setChecked(True)
         w.sl_prominence_exposure.setValue(200);w.sl_prominence_edge_softness.setValue(0)
@@ -479,7 +484,7 @@ class ColourUIAcceptance(unittest.TestCase):
         w.full_raw_image=w.raw_image=w.preview_image=source
         for name,value in zip(('x','y','r'),bg['geometry']):
             getattr(w,'txt_'+name).setText(str(value))
-        w.on_input_state_changed();w.chk_calibrate_colour.setChecked(False)
+        w.on_input_state_changed();w.chk_neutral_grade.setChecked(False)
         w.sl_general_warmth.setValue(35);w.chk_reduce_green_sky.setChecked(True)
         w.sl_prominence_exposure.setValue(200);w.sl_prominence_edge_softness.setValue(0)
         w.chk_prominences.setChecked(True)

@@ -239,14 +239,14 @@ class GuiInteractionTests(unittest.TestCase):
         restore_settings(w,saved)
         self.assertEqual(w.sl_larson_sekanina_str.value(),200)
 
-    def test_linear_colour_and_verification_defaults_reset_on_loading(self):
+    def test_neutral_grade_and_verification_defaults_reset_on_loading(self):
         from pathlib import Path
         import tempfile
         from unittest.mock import patch
         import tifffile
         w = self.window
         self.assertEqual(w.combo_input_state.currentData(), "linear")
-        self.assertTrue(w.chk_calibrate_colour.isChecked())
+        self.assertTrue(w.chk_neutral_grade.isChecked())
         self.assertFalse(w.chk_verify_preview.isChecked())
         w.auto_calculate = False
         yy, xx = np.mgrid[:80, :100]
@@ -257,6 +257,7 @@ class GuiInteractionTests(unittest.TestCase):
                 path = Path(tmp)/f"{name}.tif"
                 tifffile.imwrite(path, image, photometric="rgb" if image.ndim == 3 else "minisblack")
                 w.combo_input_state.setCurrentIndex(w.combo_input_state.findData('nonlinear'))
+                w.chk_neutral_grade.setChecked(False)
                 w.chk_verify_preview.setChecked(True)
                 with patch("gui.app.QFileDialog.getOpenFileName", return_value=(str(path), "")):
                     w.load_image_action();wait_for_gui(w)
@@ -269,63 +270,15 @@ class GuiInteractionTests(unittest.TestCase):
                 self.assertEqual(header.indexOf(w.lbl_input_linearity), header.indexOf(w.combo_input_state)+1)
                 self.assertFalse(w.combo_input_state.isHidden())
                 self.assertFalse(w.chk_verify_preview.isChecked())
-                self.assertEqual(w.chk_calibrate_colour.isChecked(), image.ndim == 3)
-                self.assertEqual(w.chk_calibrate_colour.isEnabled(), image.ndim == 3)
+                self.assertEqual(w.chk_neutral_grade.isChecked(), image.ndim == 3)
+                self.assertEqual(w.chk_neutral_grade.isEnabled(), image.ndim == 3)
                 np.testing.assert_array_equal(w.full_source_rgb, image if image.ndim == 3 else None)
-                if name == 'rgb_hdr':
-                    self.assertIsNone(w.source_rgb_white)
-                    balanced, _, report = w._colour_cache
-                    self.assertTrue(np.isfinite(balanced).all())
-                    self.assertIn('shared observed maximum',report['white_source'])
-                    self.assertTrue(w.chk_calibrate_colour.isChecked())
-
-    def test_colour_calibration_requires_declared_linear_rgb_and_is_reversible(self):
-        self.assertFalse(self.window.chk_calibrate_colour.isEnabled())
-        t = np.linspace(.01, .9, 64*64).reshape(64, 64)
-        rgb = np.stack([.1+.6*t, .05+.3*t, .025+.15*t], axis=-1).astype(np.float32)
-        self.window.full_source_rgb = rgb
-        self.window.combo_input_state.setCurrentIndex(self.window.combo_input_state.findData('nonlinear'))
-        self.window.on_input_state_changed()
-        self.assertFalse(self.window.chk_calibrate_colour.isEnabled())
-        self.window.combo_input_state.setCurrentIndex(self.window.combo_input_state.findData('linear'))
-        self.assertTrue(self.window.chk_calibrate_colour.isEnabled())
-        from core.colour import neutralize_tse, set_luminosity
-        with patch("gui.app.neutralize_tse", wraps=neutralize_tse) as calibrate, patch("gui.app.set_luminosity", wraps=set_luminosity) as colorize:
-            self.window.chk_calibrate_colour.setChecked(True)
-            self.window.render_matrix_to_screen();wait_for_gui(self.window)
-            self.assertEqual(calibrate.call_count,1)
-            self.assertEqual(self.window.last_preview_presentation.ndim,3)
-            self.window.show_original_mode = True
-            self.window.render_matrix_to_screen();wait_for_gui(self.window)
-            self.window.show_original_mode = False
-            self.assertEqual(calibrate.call_count,1)
-            self.assertGreaterEqual(colorize.call_count,2)
-            self.assertEqual(self.window.last_preview_presentation.shape,(64,64,3))
-        calibrated, _, report = self.window._colour_cache
-        self.assertIn("gain-only", report["method"])
-        np.testing.assert_allclose(calibrated[..., 0], calibrated[..., 1], atol=1e-6)
-        original, _, original_report = self.window._colour_cache
-        np.testing.assert_array_equal(original, calibrated)
-        self.assertIn("gain-only", original_report["method"])
-        self.window.combo_input_state.setCurrentIndex(self.window.combo_input_state.findData('nonlinear'))
-        self.assertFalse(self.window.chk_calibrate_colour.isChecked())
-        wait_for_gui(self.window)
-        restored, _, report = self.window._colour_cache
-        np.testing.assert_array_equal(restored, rgb)
-        self.assertEqual(report["method"], "none")
-
-    def test_calibration_row_whitespace_toggles_once_per_click(self):
-        self.window.full_source_rgb = np.repeat(np.linspace(.01,.9,64*64,dtype=np.float32).reshape(64,64,1),3,axis=-1)
-        self.window.combo_input_state.setCurrentIndex(self.window.combo_input_state.findData('linear'))
-        self.window.on_input_state_changed()
-        checkbox = self.window.chk_calibrate_colour
-        checkbox.setChecked(False)
-        checkbox.resize(350, 30)
-        self.assertTrue(checkbox.isEnabled())
-        point = QPoint(checkbox.width()-3, checkbox.height()//2)
-        for expected in (True, False, True):
-            QTest.mouseClick(checkbox, Qt.MouseButton.LeftButton, pos=point)
-            self.assertEqual(checkbox.isChecked(), expected)
+                if image.ndim == 3:
+                    self.assertEqual(w.collect_display_parameters()['neutral_grade'],
+                                     dict(corona_temperature=0.,sky_temperature=0.,sky_level=1.))
+                else:
+                    self.assertNotIn('neutral_grade', w.collect_display_parameters())
+        self.assertFalse(hasattr(w, 'chk_calibrate_colour'))
 
     def test_invalid_recipe_does_not_leave_pipeline_busy(self):
         from unittest.mock import patch
@@ -676,7 +629,7 @@ class GuiInteractionTests(unittest.TestCase):
         w.chk_advanced.setChecked(False)
         self.assertEqual(before, parameter_signature(w.collect_filter_parameters((64, 64))))
         self.assertTrue(w.chk_advanced.isHidden())
-        self.assertIs(w.chk_calibrate_colour.parentWidget(),w.appearance_layout.parentWidget())
+        self.assertIs(w.chk_neutral_grade.parentWidget(),w.appearance_layout.parentWidget())
 
     def test_basic_wow_noise_updates_every_scale_and_advanced_values_survive(self):
         w = self.window

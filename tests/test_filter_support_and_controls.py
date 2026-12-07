@@ -159,6 +159,7 @@ class ControlAndVerificationTests(unittest.TestCase):
 
     def test_verification_preview_reuses_native_result_for_actual_rgb_export(self):
         w=self.window
+        w.chk_neutral_grade.setChecked(False)
         w.chk_verify_preview.setChecked(True)
         full=w.full_raw_image;w.full_source_rgb=np.stack([full*.9,full,full*1.2],axis=-1)
         w.raw_image=cv2.resize(full,(48,40),interpolation=cv2.INTER_AREA);w.preview_image=w.raw_image;w.processed_image=w.raw_image.copy()
@@ -198,16 +199,17 @@ class ControlAndVerificationTests(unittest.TestCase):
         w.on_processing_finished(np.zeros(w.full_raw_image.shape,np.float32))
         self.assertIsNone(w._full_cache)
 
-    def test_failed_colour_neutralization_is_reported_and_disabled_in_verification(self):
+    def test_missing_grade_reference_reports_failure_and_renders_in_verification(self):
         w=self.window;full=w.full_raw_image
         w.chk_verify_preview.setChecked(True)
-        w.chk_calibrate_colour.setChecked(False)
+        w.chk_neutral_grade.setChecked(False)
         w.full_source_rgb=np.repeat(full[...,None],3,axis=-1)
+        w.background.points=[(1,1)]
         w._full_cache=(full,parameter_signature(w.collect_filter_parameters(full.shape)),full.copy(),w._preview_revision)
         w.combo_input_state.setCurrentIndex(w.combo_input_state.findData('linear'))
-        w.chk_calibrate_colour.setChecked(True);wait_for_gui(w)
-        self.assertFalse(w.chk_calibrate_colour.isChecked())
-        self.assertIn('neutralization disabled',w.status_label.text())
+        w.chk_neutral_grade.setChecked(True);wait_for_gui(w)
+        self.assertTrue(w.chk_neutral_grade.isChecked())
+        self.assertIn('Neutral color grade unavailable',w.status_label.text())
         self.assertTrue(np.isfinite(w.last_preview_presentation).all())
 
     def test_achf_background_one_and_zero_gain_are_exact_identity(self):

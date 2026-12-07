@@ -252,7 +252,7 @@ class NativeZoomTests(unittest.TestCase):
         from core.presentation_edges import finish_presentation
         w=self.w;source=w.full_raw_image
         w.full_source_rgb=source[...,None]*np.array([.7,1.,.4],np.float32)
-        w.chk_calibrate_colour.setChecked(False);w.on_input_state_changed();wait_for_gui(w)
+        w.chk_neutral_grade.setChecked(False);w.on_input_state_changed();wait_for_gui(w)
         w.set_preview_zoom(1);self.complete_native()
         display=w.collect_display_parameters()
         base=(to_u16(normalized_base(source,composition_settings(display))).astype(float)/65535).astype(np.float32)

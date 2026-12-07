@@ -18,7 +18,7 @@ from core.layer_engine import LayerEngine, requests
 from core.pipeline import apply_filter, execute_pipeline, prepare_parameters
 from core.export import export_images
 from gui.app import EclipseProcessorApp
-from gui.project_settings import capture_settings, restore_settings
+from gui.project_settings import capture_settings, reset_filter_defaults, restore_settings
 
 
 def corona():
@@ -225,6 +225,11 @@ class NRGFTests(unittest.TestCase):
         self.assertEqual([r[0] for r in requests(p)],['nrgf','fnrgf'])
         np.testing.assert_array_equal(engine.layer(worker,self.image,p,'nrgf')['image'],layer['image'])
         self.assertTrue(np.isfinite(engine.render(worker,self.image,p,{})).all())
+        anchored_params=dict(p,nrgf_partial_annuli='chain_anchored')
+        self.assertIsNone(engine.layer(worker,self.image,anchored_params,'nrgf',calculate=False))
+        anchored=engine.layer(worker,self.image,anchored_params,'nrgf')
+        self.assertEqual(anchored['mapping']['partial_annuli'],'chain_anchored')
+        self.assertIsNone(engine.layer(worker,self.image,p,'nrgf',calculate=False))
 
     def test_native_width_scaling_and_tiff_jpeg_package_parity(self):
         prepared=prepare_parameters(self.p,(160,192),(80,96),(80,96))
@@ -280,7 +285,7 @@ class NRGFGuiTests(unittest.TestCase):
             self.assertLess(layout.indexOf(w.sec_nrgf),layout.indexOf(w.sec_fnrgf))
             self.assertFalse(w.sec_nrgf.is_filter_active())
             self.assertEqual(w.sl_nrgf_opacity.value(),40)
-            self.assertEqual(w.combo_nrgf_partial_annuli.currentData(),'chain')
+            self.assertEqual(w.combo_nrgf_partial_annuli.currentData(),'chain_anchored')
             self.assertFalse(hasattr(w,'sl_nrgf_str'))
             self.assertEqual(w.sec_nrgf.content_layout.indexOf(w.sl_nrgf_opacity.parameter_row),0)
             old=capture_settings(w)
@@ -302,6 +307,12 @@ class NRGFGuiTests(unittest.TestCase):
             legacy['controls'].pop('combo_nrgf_partial_annuli')
             restore_settings(w,legacy)
             self.assertEqual(w.combo_nrgf_partial_annuli.currentData(),'chain')
+            explicit_legacy=capture_settings(w)
+            w.combo_nrgf_partial_annuli.setCurrentIndex(1)
+            restore_settings(w,explicit_legacy)
+            self.assertEqual(w.combo_nrgf_partial_annuli.currentData(),'chain')
+            reset_filter_defaults(w)
+            self.assertEqual(w.combo_nrgf_partial_annuli.currentData(),'chain_anchored')
             restore_settings(w,old)
             self.assertFalse(w.sec_nrgf.is_filter_active())
             self.assertEqual(w.sl_nrgf_opacity.value(),40)

@@ -123,7 +123,7 @@ def render_snapshot(job):
     if rgb is not None:
         if colour_cache is None:
             report = dict(method='none')
-            if job['calibrate']:
+            if job.get('calibrate', False):
                 try:
                     rgb, report = job['neutralize'](rgb, job['white'])
                 except ValueError as error:
@@ -163,13 +163,23 @@ def render_snapshot(job):
                 final=resize_observed(final,(source.shape[1],source.shape[0]))
         if rgb is not None:
             final=job['set_luminosity'](colour_display(rgb,source,composition_settings(display)),final)
-    if rgb is not None:
+    grade_error = None
+    grade = display.get('neutral_grade')
+    if rgb is not None and not (job.get('show_original') and grade is not None):
         from core.warmth import colour_layers, blend_warmth
-        for _, layer in colour_layers(final, warmth=job.get('warmth',0.),
+        try:
+            layers = colour_layers(final, warmth=job.get('warmth',0.),
                 general_warmth=job.get('general_warmth',0.), reduce_green_sky=job.get('reduce_green_sky',False),
                 green_reduction=job.get('green_reduction',.75),
-                background=job.get('warmth_background'), native_shape=job['rgb'].shape[:2], valid=np.isfinite(source)):
-            final = blend_warmth(final, layer)
+                background=job.get('warmth_background'), native_shape=job['rgb'].shape[:2], valid=np.isfinite(source),
+                neutral_grade=grade, grade_rgb=rgb)
+        except ValueError as error:
+            if grade is None:
+                raise
+            grade_error = str(error)
+            layers = []
+        for name, layer in layers:
+            final = blend_warmth(final, layer, name)
     if display.get('dark_structure', {}).get('amount', 0.) and not job.get('show_original', False):
         from core.dark_structure import presentation_dark_structure
         final, _ = presentation_dark_structure(final, params['valid_mask'], display)
@@ -203,4 +213,4 @@ def render_snapshot(job):
         final = (np.stack([resize_observed(final[...,c],size) for c in range(3)],axis=-1)
                  if final.ndim == 3 else resize_observed(final,size))
     pixels = display_pixels(final)
-    return final, pixels, colour_cache, preview_cache, colour_error, native_pixels, psb_settings
+    return final, pixels, colour_cache, preview_cache, colour_error, native_pixels, psb_settings, grade_error

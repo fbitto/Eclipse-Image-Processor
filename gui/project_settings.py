@@ -134,6 +134,13 @@ def _normalized_settings(window,settings):
     result=deepcopy(settings)
     values=result.get('controls',{})
     if not isinstance(values,dict):return result
+    for name, old_limit in (('sl_background_radius', 300), ('sl_background_grid', 40)):
+        record = values.get(name)
+        if isinstance(record, dict) and type(record.get('value')) is int:
+            limit = getattr(window, name).maximum()
+            if limit < record['value'] <= old_limit:
+                record['value'] = limit
+    values.pop('chk_calibrate_colour', None)
     old=values.get('combo_input_state')
     if isinstance(old,dict):
         mapping={(0,'Input: linearity unspecified'):'linear',(1,'Input: linear'):'linear',
@@ -171,6 +178,7 @@ def validate_settings(window,settings):
     if isinstance(values,dict):
         values={k:v for k,v in values.items() if k != 'sl_achf_background'}
     optional={'sl_dark_structure_amount','sl_dark_structure_layers','sl_dark_structure_iterations'} | set(filter_widgets(window)) | {'combo_normalization_mode','chk_statistics_separate_ael','btn_psb_preview','chk_prominences','sl_prominence_exposure','combo_background_degree','sl_warmth','sl_general_warmth','chk_reduce_green_sky','sl_green_reduction','sl_prominence_saturation','sl_prominence_contrast','sl_prominence_edge_softness'}
+    optional.update(('chk_neutral_grade', 'sl_corona_temperature', 'sl_sky_temperature', 'sl_sky_level'))
     if (not isinstance(values,dict) or set(values)-set(widgets) or
             set(widgets)-set(values)-optional):
         raise ValueError('Settings controls do not match this application version')
@@ -244,6 +252,8 @@ def _apply_settings(window,settings):
     window.auto_calculate=False
     try:
         reset_filter_defaults(window,ael=False)
+        if 'combo_nrgf_partial_annuli' not in values:
+            window.combo_nrgf_partial_annuli.setCurrentIndex(0)
         window.combo_background_degree.setCurrentIndex(0)
         window.btn_psb_preview.setChecked(True)
         window.chk_statistics_separate_ael.setChecked(False)
@@ -258,6 +268,10 @@ def _apply_settings(window,settings):
         window.sl_dark_structure_layers.setValue(8)
         window.sl_dark_structure_iterations.setValue(1)
         window.sl_warmth.setValue(0)
+        window.chk_neutral_grade.setChecked(True)
+        window.sl_corona_temperature.setValue(0)
+        window.sl_sky_temperature.setValue(0)
+        window.sl_sky_level.setValue(100)
         window.sl_general_warmth.setValue(0)
         window.chk_reduce_green_sky.setChecked(False)
         window.sl_green_reduction.setValue(75)

@@ -79,15 +79,23 @@ def add_ui_levels(window, header_layout):
     apply_ui_level(window)
 
 
+def update_dse_visibility(window):
+    if not hasattr(window, 'ui_level'):
+        return
+    available = window.ui_level.currentData() != 'basic'
+    set_control_visible(window.sl_dark_structure_amount, available)
+    show_details = available and window.sl_dark_structure_amount.value() > 0
+    for slider in (window.sl_dark_structure_layers, window.sl_dark_structure_iterations):
+        set_control_visible(slider, show_details)
+
+
 def apply_ui_level(window, *, recalculate=True):
     """Batch Basic restrictions, then request at most one numerical update."""
     if not hasattr(window,'ui_level'):return
     from .project_settings import filter_widgets
     mode=window.ui_level.currentData()
     basic=mode=='basic';expert=mode=='expert'
-    for slider in (window.sl_dark_structure_amount, window.sl_dark_structure_layers,
-                   window.sl_dark_structure_iterations):
-        set_control_visible(slider, not basic)
+    update_dse_visibility(window)
     window.filter_settings_layout.parentWidget().parentWidget().setVisible(not basic)
     window.combo_normalization_mode.setVisible(not basic)
     widgets=filter_widgets(window)

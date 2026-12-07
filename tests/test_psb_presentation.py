@@ -121,7 +121,7 @@ class PSBPresentationGuiTests(unittest.TestCase):
             source=np.linspace(1,1000,40*48,dtype=np.float32).reshape(40,48)
             w.full_raw_image=w.raw_image=w.preview_image=source
             w.full_source_rgb=source[...,None]*np.array([.6,1.,.9])
-            w.chk_calibrate_colour.setChecked(False)
+            w.chk_neutral_grade.setChecked(False)
             w.txt_x.setText('24');w.txt_y.setText('20');w.txt_r.setText('4')
             w.sec_mgn.chk_active.setChecked(True)
             params=w.collect_filter_parameters(source.shape)

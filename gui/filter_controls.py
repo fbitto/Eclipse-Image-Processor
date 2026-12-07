@@ -81,8 +81,9 @@ def add_controls(window):
     window.combo_nrgf_partial_annuli = ScrollSafeComboBox()
     window.combo_nrgf_partial_annuli.addItem('Legacy shared-angle chain', 'chain')
     window.combo_nrgf_partial_annuli.addItem('Anchored shared-angle chain (EIP)', 'chain_anchored')
+    window.combo_nrgf_partial_annuli.setCurrentIndex(1)
     window.combo_nrgf_partial_annuli.setAccessibleName('NRGF partial-annulus algorithm')
-    window.combo_nrgf_partial_annuli.setToolTip('Opt-in EIP variant: reference profile and spread corrections to the first annulus with all 360 observed angular sectors. Without a complete annulus, retain legacy chaining. Uses only the loaded linear HDR and statistical mask; no missing samples are filled. Retained when hidden.')
+    window.combo_nrgf_partial_annuli.setToolTip('New projects anchor profile and spread corrections to the first annulus with all 360 observed angular sectors. Runs without a complete annulus use legacy chaining. Older recipes without this setting reopen in Legacy mode.')
     window.combo_nrgf_partial_annuli.currentIndexChanged.connect(lambda _: window.on_filter_slider_released(window.sec_nrgf))
     window.sec_nrgf.content_layout.addWidget(window.combo_nrgf_partial_annuli)
     for family, specs in CONTROLS.items():

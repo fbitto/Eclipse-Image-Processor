@@ -5,11 +5,13 @@ from typing import Optional, Tuple
 
 import cv2
 import numpy as np
-from PySide6.QtCore import QThread, QTimer, Signal, Qt, QSignalBlocker
+from PySide6.QtCore import QThread, QTime, QTimer, Signal, Qt, QSignalBlocker
 from PySide6.QtGui import QCloseEvent, QIcon
 from PySide6.QtWidgets import (
+    QApplication,
     QButtonGroup,
     QCheckBox,
+    QDialog,
     QFileDialog,
     QFrame,
     QHBoxLayout,
@@ -18,9 +20,11 @@ from PySide6.QtWidgets import (
     QStyledItemDelegate,
     QMainWindow,
     QMessageBox,
+    QPlainTextEdit,
     QPushButton,
     QProgressBar,
     QScrollArea,
+    QSizePolicy,
     QSlider,
     QVBoxLayout,
     QWidget,
@@ -35,14 +39,14 @@ from gui.background_tasks import TaskThread, load_source, render_snapshot
 from gui.export_worker import ExportThread
 from gui.image_view import ImageView
 from gui.background_controls import BackgroundExtraction
-from core.colour import neutralize_tse, set_luminosity
+from core.colour import set_luminosity
 from core.result_cache import parameter_signature
 from core.export_paths import export_paths, protect_source, available_export_path
 from core.project_settings import MissingSourceImage, read_settings, write_settings
 from gui.project_settings import capture_settings, restore_settings, validate_settings, initialize_filter_defaults, reset_filter_defaults, apply_basic_starter
 from gui.filter_controls import add_controls, collect_controls, add_advanced_mode, add_achf_variants, collect_achf_variants, add_layer_opacities
-from gui.ui_levels import build_achf_cards, add_ui_levels, apply_ui_level
-from gui.components import BUTTON_STYLE, CHECKBOX_STYLE, CollapsibleSection, FullRowCheckBox, InWindowTooltips, ScrollSafeComboBox
+from gui.ui_levels import build_achf_cards, add_ui_levels, apply_ui_level, update_dse_visibility
+from gui.components import BUTTON_STYLE, CHECKBOX_STYLE, CollapsibleSection, InWindowTooltips, ScrollSafeComboBox, StatusLabel
 from gui.factories import (
     create_filter_group,
     create_slider,
@@ -75,7 +79,6 @@ class EclipseProcessorApp(QMainWindow):
         self.source_path: Optional[str] = None
         self.full_source_rgb: Optional[np.ndarray] = None
         self.original_source_rgb: Optional[np.ndarray] = None
-        self.source_rgb_white = 1.
         self._display_reference_source = None
         self._display_bounds = None
         self._colour_cache = None
@@ -204,10 +207,31 @@ class EclipseProcessorApp(QMainWindow):
         top_header_layout.setContentsMargins(10, 8, 10, 8)
         top_header_layout.setSpacing(6)
 
-        self.status_label = QLabel(f"Status: Ready ({CPU_CORES} CPU cores available)")
+        self.status_label = StatusLabel()
         self.status_label.setToolTip("Processing, pending changes and export status. Ready means the latest requested preview has completed.")
         self.status_label.setStyleSheet("color: #9cdcfe; font-weight: bold; font-size: 11px;")
-        top_header_layout.addWidget(self.status_label)
+        self.status_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.btn_copy_status = QPushButton("Copy")
+        self.btn_copy_status.setAccessibleName("Copy status message")
+        self.btn_copy_status.setToolTip("Copy the full status message to the clipboard.")
+        self.btn_copy_status.clicked.connect(lambda: QApplication.clipboard().setText(self.status_label.text()))
+        self.status_log_window = QDialog(self)
+        self.status_log_window.setWindowTitle("Status Log")
+        self.status_log_window.resize(720, 400)
+        self.status_log = QPlainTextEdit()
+        self.status_log.setReadOnly(True)
+        self.status_log.setMaximumBlockCount(1000)
+        QVBoxLayout(self.status_log_window).addWidget(self.status_log)
+        self.status_label.text_changed.connect(self._append_status_log)
+        self.status_label.setText(f"Status: Ready ({CPU_CORES} CPU cores available)")
+        self.btn_status_log = QPushButton("Log")
+        self.btn_status_log.setToolTip("Open the status message history for this session.")
+        self.btn_status_log.clicked.connect(self._show_status_log)
+        status_row = QHBoxLayout()
+        status_row.addWidget(self.status_label, 1)
+        status_row.addWidget(self.btn_copy_status)
+        status_row.addWidget(self.btn_status_log)
+        top_header_layout.addLayout(status_row)
 
         btn_row = QHBoxLayout()
         self.btn_load = QPushButton("Open Image / Settings")
@@ -281,35 +305,9 @@ class EclipseProcessorApp(QMainWindow):
         self.preparation_layout.insertWidget(0,input_label)
         self.preparation_layout.insertWidget(1,self.combo_input_state)
         self.preparation_layout.insertWidget(2,self.lbl_input_linearity)
-        self.appearance_layout.insertWidget(1,self.chk_calibrate_colour)
-        self.sl_warmth, _ = create_slider('Corona warmth', 0, 100, 0, self.appearance_layout,
-            tooltip='Add warmth to enhanced corona and streamers above the General warmth baseline, while protecting sampled sky color. Zero adds no extra tint. Requires RGB and at least six usable sky patches spread across the image; review Background Gradient samples even when equalization is off. Exported layers have an editable mask. Original prominences keep their own color controls.')
-        self.appearance_layout.removeWidget(self.sl_warmth.parameter_row)
-        self.appearance_layout.insertWidget(2,self.sl_warmth.parameter_row)
-        self.sl_warmth.setEnabled(False)
-        self.sl_warmth.valueChanged.connect(lambda _: self.render_matrix_to_screen())
-        self.sl_general_warmth, _ = create_slider('General warmth', 0, 100, 0, self.appearance_layout,
-            tooltip='Warm sky and corona together. Corona warmth adds extra tint above this baseline. Zero bypasses the adjustment. Requires RGB, but no sky fit. Original prominences keep their own color controls.')
-        self.appearance_layout.removeWidget(self.sl_general_warmth.parameter_row)
-        self.appearance_layout.insertWidget(2,self.sl_general_warmth.parameter_row)
-        self.sl_general_warmth.setEnabled(False)
-        self.sl_general_warmth.valueChanged.connect(lambda _: self.render_matrix_to_screen())
-        self.chk_reduce_green_sky = QCheckBox('Reduce green sky')
-        self.chk_reduce_green_sky.setStyleSheet(CHECKBOX_STYLE)
-        self.chk_reduce_green_sky.setToolTip('Conservatively reduce excess green only in sampled sky, protecting corona and original prominences. Requires a supported sky fit; review Background Gradient samples. Off by default.')
-        self.chk_reduce_green_sky.setEnabled(False)
-        self.chk_reduce_green_sky.toggled.connect(self._on_green_sky_changed)
-        self.appearance_layout.insertWidget(4,self.chk_reduce_green_sky)
-        self.sl_green_reduction, _ = create_slider('Green reduction (%)', 0, 100, 75, self.appearance_layout,
-            tooltip='Strength of green suppression in supported sky. Zero bypasses it; 100% removes the measured green excess above the red/blue average where the sky mask is fully active. The soft mask blends the correction and luminance is retained. Default 75%.')
-        self.appearance_layout.removeWidget(self.sl_green_reduction.parameter_row)
-        self.appearance_layout.insertWidget(5,self.sl_green_reduction.parameter_row)
-        self.sl_green_reduction.setEnabled(False)
-        self.sl_green_reduction.valueChanged.connect(lambda _: self.render_matrix_to_screen())
         add_advanced_mode(self, top_header_layout)
         self.chk_advanced.toggled.connect(self._update_prominence_mode)
         self._update_prominence_mode()
-        self.appearance_layout.insertWidget(6,self.lbl_colour_hint)
         self.sl_wow_scales.valueChanged.connect(lambda _: self.update_wow_controls())
         self.update_wow_controls()
         add_ui_levels(self,top_header_layout)
@@ -648,6 +646,41 @@ class EclipseProcessorApp(QMainWindow):
         sharpening_group.addWidget(self.sec_achf)
         add_controls(self)
 
+    def _build_color_grade_controls(self):
+        self.chk_neutral_grade = QCheckBox('Neutral color grade')
+        self.chk_neutral_grade.setToolTip('On by default for RGB images. Use the existing Background Gradient sky samples and the inner corona to set a neutral baseline. The grade applies to RGB presentation and export.')
+        self.appearance_layout.addWidget(self.chk_neutral_grade)
+        self.sl_corona_temperature, _ = create_slider('Corona temperature', -100, 100, 0,
+            self.appearance_layout, tooltip='Cool to warm. Zero uses the neutral corona reference.')
+        self.sl_sky_temperature, _ = create_slider('Sky temperature', -100, 100, 0,
+            self.appearance_layout, tooltip='Blue to sunset gold. Zero uses the neutral sampled sky.')
+        self.sl_sky_level, _ = create_slider('Sky level (%)', 60, 140, 100,
+            self.appearance_layout, tooltip='Scale the estimated sky brightness. 100% retains the baseline level.')
+        self.chk_neutral_grade.setEnabled(False)
+        self.chk_neutral_grade.setChecked(True)
+        for slider in (self.sl_corona_temperature, self.sl_sky_temperature, self.sl_sky_level):
+            slider.valueChanged.connect(lambda _: self.presentation_timer.start(100))
+        self.chk_neutral_grade.toggled.connect(self._on_neutral_grade_changed)
+        self.sl_general_warmth, _ = create_slider('General warmth', 0, 100, 0, self.appearance_layout,
+            tooltip='Warm sky and corona together. Corona warmth adds extra tint above this baseline. Zero bypasses the adjustment. Requires RGB, but no sky fit. Original prominences keep their own color controls.')
+        self.sl_general_warmth.setEnabled(False)
+        self.sl_general_warmth.valueChanged.connect(lambda _: self.render_matrix_to_screen())
+        self.sl_warmth, _ = create_slider('Corona warmth', 0, 100, 0, self.appearance_layout,
+            tooltip='Add warmth to enhanced corona and streamers above the General warmth baseline, while protecting sampled sky color. Zero adds no extra tint. Requires RGB and at least six usable sky patches spread across the image; review Background Gradient samples even when equalization is off. Exported layers have an editable mask. Original prominences keep their own color controls.')
+        self.sl_warmth.setEnabled(False)
+        self.sl_warmth.valueChanged.connect(lambda _: self.render_matrix_to_screen())
+        self.chk_reduce_green_sky = QCheckBox('Reduce green sky')
+        self.chk_reduce_green_sky.setStyleSheet(CHECKBOX_STYLE)
+        self.chk_reduce_green_sky.setToolTip('Conservatively reduce excess green only in sampled sky, protecting corona and original prominences. Requires a supported sky fit; review Background Gradient samples. Off by default.')
+        self.chk_reduce_green_sky.setEnabled(False)
+        self.chk_reduce_green_sky.toggled.connect(self._on_green_sky_changed)
+        self.appearance_layout.addWidget(self.chk_reduce_green_sky)
+        self.sl_green_reduction, _ = create_slider('Green reduction (%)', 0, 100, 75, self.appearance_layout,
+            tooltip='Strength of green suppression in supported sky. Zero bypasses it; 100% removes the measured green excess above the red/blue average where the sky mask is fully active. The soft mask blends the correction and luminance is retained. Default 75%.')
+        self.sl_green_reduction.setEnabled(False)
+        self.sl_green_reduction.valueChanged.connect(lambda _: self.render_matrix_to_screen())
+        self._on_neutral_grade_changed()
+
     def _build_presentation_section(self, layout: QVBoxLayout):
         """Build the shared PSB/JPEG presentation controls above export options."""
         psb_group = create_filter_group('APPEARANCE', layout)
@@ -659,6 +692,7 @@ class EclipseProcessorApp(QMainWindow):
             divisor=100, formatter=None,
             tooltip='Automatic native-image scale plus exposure compensation: +1 EV doubles exposure; -1 EV halves it. Affects presented TIFF, JPEG and Photoshop layer presentation. The preview toggle changes only the viewport. Float32 working sources retain their units. Double-click to restore 0 EV.')
         self.sl_psb_exposure.valueChanged.connect(self._on_psb_exposure_changed)
+        self._build_color_grade_controls()
         self.sl_dark_structure_amount, _ = create_slider(
             'Dark structures (DSE)', 0, 99, 0, psb_group, divisor=100,
             tooltip='Selectively darken structures below a B3-smoothed background. Experimental PixInsight-style approximation. Zero bypasses it. Applies to presented preview, TIFF/JPEG and an editable Photoshop layer; original prominences are added afterward. Inspect native limbs and noise before export.')
@@ -670,17 +704,8 @@ class EclipseProcessorApp(QMainWindow):
             tooltip='Repeat masked midtones darkening with a fixed mask. Start with one iteration.')
         for slider in (self.sl_dark_structure_amount, self.sl_dark_structure_layers, self.sl_dark_structure_iterations):
             slider.valueChanged.connect(lambda _: self.presentation_timer.start(100))
-        self.btn_psb_preview = QPushButton('Preview PSB presentation')
-        self.btn_psb_preview.setCheckable(True)
-        self.btn_psb_preview.setChecked(True)
-        self.btn_psb_preview.setToolTip('Show the Photoshop presentation (default). Turn off to inspect the un-stretched working composition in the viewport. Exports remain presented RGB. Native verification matches the exported presentation; fast view is approximate. The optional Color Correction group is rendered only in Photoshop.')
-        self.btn_psb_preview.toggled.connect(self.render_matrix_to_screen)
-        psb_group.addWidget(self.btn_psb_preview)
-        self.lbl_psb_presentation = QLabel('Auto scale + exposure compensation · Asinh 10')
-        self.lbl_psb_presentation.setWordWrap(True)
-        self.lbl_psb_presentation.setToolTip('Automatic presentation scale estimated from the 99.5th percentile of positive native luminance outside 1.2 reference disk radii. Shared across preview resolutions and export; Exposure adjusts brightness above this scale.')
-        psb_group.addWidget(self.lbl_psb_presentation)
-        self.chk_prominences = QCheckBox('Export original prominences and chromosphere')
+        self.sl_dark_structure_amount.valueChanged.connect(lambda _: update_dse_visibility(self))
+        self.chk_prominences = QCheckBox('Original prominences and chromosphere')
         self.chk_prominences.setEnabled(False)
         self.chk_prominences.setToolTip('Use the originally loaded RGB, before background extraction, color calibration, Warmth and filters. Adjust its display with Prominences (EV), saturation and Expert prominence contrast. Save a separate dark TIFF and mask; add an editable masked layer when Photoshop layers are exported. Requires RGB. Review the automatic red-excess mask.')
         psb_group.addWidget(self.chk_prominences)
@@ -724,6 +749,16 @@ class EclipseProcessorApp(QMainWindow):
         self.sl_prominence_exposure.valueChanged.connect(self._on_prominence_changed)
         self.prominence_view.currentIndexChanged.connect(self._on_prominence_changed)
         self._on_prominence_changed()
+        self.btn_psb_preview = QPushButton('Preview PSB presentation')
+        self.btn_psb_preview.setCheckable(True)
+        self.btn_psb_preview.setChecked(True)
+        self.btn_psb_preview.setToolTip('Show the Photoshop presentation (default). Turn off to inspect the un-stretched working composition in the viewport. Exports remain presented RGB. Native verification matches the exported presentation; fast view is approximate. The optional Color Correction group is rendered only in Photoshop.')
+        self.btn_psb_preview.toggled.connect(self.render_matrix_to_screen)
+        psb_group.addWidget(self.btn_psb_preview)
+        self.lbl_psb_presentation = QLabel('Auto scale + exposure compensation · Asinh 10')
+        self.lbl_psb_presentation.setWordWrap(True)
+        self.lbl_psb_presentation.setToolTip('Automatic presentation scale estimated from the 99.5th percentile of positive native luminance outside 1.2 reference disk radii. Shared across preview resolutions and export; Exposure adjusts brightness above this scale.')
+        psb_group.addWidget(self.lbl_psb_presentation)
         layout.addSpacing(8)
         layout=create_filter_group('EXPORT',layout)
 
@@ -787,17 +822,8 @@ class EclipseProcessorApp(QMainWindow):
         self.combo_input_state.addItem('Linear','linear')
         self.combo_input_state.addItem('Non-linear (stretched)','nonlinear')
         self.combo_input_state.setCurrentIndex(self.combo_input_state.findData("linear"))
-        self.combo_input_state.setToolTip('Declare Linear or Non-linear (stretched). The default is Linear; there is no automatic detection. Color calibration and background equalization require Linear. This setting does not undo stretching.')
-        self.chk_calibrate_colour = FullRowCheckBox("Calibrate color")
-        self.chk_calibrate_colour.setToolTip("Requires linear RGB. Assumes neutral channel spans: balances P99 minus P1 using gains only, without subtracting backgrounds. A common highlight scale preserves channel ratios. This is not photometric or ICC calibration. Applies to fast preview, verification and export. Preserves the original sources.")
-        self.chk_calibrate_colour.setEnabled(False)
-        self.chk_calibrate_colour.setChecked(True)
-        self.chk_calibrate_colour.toggled.connect(self.on_colour_changed)
+        self.combo_input_state.setToolTip('Declare Linear or Non-linear (stretched). The default is Linear; there is no automatic detection. Background equalization requires Linear. This setting does not undo stretching.')
         self.combo_input_state.currentIndexChanged.connect(self.on_input_state_changed)
-        self.lbl_colour_hint = QLabel("Color calibration requires an RGB image.")
-        self.lbl_colour_hint.setToolTip("Color calibration is available only for RGB input explicitly declared linear. Native-image calibration is shared by fast preview, verification and export; it does not change numerical luminance filters.")
-        self.lbl_colour_hint.setWordWrap(True)
-        self.lbl_colour_hint.setStyleSheet("color: #aaaaaa; font-size: 10px;")
         self.btn_export = QPushButton("Export Final Image")
         self.btn_export.setToolTip("Save full-resolution RGB16 TIFF and JPEG using the PSB presentation, plus float32 working sources and validity in a companion folder. The viewport preview toggle does not change these products. Optional Color Correction remains Photoshop-only.")
         self.btn_export.clicked.connect(self.export_image_action)
@@ -812,6 +838,26 @@ class EclipseProcessorApp(QMainWindow):
         self.export_progress.hide()
         layout.addWidget(self.export_progress)
 
+    def _append_status_log(self, message):
+        timestamp = QTime.currentTime().toString("HH:mm:ss")
+        self.status_log.appendPlainText(f"[{timestamp}] {message}")
+
+    def _show_status_log(self):
+        self.status_log_window.show()
+        self.status_log_window.raise_()
+        self.status_log_window.activateWindow()
+
+    def _on_neutral_grade_changed(self, *_):
+        active = self.chk_neutral_grade.isChecked()
+        for widget in (self.sl_general_warmth.parameter_row, self.sl_warmth.parameter_row,
+                       self.chk_reduce_green_sky, self.sl_green_reduction.parameter_row):
+            widget.setVisible(not active)
+        for slider in (self.sl_corona_temperature, self.sl_sky_temperature, self.sl_sky_level):
+            slider.parameter_row.setVisible(active)
+            slider.setEnabled(self.full_source_rgb is not None)
+        if self.full_raw_image is not None:
+            self.render_matrix_to_screen()
+
     def _on_green_sky_changed(self, *_):
         self.sl_green_reduction.setEnabled(self.full_source_rgb is not None and self.chk_reduce_green_sky.isChecked())
         self.render_matrix_to_screen()
@@ -823,11 +869,11 @@ class EclipseProcessorApp(QMainWindow):
             'Linear input (user declaration).' if state == 'linear' else 'Non-linear (stretched) input.')
         self.lbl_input_linearity.setToolTip(warning or 'Explicit input type declaration; no automatic detection. This does not undo a previous stretch.')
         self.lbl_input_linearity.setVisible(bool(warning))
-        allowed = self.full_source_rgb is not None and self.combo_input_state.currentData() == "linear"
         self.chk_background.setEnabled(self.full_raw_image is not None and state == 'linear')
         if state != 'linear' and self.chk_background.isChecked():
             self.chk_background.setChecked(False)
-        self.chk_calibrate_colour.setEnabled(allowed)
+        self.chk_neutral_grade.setEnabled(self.full_source_rgb is not None)
+        self._on_neutral_grade_changed()
         self.sl_warmth.setEnabled(self.full_source_rgb is not None)
         self.sl_general_warmth.setEnabled(self.full_source_rgb is not None)
         self.chk_reduce_green_sky.setEnabled(self.full_source_rgb is not None)
@@ -836,12 +882,6 @@ class EclipseProcessorApp(QMainWindow):
         if self.original_source_rgb is None:
             self.chk_prominences.setChecked(False)
         self._on_prominence_changed()
-        self.lbl_colour_hint.setText(
-            "Color calibration requires an RGB image." if self.full_source_rgb is None else
-            "Color calibration is shown in preview and export." if allowed else
-            "Select Linear input to enable color calibration.")
-        if not allowed:
-            self.chk_calibrate_colour.setChecked(False)
 
     def apply_ui_level(self, *, recalculate=True):
         apply_ui_level(self,recalculate=recalculate)
@@ -906,6 +946,9 @@ class EclipseProcessorApp(QMainWindow):
             layers=self.sl_dark_structure_layers.value(),
             iterations=self.sl_dark_structure_iterations.value(),
             native_shape=list(self.full_raw_image.shape) if self.full_raw_image is not None else [1, 1]))
+        if self.chk_neutral_grade.isChecked() and self.full_source_rgb is not None:
+            settings['neutral_grade'] = dict(corona_temperature=self.sl_corona_temperature.value()/100,
+                sky_temperature=self.sl_sky_temperature.value()/100, sky_level=self.sl_sky_level.value()/100)
         if self._display_reference_source is self.full_raw_image and self._display_bounds is not None:
             settings['normalization_range']=list(self._display_bounds)
         return settings
@@ -1599,30 +1642,33 @@ class EclipseProcessorApp(QMainWindow):
             self._display_bounds=loaded['display_bounds']
             self.full_source_rgb = loaded['rgb']
             self.original_source_rgb = loaded['rgb']
-            self.source_rgb_white = loaded['white']
             self._colour_cache = None
             self._preview_colour_cache = None
             self._preview_ready_status = None
             self._presentation_cache.clear()
             # Restore the requested defaults without rendering the previous image
             # or scheduling a worker until the new source and geometry are ready.
-            for control in (() if project is not None else (self.combo_input_state, self.chk_calibrate_colour, self.chk_verify_preview)):
+            for control in (() if project is not None else (self.combo_input_state, self.chk_verify_preview)):
                 blocked = control.blockSignals(True)
                 if control is self.combo_input_state:
                     control.setCurrentIndex(control.findData("linear"))
                 else:
-                    control.setChecked(loaded['rgb'] is not None if control is self.chk_calibrate_colour else False)
+                    control.setChecked(False)
                 control.blockSignals(blocked)
             self._input_linearity_warning = ('Input type is a user declaration; no automatic detection. '
                                              'Choose Non-linear (stretched) if a stretch was already applied.')
             if project is None:
+                with QSignalBlocker(self.chk_neutral_grade):
+                    self.chk_neutral_grade.setChecked(loaded['rgb'] is not None)
+                self.sl_corona_temperature.setValue(0)
+                self.sl_sky_temperature.setValue(0)
+                self.sl_sky_level.setValue(100)
                 with QSignalBlocker(self.sl_warmth), QSignalBlocker(self.sl_general_warmth), QSignalBlocker(self.chk_reduce_green_sky), QSignalBlocker(self.sl_green_reduction), QSignalBlocker(self.sl_prominence_saturation):
                     self.sl_warmth.setValue(0)
                     self.sl_general_warmth.setValue(0)
                     self.chk_reduce_green_sky.setChecked(False)
                     self.sl_green_reduction.setValue(75)
                     self.sl_prominence_saturation.setValue(65)
-            self.on_input_state_changed()
             self.combo_input_state.setVisible(True)
             self.source_path = file_path
             self._full_cache = None
@@ -1643,6 +1689,7 @@ class EclipseProcessorApp(QMainWindow):
                 with QSignalBlocker(getattr(self,'txt_'+key)):
                     getattr(self,'txt_'+key).setText(project['geometry'][key] if project is not None else str(value))
 
+            self.on_input_state_changed()
             if project is None:
                 self._on_geometry_changed()
                 self.trigger_circle_redraw()
@@ -1683,6 +1730,7 @@ class EclipseProcessorApp(QMainWindow):
         if not file_path.lower().endswith('.json'):
             file_path+='.json'
         try:
+            self.background.ensure_grade_samples()
             parameters=self.collect_filter_parameters(self.full_raw_image.shape[:2])
             destination=write_settings(file_path,self.source_path,capture_settings(self),
                                        parameters,self.collect_display_parameters())
@@ -1749,7 +1797,6 @@ class EclipseProcessorApp(QMainWindow):
                 reduce_green_sky=self.chk_reduce_green_sky.isChecked(),
                 green_reduction=self.sl_green_reduction.value()/100,
                 warmth_background=self.background.warmth_parameters(),
-                calibrate_colour=self.chk_calibrate_colour.isChecked(), white=self.source_rgb_white,
                 export_layers=self.chk_export_layers.isChecked(), layers_format=self.combo_layers_format.currentData(),
                 color_correction=self.chk_color_correction.isEnabled() and self.chk_color_correction.isChecked(),
                 psb_exposure_ev=self.sl_psb_exposure.value()/100 if hasattr(self,'sl_psb_exposure') else 0.,
@@ -1849,7 +1896,7 @@ class EclipseProcessorApp(QMainWindow):
                 show_original=self.show_original_mode,
                 has_layers=native or getattr(self,'_has_layer_result',False),
                 engine=engine_for(self.filter_worker), worker=self.filter_worker,
-                rgb=self.full_source_rgb, white=self.source_rgb_white,
+                rgb=self.full_source_rgb,
                 original_rgb=self.original_source_rgb,
                 prominences_enabled=self.chk_prominences.isChecked() and not self.show_original_mode,
                 prominence_exposure_ev=self.sl_prominence_exposure.value()/100,
@@ -1862,9 +1909,8 @@ class EclipseProcessorApp(QMainWindow):
                 green_reduction=self.sl_green_reduction.value()/100,
                 warmth_background=self.background.warmth_parameters(),
                 prominence_view=self.prominence_view.currentData(),
-                calibrate=self.chk_calibrate_colour.isChecked(),
                 colour_cache=self._colour_cache, preview_cache=self._preview_colour_cache,
-                neutralize=neutralize_tse, set_luminosity=set_luminosity,
+                set_luminosity=set_luminosity,
                 psb_preview=self.btn_psb_preview.isChecked(), psb_exposure_ev=self.sl_psb_exposure.value()/100,
                 presentation_cache=self._presentation_cache,
                 psb_params=(self.collect_filter_parameters(self.full_raw_image.shape,include_mask=False)
@@ -1940,22 +1986,25 @@ class EclipseProcessorApp(QMainWindow):
                 self.status_label.setText(f'Status: Presentation failed — {thread.error}')
                 self.image_label.set_pending(True,'Native rendering failed · see status')
             else:
-                final, pixels, self._colour_cache, self._preview_colour_cache, colour_error, native_pixels, psb_settings = thread.result
+                final, pixels, self._colour_cache, self._preview_colour_cache, colour_error, native_pixels, psb_settings, grade_error = thread.result
                 self.last_preview_presentation = final
                 if psb_settings is not None:
                     pending = ' · filters pending calculation' if psb_settings.get('pending_filters') else ''
                     self.lbl_psb_presentation.setText(f"Auto scale: {psb_settings['automatic_scale']:.5g} · Exposure: {psb_settings['exposure_ev']:+.2f} EV\nPSB preview{pending} · Color Correction excluded")
                 else:
                     self.lbl_psb_presentation.setText(f'Auto scale + {self.sl_psb_exposure.value()/100:+.2f} EV · Asinh 10')
-                if colour_error:
-                    with QSignalBlocker(self.chk_calibrate_colour):
-                        self.chk_calibrate_colour.setChecked(False)
-                    self.status_label.setText(f'Status: Colour neutralization disabled — {colour_error}')
+                if grade_error:
+                    message = f'Status: Neutral color grade unavailable — {grade_error}'
+                    self.status_label.setText(message)
+                    self.status_label.setToolTip(message)
+                elif self.status_label.text().startswith('Status: Neutral color grade unavailable'):
+                    self.status_label.setText(job.get('ready_status') or 'Status: Preview ready')
+                    self.status_label.setToolTip(self.status_label.text())
                 if native_pixels is not None:
                     self._native_display_revision=self._presentation_revision
                     self._native_filter_revision=self._preview_revision
                 self._install_display_pixels(pixels,native_pixels)
-                if (not colour_error and job.get('ready_status') is not None
+                if (not colour_error and not grade_error and job.get('ready_status') is not None
                         and not self.is_processing and self._export_thread is None
                         and not self.recalculation_timer.isActive() and not self.has_pending_request
                         and not self.presentation_timer.isActive()

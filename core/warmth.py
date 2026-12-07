@@ -144,27 +144,41 @@ def _corona_layer(a, amount, model):
     return target, alpha
 
 
-def blend_warmth(rgb, layer):
-    """Normal composite using exactly the RGB16 and alpha16 exported as a layer."""
+def colour_layer_mode(name):
+    return 'Linear Light' if name in ('grade_sky', 'grade_corona') else 'Normal'
+
+
+def blend_warmth(rgb, layer, name=None):
+    """Composite the same RGB16 and alpha16 pixels used by the layer export."""
     if layer is None:
         return rgb
+    from .layer_export import linear_light
     target,mask = layer
+    signed = colour_layer_mode(name) == 'Linear Light'
     result = np.empty(np.shape(rgb), np.float64)
     for first,last in row_strips(result.shape[0]):
         check_cancelled()
         alpha = mask[first:last,:,None].astype(float)/65535.
-        result[first:last] = rgb[first:last]*(1.-alpha) + target[first:last].astype(float)/65535.*alpha
+        block = rgb[first:last]
+        color = target[first:last].astype(float)/65535.
+        if signed:
+            result[first:last] = linear_light(block, color, alpha, 1.)
+        else:
+            result[first:last] = block*(1.-alpha) + color*alpha
     return result
 
 
 def colour_layers(rgb, general_warmth=0., warmth=0., reduce_green_sky=False,
-                  background=None, *, native_shape=None, valid=None, green_reduction=.75):
+                  background=None, *, native_shape=None, valid=None, green_reduction=.75, neutral_grade=None, grade_rgb=None):
     """Ordered RGB16/alpha16 display layers; masks come from the untinted input.
 
     General warmth establishes the whole-image baseline; corona warmth adds
     enhanced coronal excess. A configurable fraction of green excess above mean(R,B) is
     suppressed only in supported sky. Original prominences are composed later.
     """
+    if neutral_grade is not None:
+        from .neutral_grade import grade_layers
+        return grade_layers(rgb, grade_rgb, neutral_grade, background, native_shape=native_shape, valid=valid)
     for amount in (general_warmth, warmth):
         if not np.isfinite(amount) or not 0 <= amount <= 1:
             raise ValueError('Warmth must be between 0 and 1')

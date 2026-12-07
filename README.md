@@ -15,37 +15,101 @@ A Python/PySide6 desktop application for enhancing solar-eclipse corona images. 
 
 *Expert mode with NAFE enabled and its noise and support controls expanded. Fast preview is approximate; export calculates at native resolution.*
 
-## Install and launch
+## Run from a terminal
 
-Use **Python 3.14 or later**, with the dependencies available for your platform. From the project directory:
+Run the block for your operating system from the folder where you want to put the source. The commands use **uv** to select Python 3.14 and install the dependencies declared inside `main.py`. The first run may download Python and packages. If you already have the source and uv, change to your existing project folder and run only `uv run --python 3.14 main.py`. [uv script guide](https://docs.astral.sh/uv/guides/scripts/)
 
-```bash
-python3 -m venv .venv
-source .venv/bin/activate
-python -m pip install -r requirements.txt
-python main.py
-```
+### Windows (PowerShell)
 
-On Windows, use `python` to create the environment and activate it with `.venv\Scripts\Activate.ps1`. For a macOS app or DMG, see [build instructions](docs/build-macos.md). Local builds are not a notarized public release. Rebuild an existing app/DMG to include source changes; restarting an older packaged application does not update it.
-
-Windows PowerShell, without activating the environment:
+Run this block in PowerShell. It uses WinGet to install Git and uv if either command is missing.
 
 ```powershell
-python -m venv .venv
-.venv\Scripts\python.exe -m pip install -r requirements.txt
-.venv\Scripts\python.exe main.py
+& {
+    $ErrorActionPreference = 'Stop'
+    if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
+        winget install --id Git.Git --exact
+        if ($LASTEXITCODE -ne 0) { throw 'Git installation failed.' }
+    }
+    if (-not (Get-Command uv -ErrorAction SilentlyContinue)) {
+        winget install --id astral-sh.uv --exact
+        if ($LASTEXITCODE -ne 0) { throw 'uv installation failed.' }
+    }
+    $env:Path += ';' + [Environment]::GetEnvironmentVariable('Path', 'Machine') +
+        ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
+    git clone https://github.com/fbitto/Eclipse-Image-Processor.git
+    if ($LASTEXITCODE -ne 0) { throw 'Clone failed. If you already have the source, open that folder and run uv there.' }
+    Set-Location .\Eclipse-Image-Processor
+    uv run --python 3.14 main.py
+}
 ```
 
-Dependencies: PySide6 (GUI), NumPy/SciPy (numerical processing), OpenCV/Pillow (image handling), Astropy/xisf (astronomical input), tifffile (TIFF), watroo 0.0.4 (WOW), and psd-tools 1.26.0 (PSB). Install the listed requirements; the PSB writer relies on the specified low-level API. Keep `requirements.txt` and the inline metadata in `main.py` synchronized.
+This route does not need `Activate.ps1` or a change to PowerShell's execution policy. If WinGet is unavailable, choose another Windows installation method from the [uv installation guide](https://docs.astral.sh/uv/getting-started/installation/).
+
+### macOS (Terminal)
+
+Use Terminal in your Mac’s native architecture. This block downloads the source archive and installs uv if needed:
+
+```bash
+if ! command -v uv >/dev/null 2>&1; then
+  curl -LsSf https://astral.sh/uv/install.sh | env UV_INSTALL_DIR="$HOME/.local/bin" sh
+  export PATH="$HOME/.local/bin:$PATH"
+fi
+
+(
+  set -e
+  if [ -e Eclipse-Image-Processor-main ] || [ -L Eclipse-Image-Processor-main ]; then
+    printf '%s\n' 'The source folder already exists. Open it and run uv there.'
+    exit 1
+  fi
+  archive="$(mktemp -t eclipse-image-processor)"
+  trap 'rm -f "$archive"' EXIT
+  curl -fL https://github.com/fbitto/Eclipse-Image-Processor/archive/refs/heads/main.zip -o "$archive"
+  ditto -x -k "$archive" .
+  cd Eclipse-Image-Processor-main
+  uv run --python 3.14 main.py
+)
+```
+
+Use the [macOS build instructions](docs/build-macos.md) when you need an `.app` or DMG.
+
+### Linux (desktop terminal)
+
+Open a terminal in a graphical desktop session. The PySide6 wheels require **glibc 2.34 or newer on x86-64** or **glibc 2.39 or newer on ARM64**. You can check your system with `getconf GNU_LIBC_VERSION`. These wheels target glibc-based distributions. [PySide6 wheel files](https://pypi.org/project/PySide6/6.11.2/#files)
+
+On **Ubuntu or Debian**, run this block to install the desktop dependencies and launch the app:
+
+```bash
+(
+  set -e
+  sudo apt update
+  sudo apt install git curl libgl1 libegl1 libx11-xcb1 libxcb-cursor0 \
+    libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-render-util0 \
+    libxcb-xkb1 libxkbcommon-x11-0
+
+  if ! command -v uv >/dev/null 2>&1; then
+    curl -LsSf https://astral.sh/uv/install.sh | env UV_INSTALL_DIR="$HOME/.local/bin" sh
+    export PATH="$HOME/.local/bin:$PATH"
+  fi
+
+  git clone https://github.com/fbitto/Eclipse-Image-Processor.git
+  cd Eclipse-Image-Processor
+  uv run --python 3.14 main.py
+)
+```
+
+On other distributions, replace the `apt` commands with the equivalent packages from your system package manager. If Qt reports that it found the `xcb` plugin but could not load it, run `QT_DEBUG_PLUGINS=1 uv run --python 3.14 main.py` from the project folder to identify the missing library. [Qt for Linux runtime requirements](https://doc.qt.io/qt-6/linux-requirements.html)
+
+The app's dependency lists are in `main.py` and `requirements.txt`. Keep them synchronized. The PSB writer relies on the pinned psd-tools version.
 
 ## Build a standalone application
 
-Build on the target operating system; PyInstaller does not cross-compile these packages. Install the build dependencies in the same environment as the runtime dependencies.
+Build on the target operating system. PyInstaller does not cross-compile these packages. The source-launch commands above use a separate uv script environment. The build commands below create a local `.venv` and install the runtime and build dependencies into it.
 
 **macOS (Terminal):**
 
 ```bash
-.venv/bin/python -m pip install -r requirements.txt -r requirements-build.txt
+uv venv --python 3.14 .venv
+uv pip install --python .venv/bin/python -r requirements.txt -r requirements-build.txt
 .venv/bin/python scripts/build_macos.py --dmg
 ```
 
@@ -54,8 +118,9 @@ Output: `dist/Eclipse Image Processor.app` and `.dmg`. Omit `--dmg` for just the
 **Windows (PowerShell):**
 
 ```powershell
-.venv\Scripts\python.exe -m pip install -r requirements.txt -r requirements-build.txt
-.venv\Scripts\python.exe scripts/build_windows.py
+uv venv --python 3.14 .venv
+uv pip install --python .\.venv\Scripts\python.exe -r requirements.txt -r requirements-build.txt
+.\.venv\Scripts\python.exe scripts/build_windows.py
 ```
 
 Output: `dist\Eclipse Image Processor\Eclipse Image Processor.exe`. Distribute the **whole application folder**, including `_internal`. The build embeds `assets/Eclipse_Image_Processor.ico` and version metadata; Qt uses that ICO for the window/taskbar and the matching PNG for the notification-area icon. See [Windows build details](docs/build-windows.md).
@@ -66,7 +131,7 @@ The menu-bar/notification-area icon appears when the desktop supports a system t
 
 1. **Open Image / Settings:** use the button or drag a single TIFF, FITS, XISF, PNG, JPEG, BMP or settings JSON onto the app. Dropping a file when an image is open asks for confirmation before replacing it; **No** is the default. TIFF input must be a single-page mono or RGB(A) image; multi-page/volume layouts are rejected. Images must be at least 4 × 4 pixels. Under **Preparation**, declare **Input type** as **Linear** or **Non-linear (stretched)**. Linear is the default; there is no automatic detection. Prefer original linear data. This declaration does not undo stretching.
 2. **Check disk geometry:** inspect the red circle and adjust Center X, Center Y and Radius in original-image pixels. Use **Auto-detect Lunar Disk** or Ctrl-click / Command-click to move the center. A missing-data boundary can be larger than the physical Moon. The adjacent **Disk overlay** button shows or hides the red circle and cross without recalculating the image; both are visible when opening an image.
-3. **Choose Controls and Appearance:** the selector near the status area offers Basic (the default), Standard and Expert. Basic limits filters and controls; entering it disables excluded filters without clearing their numeric settings. In **Appearance**, adjust **Exposure (EV)**, optionally enable **Calibrate color** for linear RGB, then adjust **General warmth**, followed by **Corona warmth**. Both start at zero. The presentation preview starts enabled; double-click Exposure to restore 0 EV.
+3. **Choose Controls and Appearance:** the selector near the status area offers Basic (the default), Standard and Expert. Basic limits filters and controls; entering it disables excluded filters without clearing their numeric settings. Start with **Exposure (EV)**, then use **Neutral color grade** directly below it for RGB. Corona and sky temperatures start centered. Double-click Exposure to restore 0 EV.
 4. **Activate and adjust layers:** expand a filter section to edit its controls, and check **Active** to include it. Expanding the section alone does not activate it. Use **Opacity** to mix its layer with the composition; changes recompose cached layers after a short pause. Larson–Sekanina additionally exposes **Gain**, which scales its signed detail before Linear Light clipping.
 5. **Choose ACHF variants:** each variant has a separate card with its own **Active** checkbox and opacity. Several can be active together. Basic offers ISO 04 and Angular; Standard and Expert also offer Adaptive and ISO 01.
 6. **Inspect detail:** use **Fit**, **50%**, **100%** or **200%** above the image. See the viewing instructions below.
@@ -74,17 +139,19 @@ The menu-bar/notification-area icon appears when the desktop supports a system t
 
 ### Inspecting the image
 
+Beside the status box, **Copy** puts the full current message on the clipboard, even when it is clipped on screen. **Log** opens a separate window with timestamped status messages that update as you work. It keeps the last 1,000 lines for the current app session.
+
 **Fit** uses the fast preview, at most 1500 pixels on its longest side. **50%** calculates filters at half the original width and height (one quarter of the pixels), with a separate preview cache. **100%** and **200%** request native filter calculations in the background when needed; subsequent zooming and panning reuse the rendered pixels. Percentages refer to physical screen pixels, including Retina displays. At 200%, pixels are enlarged without smoothing. The 50% cache is never used as a full-resolution export result. The first native calculation can take time; pending views are labelled until ready.
 
 At 50%, 100% or 200%, drag, scroll or use arrow keys to pan. While editing sky samples, use middle-drag for panning. Ctrl-click / Command-click moves the disk center. Returning to Fit restores fast numerical editing unless **Full-resolution preview** is checked.
 
-Fast preview, native verification and export share normalization levels measured on the native working image, including background correction. Fast filters remain approximate, but resizing does not independently choose a different brightness window. RGB color and optional calibration appear in both preview modes.
+Fast preview, native verification and export share normalization levels measured on the native working image, including background correction. Fast filters remain approximate, but resizing does not independently choose a different brightness window. RGB color and the neutral grade appear in both preview modes.
 
-**View Original** bypasses enhancement filters and the separate original-prominence layer. Enabled background equalization, color calibration, General/Corona warmth, green reduction and the selected presentation still apply. Uncheck **Calibrate color** to inspect uncalibrated color; disable background equalization too to inspect the source without that correction. Turn **Preview PSB presentation** off to inspect the un-stretched view. Exposure controls presented TIFF/JPEG and layer-export presentation; this toggle changes only the viewport.
+**View Original** bypasses enhancement filters, Neutral color grade, and the separate original-prominence layer. Enabled background equalization, legacy warmth or green reduction, and the selected presentation still apply. Turn **Preview PSB presentation** off to inspect the un-stretched view. Exposure controls presented TIFF/JPEG and layer-export presentation; this toggle changes only the viewport.
 
-**Background Gradient** is optional and off by default. On linear inputs, enable **Equalize background gradient**, choose a coronal exclusion radius and review **Show / edit sky samples**. The initial six-disk-radius exclusion is a starting point, not a guarantee of empty sky. Green squares are sky samples; the dashed yellow circle excludes the corona and lunar disk. Left-click adds a sample, right-click removes a nearby one, and middle-drag pans while editing. Changing radius or grid density regenerates samples. In manual mode, press Calculate to apply changes.
+**Background Gradient** is optional and off by default. On linear inputs, enable **Equalize background gradient**, choose a coronal exclusion radius and review **Show / edit sky samples**. The radius defaults to 3 disk radii and goes up to 6. The candidate grid defaults to 5 samples per row and goes up to 25. Green squares are sky samples, and the dashed yellow circle excludes the corona and lunar disk. Left-click adds a sample, right-click removes a nearby one, and middle-drag pans while editing. Changing radius or grid density regenerates samples. In manual mode, press Calculate to apply changes.
 
-**Background model** selects **Plane (degree 1)**, the default, or **Quadratic (degree 2)** for smooth curvature. Changing the model keeps your sky samples and updates the preview when automatic calculation is enabled. The correction robustly fits each RGB channel (or mono) to native patch medians, requiring at least 6 samples for a plane or 12 for a quadratic surface, distributed over both axes. It subtracts spatial variation only, preserving the fitted mean sky level; it does not make the sky black or subtract a constant colour cast. Original source arrays remain available when disabled. All enhancement layers, colour calibration and export use the corrected linear working input. The model and sample positions are saved in JSON; they are regenerated for a new image. NaNs and explicit missing-data masks remain excluded; finite zeros are measurements. Sky samples containing faint corona can bias either fitted model: inspect and edit them. Method references: [Siril background extraction](https://siril.readthedocs.io/en/stable/processing/background.html) and [Seti Astro ABE](https://github.com/setiastro/setiastrosuitepro/blob/main/src/setiastro/saspro/abe.py).
+**Background model** selects **Plane (degree 1)**, the default, or **Quadratic (degree 2)** for smooth curvature. Changing the model keeps your sky samples and updates the preview when automatic calculation is enabled. The correction robustly fits each RGB channel (or mono) to native patch medians, requiring at least 6 samples for a plane or 12 for a quadratic surface, distributed over both axes. It subtracts spatial variation only, preserving the fitted mean sky level; it does not make the sky black or subtract a constant colour cast. Original source arrays remain available when disabled. Enhancement, color grading and export use the corrected working input. The model and sample positions are saved in JSON; they are regenerated for a new image. NaNs and explicit missing-data masks remain excluded; finite zeros are measurements. Sky samples containing faint corona can bias either fitted model: inspect and edit them. Method references: [Siril background extraction](https://siril.readthedocs.io/en/stable/processing/background.html) and [Seti Astro ABE](https://github.com/setiastro/setiastrosuitepro/blob/main/src/setiastro/saspro/abe.py).
 
 Standard/Expert first-load opacities are NRGF and NAFE 40%; WOW, Tangential and all ACHF variants 10%; FNRGF, MGN and RHEF 20%; and Larson–Sekanina 75% with Gain 25%. Basic uses the six-layer starter below.
 
@@ -121,7 +188,7 @@ This preset was visually selected on one master, accepting slight background noi
 
 ### Dark Structure Enhancement (DSE)
 
-In **Standard** or **Expert**, **Appearance → Dark structures (DSE)** selectively darkens features below a B3-wavelet-smoothed background. All DSE controls are hidden in Basic. Amount starts at **0** (bypass); try **0.40**, **8 layers**, and **1 iteration**. More layers include broader structures; more iterations repeat darkening with the same mask. Layer scale uses native pixels, with approximate scale adaptation in fast preview.
+In **Standard** or **Expert**, **Appearance → Dark structures (DSE)** selectively darkens features below a B3-wavelet-smoothed background. The amount starts at **0**. Set it above zero to reveal **DSE layers** and **DSE iterations**. Their values are retained when hidden. All DSE controls are hidden in Basic. More layers include broader structures, and more iterations repeat darkening with the same mask. Layer scale uses native pixels, with approximate scale adaptation in fast preview.
 
 DSE runs after colour appearance and before edge antialiasing and the separate original-prominence layer. Missing samples are excluded from smoothing. It affects preview and presented TIFF/JPEG exports; Photoshop export includes a **Dark structures (DSE)** Normal snapshot layer that can be hidden to reveal the underlying composition. View Original bypasses DSE. Review native-resolution dark edges and noise before exporting: this is a visual enhancement, not a photometric measurement.
 
@@ -132,6 +199,8 @@ The implementation is inspired by **DarkStructureEnhance v1.1 (2009)** for PixIn
 **Reset Filter Settings**, to the right of the Controls selector, asks for confirmation before restoring the selected mode's filter defaults, including hidden parameters, opacity, active filters and statistical settings. It recalculates image-dependent defaults using the current image and disk radius. Geometry, background correction, Appearance (including DSE) and export settings remain unchanged. Save custom settings first if you want to keep them.
 
 Settings JSON version 4 records the current controls. Only schema version 4 is accepted. Earlier v4 control layouts are supported: the old Advanced flag maps to Standard or Expert, and unspecified input defaults to Linear. Larson–Sekanina Gain is stored separately from opacity.
+
+New projects and filter resets use anchored NRGF. Older v4 recipes without the partial-annulus selector reopen with legacy chaining. Both modes are available in Expert.
 
 **Auto Calculate** waits 650 ms after numerical edits. Turn it off to edit several parameters, then use the manual calculation button. Disabling and re-enabling an unchanged filter reuses its cached layer. Native verification layers are reused for export while the source and filter settings match. Independent filters run in parallel within CPU and memory limits.
 
@@ -173,17 +242,21 @@ Current guides: [technical documentation index](docs/README.md), [layer composit
 
 ## Presentation
 
-**Preview PSB presentation** starts enabled. Its controls sit above the export options and remain usable when layer export is off. The presentation uses per-channel Asinh strength 10 and a shared 0.9 highlight shoulder, following AEL 1.3.3. Automatic scale selection uses P99.5 of positive native luminance outside 1.2 lunar radii; this estimate is an application heuristic, not an AEL default.
+**Appearance** starts with Exposure and Neutral color grade, followed by Dark structures (DSE) where available and the original-prominence controls. The prominence preview selector sits below its adjustments. **Preview PSB presentation** and its scale readout are together at the bottom of Appearance, above Export.
+
+**Preview PSB presentation** starts enabled and remains usable when layer export is off. The presentation uses per-channel Asinh strength 10 and a shared 0.9 highlight shoulder, following AEL 1.3.3. EIP estimates the automatic scale from P99.5 of positive native luminance outside 1.2 lunar radii.
 
 **Exposure (EV)** adjusts the presentation from −6 to +6 stops. Double-click the slider to restore 0 EV. The value is saved in JSON and affects presented TIFF/JPEG and layer export. Switch presentation off to inspect the un-stretched working composition in the viewport; exports remain presented. Native verification is authoritative; reduced preview is approximate.
 
-In **Appearance**, **Calibrate color** balances channel spans for linear RGB using gains, preserving channel ratios through a shared highlight scale. It is not photometric or ICC calibration. **General warmth**, immediately below it, sets the baseline for the whole image, including both sky and corona. **Corona warmth** follows, adding extra warmth to the enhanced corona and streamers while protecting sampled sky color; both warmth controls default to 0 and use a red/orange tint. **Reduce green sky**, off by default, suppresses excess green above the red/blue average only in supported sky. Its **Green reduction (%)** slider ranges from 0 to 100% and defaults to 75%; 0 bypasses the correction and 100% removes the measured excess where the sky mask is fully active; soft coverage blends the correction. It is SCNR-inspired, not a PixInsight SCNR implementation. Processing applies General warmth first, then extra Corona warmth, then sky green reduction.
+With **Neutral color grade** off, **General warmth** sets the baseline for the whole image, including both sky and corona. **Corona warmth** follows, adding extra warmth to the enhanced corona and streamers while protecting sampled sky color; both warmth controls default to 0 and use a red/orange tint. **Reduce green sky**, off by default, suppresses excess green above the red/blue average only in supported sky. Its **Green reduction (%)** slider ranges from 0 to 100% and defaults to 75%; 0 bypasses the correction and 100% removes the measured excess where the sky mask is fully active; soft coverage blends the correction. It is SCNR-inspired, not a PixInsight SCNR implementation. Processing applies General warmth first, then extra Corona warmth, then sky green reduction.
+
+**Neutral color grade** is on by default for RGB images in **Appearance**. The grade uses saved samples from **Preparation → Background Gradient** and generates a grid if none are saved. If the regular grid cannot support a fit, it retries at 25 samples per row using the same exclusion radius and preserves the saved points and grid setting. It uses sky patches and the inner corona to establish separate neutral color references. Center **Corona temperature** and **Sky temperature** for neutral. Move Corona temperature toward cool or warm, and Sky temperature toward blue or sunset gold. **Sky level** adjusts the estimated sky from 60% to 140%, with 100% as the baseline. The legacy warmth and green controls are hidden while this mode is active and reappear with their values when it is off. Native preview and export use the same presentation operation. PSB export includes separate editable Sky grade and Corona grade layers. Recipes save the mode and slider settings.
 
 Start low and inspect the sky and inner corona. The mask-dependent Corona warmth and Reduce green sky controls require RGB and at least six usable sky patches spread across the image; General warmth requires RGB but no sky fit. Review sky samples in Preparation → Background Gradient, even if equalization is off. All three adjustments are shared by preview and export and have editable masks in Photoshop layers; new fields in older settings default to 0/off. Original prominences use their own color controls.
 
-The PSB contains a hidden **Scaled input preview (16-bit)**, storing the working RGB (including enabled calibration/background correction) or mono input divided by its recorded storage scale. Negative values clip in this 16-bit reference; floating working-source and validity files preserve numerical mono input information. This quantized preview is not a recoverable linear master. Use the companion float32 working sources and validity for numerical data. See [presentation and export details](docs/psb-export.md).
+The PSB contains a hidden **Scaled input preview (16-bit)**, storing the working RGB (including enabled background correction) or mono input divided by its recorded storage scale. Negative values clip in this 16-bit reference; floating working-source and validity files preserve numerical mono input information. This quantized preview is not a recoverable linear master. Use the companion float32 working sources and validity for numerical data. See [presentation and export details](docs/psb-export.md).
 
-**Export original prominences and chromosphere** optionally creates a dark image from the originally loaded RGB, before background extraction, filters or colour calibration. Its independent **Prominences (EV)** exposure runs from 0 to +5 in Basic and Standard modes and −3 to +5 in Expert mode (new-session default 0), relative to the original red limb highlights. Negative values in older recipes remain active, with a notice in Basic or Standard mode until you edit them. Expert **Prominence contrast** runs from 0.5 to 2.0 (default 1.0), adjusting the separate soft highlight curve without changing the mask. Preview the image on black or its mask with the selector below it. In composition view it appears whether PSB presentation is on or off; presented TIFF/JPEG include the selected prominence layer.
+**Original prominences and chromosphere** optionally creates a dark image from the originally loaded RGB, before background extraction, filters or color grading. Its independent **Prominences (EV)** exposure runs from 0 to +5 in Basic and Standard modes and −3 to +5 in Expert mode (new-session default 0), relative to the original red limb highlights. Negative values in older recipes remain active, with a notice in Basic or Standard mode until you edit them. Expert **Prominence contrast** runs from 0.5 to 2.0 (default 1.0), adjusting the separate soft highlight curve without changing the mask. Preview the image on black or its mask with the selector below it. In composition view it appears whether PSB presentation is on or off; presented TIFF/JPEG include the selected prominence layer.
 
 ![Expert mode showing original prominences and chromosphere blended with the enhanced corona, alongside prominence controls](docs/images/prominence-support.png)
 
@@ -222,7 +295,6 @@ The PSB is verified before publication. Its cached composition matches the main 
 - Lunar/statistical exclusions differ from missing-data masks. Verify the center, radius and bright-limb exclusions before trusting radial enhancement.
 - **General warmth** and **Corona warmth** add an artistic sunset tint (0–100) to RGB preview and exports. Both default to 0 and are saved with the project. General warmth sets the baseline; Corona warmth adds masked coronal tint. Original source arrays remain unchanged.
 - **Prominence saturation (%)** softens intense reds; default 65%, with 100% preserving source saturation. Use Prominences (EV) to reduce brightness independently. The mask is unchanged.
-- **Calibrate color** is enabled for eligible linear RGB input. It balances P99−P1 channel spans using gains only, without background subtraction or additive pedestals; a common highlight scale avoids channel clipping. This preserves constant positive input chromaticity across brightness changes. It is not photometric or ICC calibration. Insufficient shared samples or constant channels disable it. Floating HDR input uses an observed working scale, not a measured sensor saturation level.
 - PSB and final display images use a black backdrop. Filter layers retain transparency. Display products are not linear masters or scientific brightness measurements.
 - Fast preview and native processing can differ because resampling changes noise and local statistics. Full-resolution verification is authoritative; it does not establish astrophysical reality or eliminate filter artifacts.
 

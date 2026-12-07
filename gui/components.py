@@ -25,6 +25,17 @@ from PySide6.QtWidgets import (
 )
 
 
+class StatusLabel(QLabel):
+    """Report each distinct status even while its text is clipped."""
+
+    text_changed = Signal(str)
+
+    def setText(self, text):
+        if text != self.text():
+            super().setText(text)
+            self.text_changed.emit(text)
+
+
 def _scroll_sidebar(widget, event):
     """Forward wheel/trackpad motion without editing a parameter, even with focus."""
     parent = widget.parentWidget()
@@ -300,13 +311,6 @@ CHECKBOX_STYLE = """
                     border: 1px solid #f5b025;
                 }
             """
-
-
-class FullRowCheckBox(QCheckBox):
-    """Make label and trailing row whitespace one consistent click target."""
-
-    def hitButton(self, position):
-        return self.rect().contains(position)
 
 
 class CollapsibleSection(QWidget):

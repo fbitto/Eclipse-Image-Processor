@@ -267,7 +267,7 @@ class ProminenceGuiTests(unittest.TestCase):
             w.raw_image=w.preview_image=resize_observed(w.full_raw_image,(64,64))
             w.processed_image=w.raw_image
             w.txt_x.setText('256');w.txt_y.setText('256');w.txt_r.setText('50')
-            w.chk_calibrate_colour.setChecked(False);w.on_input_state_changed()
+            w.chk_neutral_grade.setChecked(False);w.on_input_state_changed()
             w.chk_prominences.setChecked(True);w.prominence_view.setCurrentIndex(2)
             w.render_matrix_to_screen();wait_for_gui(w)
             image,mask=prominence_layer(rgb,p,prominence_settings(rgb,p,0,saturation=.65))
@@ -331,7 +331,7 @@ class ProminenceGuiTests(unittest.TestCase):
                 np.testing.assert_array_equal(w.original_source_rgb,rgb)
                 # Replace the working source exactly as background preparation does.
                 w.full_source_rgb=np.ones_like(rgb)*.01
-                w.chk_calibrate_colour.setChecked(False)
+                w.chk_neutral_grade.setChecked(False)
                 w.chk_prominences.setChecked(True)
                 w.sl_prominence_exposure.setValue(-300)
                 w.sl_prominence_contrast.setValue(40)

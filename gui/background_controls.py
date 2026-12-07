@@ -32,10 +32,10 @@ class BackgroundExtraction(QObject):
         panel.addWidget(model_label)
         panel.addWidget(w.combo_background_degree)
         w.combo_background_degree.currentIndexChanged.connect(lambda _:self.invalidate(False))
-        w.sl_background_radius,_=create_slider_float('Exclude corona (disk radii)',15,300,60,10.,panel,
-            tooltip='No sample patch may touch this circle. Six disk radii is only a starting point: exclude all visible and faint coronal structures. Changing this regenerates samples.')
-        w.sl_background_grid,_=create_slider('Samples per line',6,40,16,panel,
-            tooltip='Candidate grid density. Patches must clear the excluded circle and contain at least 90% finite pixels. Measured zeros are included. Changing density regenerates samples.')
+        w.sl_background_radius,_=create_slider_float('Exclude corona (disk radii)',15,60,30,10.,panel,
+            tooltip='Default: 3 disk radii. Sample patches must clear this circle. Adjust it to exclude visible and faint coronal structures. Changing this regenerates samples.')
+        w.sl_background_grid,_=create_slider('Samples per row',5,25,5,panel,
+            tooltip='Candidate grid density on both axes. Patches must clear the excluded circle and contain at least 90% finite pixels. Measured zeros are included. Changing density regenerates samples.')
         w.btn_background_generate=QPushButton('Regenerate samples')
         w.btn_background_generate.setToolTip('Replace manual edits with a fresh grid outside the coronal exclusion radius. Fit immediately when enabled.')
         panel.addWidget(w.btn_background_generate)
@@ -61,9 +61,23 @@ class BackgroundExtraction(QObject):
 
     def warmth_parameters(self):
         """Copy native sky sampling settings for preview/export worker snapshots."""
+        self.ensure_grade_samples()
         return dict(geometry=self.geometry(), radius=self.w.sl_background_radius.value()/10,
                     grid=self.w.sl_background_grid.value(),
                     points=None if self.points is None else list(self.points))
+
+    def _sample_grid(self):
+        w = self.w
+        return sample_grid(w.full_raw_image.shape, self.geometry(),
+                           w.sl_background_radius.value()/10, w.sl_background_grid.value())
+
+    def ensure_grade_samples(self):
+        """Initialize an empty grade recipe without replacing its saved samples."""
+        w = self.w
+        if (w.chk_neutral_grade.isChecked() and w.full_source_rgb is not None
+                and w.full_raw_image is not None and not self.points):
+            self.points = self._sample_grid()
+            self.overlay()
 
     def invalidate(self,regenerate=True):
         w=self.w
@@ -80,7 +94,7 @@ class BackgroundExtraction(QObject):
     def generate(self):
         w=self.w
         if w.full_raw_image is None:return
-        try:self.points=sample_grid(w.full_raw_image.shape,self.geometry(),w.sl_background_radius.value()/10,w.sl_background_grid.value())
+        try:self.points=self._sample_grid()
         except ValueError as error:
             w.lbl_background_fit.setText(str(error));return
         w.btn_background_samples.setChecked(True)
@@ -101,7 +115,7 @@ class BackgroundExtraction(QObject):
                 w.lbl_background_fit.setText('Sample rejected: inside excluded corona or too close to the image edge.')
                 return
             if self.points is None:
-                self.points=sample_grid(w.full_raw_image.shape,self.geometry(),w.sl_background_radius.value()/10,w.sl_background_grid.value())
+                self.points=self._sample_grid()
         except (ValueError,TypeError):return
         if len(self.points)>=5000:
             w.lbl_background_fit.setText('Maximum of 5000 sky samples reached.');return

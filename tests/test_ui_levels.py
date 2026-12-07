@@ -21,6 +21,64 @@ class UILevelTests(unittest.TestCase):
 
     def tearDown(self):close_window(self.w)
 
+    def test_copy_status_reads_the_current_full_message(self):
+        w = self.w
+        message = 'Status: Neutral color grade unavailable — Too few uncontaminated sky samples remain'
+        w.status_label.setText(message)
+        w.btn_copy_status.click()
+        self.assertEqual(self.app.clipboard().text(), message)
+        w.status_label.setText('Status: Ready')
+        w.btn_copy_status.click()
+        self.assertEqual(self.app.clipboard().text(), 'Status: Ready')
+
+    def test_appearance_order_and_inactive_dse_details(self):
+        w = self.w
+        layout = w.appearance_layout
+        ordered = (
+            w.sl_psb_exposure.parameter_row, w.chk_neutral_grade,
+            w.sl_corona_temperature.parameter_row, w.sl_sky_temperature.parameter_row,
+            w.sl_sky_level.parameter_row, w.sl_dark_structure_amount.parameter_row,
+            w.sl_dark_structure_layers.parameter_row, w.sl_dark_structure_iterations.parameter_row,
+            w.chk_prominences, w.sl_prominence_exposure.parameter_row,
+            w.sl_prominence_contrast.parameter_row, w.sl_prominence_saturation.parameter_row,
+            w.sl_prominence_edge_softness.parameter_row, w.prominence_view,
+            w.btn_psb_preview, w.lbl_psb_presentation,
+        )
+        positions = [layout.indexOf(widget) for widget in ordered]
+        self.assertEqual(positions, sorted(set(positions)))
+        self.assertGreaterEqual(positions[0], 0)
+        self.assertEqual(w.chk_prominences.text(), 'Original prominences and chromosphere')
+        w.ui_level.setCurrentIndex(1)
+        self.assertFalse(w.sl_dark_structure_amount.isHidden())
+        self.assertTrue(w.sl_dark_structure_layers.isHidden())
+        self.assertTrue(w.sl_dark_structure_iterations.isHidden())
+        w.sl_dark_structure_amount.setValue(20)
+        self.assertFalse(w.sl_dark_structure_layers.isHidden())
+        self.assertFalse(w.sl_dark_structure_iterations.isHidden())
+        w.sl_dark_structure_layers.setValue(6)
+        w.sl_dark_structure_amount.setValue(0)
+        self.assertTrue(w.sl_dark_structure_layers.isHidden())
+        self.assertTrue(w.sl_dark_structure_iterations.isHidden())
+        self.assertEqual(w.sl_dark_structure_layers.value(), 6)
+
+    def test_status_log_keeps_entries_and_updates_while_open(self):
+        w = self.w
+        self.assertFalse(w.status_log_window.isVisible())
+        first = 'Status: Neutral color grade unavailable — Too few uncontaminated sky samples remain'
+        w.status_label.setText(first)
+        w.status_label.setText(first)
+        w.btn_status_log.click()
+        self.assertTrue(w.status_log_window.isVisible())
+        self.assertFalse(w.status_log_window.isModal())
+        self.assertTrue(w.status_log.isReadOnly())
+        w.status_label.setText('Status: Preview ready')
+        log = w.status_log.toPlainText()
+        self.assertEqual(log.count(first), 1)
+        self.assertRegex(log, r'\[\d{2}:\d{2}:\d{2}\] Status: Preview ready')
+        w.status_log_window.close()
+        w.btn_status_log.click()
+        self.assertEqual(w.status_log.toPlainText(), log)
+
     def test_reset_filters_button_placement_and_cancel(self):
         w = self.w
         row = w.ui_level.parentWidget().layout().itemAt(1).layout()
@@ -81,8 +139,8 @@ class UILevelTests(unittest.TestCase):
         self.assertEqual(w.ui_level.currentData(),'basic')
         self.assertTrue(w.chk_advanced.isHidden())
         layout=w.appearance_layout
-        self.assertLess(layout.indexOf(w.chk_calibrate_colour),layout.indexOf(w.sl_warmth.parameter_row))
-        self.assertLess(layout.indexOf(w.sl_psb_exposure.parameter_row),layout.indexOf(w.chk_calibrate_colour))
+        self.assertLess(layout.indexOf(w.chk_neutral_grade),layout.indexOf(w.sl_sky_level.parameter_row))
+        self.assertLess(layout.indexOf(w.sl_psb_exposure.parameter_row),layout.indexOf(w.chk_neutral_grade))
         self.assertEqual(w.sl_warmth.title_label.text(),'Corona warmth')
         self.assertIsInstance(w.sl_warmth.title_label,QLabel)
         self.assertIsNot(w.chk_verify_preview.parentWidget(),w.status_label.parentWidget())

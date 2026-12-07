@@ -26,7 +26,7 @@ class ReliableStateTests(unittest.TestCase):
     def setUp(self):
         self.w=EclipseProcessorApp();self.w.auto_calculate=False
         self.install(np.ones((32,48),np.float32))
-        self.w.chk_calibrate_colour.setChecked(False)
+        self.w.chk_neutral_grade.setChecked(False)
         self.w.txt_x.setText('24.25');self.w.txt_y.setText('16.5');self.w.txt_r.setText('5.75')
 
     def install(self,image):

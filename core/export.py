@@ -27,6 +27,9 @@ def export_images(source, parameters, display, file_path, original_path,
                   prominence_saturation=1., warmth=0., prominence_contrast=1., prominence_edge_softness=3.,
                   warmth_background=None, general_warmth=0., reduce_green_sky=False, green_reduction=.75):
     """Compute/write in the caller's worker; source and cached output stay untouched."""
+    grade = display.get('neutral_grade')
+    if grade is not None and (source_rgb is None or not warmth_background or not warmth_background.get('points')):
+        raise ValueError('Neutral color grade requires RGB and Background Gradient sky samples')
     export_linear=bool(export_linear or export_layers)
     products = dict(include_settings=project_settings is not None,
                     layers_format=layers_format if export_layers else None,
@@ -86,6 +89,8 @@ def export_images(source, parameters, display, file_path, original_path,
     layers_path = None
     package_display = psb_presentation_settings(source, parameters.get('valid_mask'),
         rgb=colour_rgb, params=parameters, exposure_ev=psb_exposure_ev)
+    if grade is not None:
+        package_display['neutral_grade'] = grade
     package_display['dark_structure'] = display.get('dark_structure', {})
     presentation = None
     if layers_requested:
@@ -137,10 +142,10 @@ def export_images(source, parameters, display, file_path, original_path,
     img_norm=engine.render(worker,source,parameters,package_display,base=base)
     if colour is not None:img_norm=set_luminosity(colour,img_norm)
     if colour is not None:
-        for _, layer in colour_layers(img_norm, warmth=warmth, general_warmth=general_warmth,
+        for name, layer in colour_layers(img_norm, warmth=warmth, general_warmth=general_warmth,
                 reduce_green_sky=reduce_green_sky, green_reduction=green_reduction, background=warmth_background,
-                valid=np.isfinite(source) & parameters.get('valid_mask',True)):
-            img_norm=blend_warmth(img_norm,layer)
+                valid=np.isfinite(source) & parameters.get('valid_mask',True), neutral_grade=grade, grade_rgb=colour_rgb):
+            img_norm=blend_warmth(img_norm,layer,name)
     if package_display['dark_structure'].get('amount', 0.):
         from .dark_structure import presentation_dark_structure
         img_norm, _ = presentation_dark_structure(img_norm,

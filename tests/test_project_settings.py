@@ -21,6 +21,77 @@ class ProjectSettingsTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):cls.app=QApplication.instance() or QApplication([])
 
+    def test_neutral_grade_restores_values_and_retains_legacy_controls(self):
+        w = EclipseProcessorApp()
+        w.auto_calculate = False
+        try:
+            w.sl_general_warmth.setValue(67)
+            legacy = capture_settings(w)
+            legacy['controls']['chk_calibrate_colour'] = dict(kind='check', value=True)
+            for name in ('chk_neutral_grade', 'sl_corona_temperature', 'sl_sky_temperature', 'sl_sky_level'):
+                legacy['controls'].pop(name)
+            w.chk_neutral_grade.setChecked(True)
+            w.sl_corona_temperature.setValue(-25)
+            w.sl_sky_temperature.setValue(50)
+            w.sl_sky_level.setValue(80)
+            saved = capture_settings(w)
+            self.assertTrue(w.sl_general_warmth.parameter_row.isHidden())
+            self.assertTrue(w.chk_reduce_green_sky.isHidden())
+            self.assertFalse(w.sl_sky_level.parameter_row.isHidden())
+            restore_settings(w, legacy)
+            self.assertTrue(w.chk_neutral_grade.isChecked())
+            self.assertNotIn('chk_calibrate_colour', capture_settings(w)['controls'])
+            w.chk_neutral_grade.setChecked(False)
+            self.assertTrue(w.sl_sky_level.parameter_row.isHidden())
+            self.assertFalse(w.sl_general_warmth.parameter_row.isHidden())
+            self.assertEqual(w.sl_general_warmth.value(), 67)
+            self.assertEqual(w.sl_sky_level.value(), 100)
+            restore_settings(w, saved)
+            self.assertEqual(capture_settings(w), saved)
+        finally:
+            close_window(w)
+
+    def test_sky_grid_defaults_and_legacy_limits(self):
+        w = EclipseProcessorApp()
+        try:
+            radius, grid = w.sl_background_radius, w.sl_background_grid
+            self.assertEqual((radius.value(), radius.maximum()), (30,60))
+            self.assertEqual((grid.minimum(), grid.value(), grid.maximum()), (5,5,25))
+            saved = capture_settings(w)
+            saved['controls']['sl_background_radius']['value'] = 85
+            saved['controls']['sl_background_grid']['value'] = 32
+            saved['background_samples'] = [[10,20],[30,40]]
+            restore_settings(w,saved)
+            self.assertEqual((radius.value(), grid.value()), (60,25))
+            self.assertEqual(capture_settings(w)['background_samples'], saved['background_samples'])
+        finally:
+            close_window(w)
+
+    def test_neutral_grade_automatically_populates_only_an_empty_sky_grid(self):
+        from core.background import sample_grid
+        w = EclipseProcessorApp()
+        try:
+            w.full_raw_image = np.ones((120, 160), np.float32)
+            w.full_source_rgb = np.repeat(w.full_raw_image[..., None], 3, axis=-1)
+            for key, value in zip(('x','y','r'), (80, 60, 9)):
+                getattr(w, 'txt_'+key).setText(str(value))
+            w.chk_neutral_grade.setChecked(False)
+            self.assertIsNone(w.background.warmth_parameters()['points'])
+            w.chk_neutral_grade.setChecked(True)
+            snapshot = w.background.warmth_parameters()
+            expected = sample_grid(w.full_raw_image.shape, snapshot['geometry'],
+                                   snapshot['radius'], snapshot['grid'])
+            self.assertGreaterEqual(len(expected), 6)
+            self.assertEqual(snapshot['points'], expected)
+            self.assertEqual(capture_settings(w)['background_samples'], [list(p) for p in expected])
+            edited = expected[1:]
+            w.background.points = edited
+            self.assertEqual(w.background.warmth_parameters()['points'], edited)
+            w.background.points = []
+            self.assertEqual(w.background.warmth_parameters()['points'], expected)
+        finally:
+            close_window(w)
+
     def test_dse_controls_round_trip_and_older_recipes_bypass(self):
         from copy import deepcopy
         w = EclipseProcessorApp(); w.auto_calculate = False
@@ -246,7 +317,7 @@ class ProjectSettingsTests(unittest.TestCase):
         w=EclipseProcessorApp();w.auto_calculate=False
         try:
             w.txt_x.setText('24.25');w.txt_y.setText('16.5');w.txt_r.setText('5.25')
-            w.chk_calibrate_colour.setChecked(False)
+            w.chk_neutral_grade.setChecked(False)
             w.sl_mgn_opacity.setValue(73);settings=capture_settings(w)
             with tempfile.TemporaryDirectory() as tmp:
                 root=Path(tmp);missing=root/'old'/'original.tif';source=root/'relocated.tif'

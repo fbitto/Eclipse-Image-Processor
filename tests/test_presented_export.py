@@ -6,7 +6,7 @@ import numpy as np
 import tifffile
 from PIL import Image
 from psd_tools import PSDImage
-from psd_tools.constants import Resource
+from psd_tools.constants import BlendMode, Resource
 from core.export import export_images
 
 class PresentedExportTests(unittest.TestCase):
@@ -97,6 +97,76 @@ class PresentedExportTests(unittest.TestCase):
                     with Image.open(target.with_name(target.stem+'_preview.jpg')) as jpeg:
                         self.assertEqual(jpeg.size,(160,120))
                         self.assertLess(np.mean(abs(np.asarray(jpeg).astype(float)-preview*255)),3.)
+
+    def test_neutral_grade_native_preview_and_editable_psb_match_tiff(self):
+        from core.background import sample_grid
+        from core.colour import set_luminosity
+        from core.filters import FilterWorker
+        from core.layer_engine import engine_for
+        from core.layer_export import to_u16
+        from gui.background_tasks import render_snapshot
+        y, x = np.indices((120, 160))
+        r = np.hypot(x-80, y-60)
+        signal = .18 * np.maximum(1-r/36, 0.)**2
+        rgb = (np.array([.016, .025, .02]) + signal[..., None]*[1., .84, .61]).astype(np.float32)
+        rgb[r < 9] = np.nan
+        source = rgb @ np.array([.299, .587, .114], np.float32)
+        params = dict(sx=80, sy=60, sr=9)
+        geometry = (80,60,9)
+        points = sample_grid(source.shape, geometry, 4., 10)
+        background = dict(geometry=geometry, radius=4., grid=10, points=points)
+        grade = dict(sky_temperature=-.7, corona_temperature=.35, sky_level=.8)
+        display = dict(neutral_grade=grade)
+        worker = FilterWorker()
+        job = dict(source=source, source_identity=source, params=params, display=display,
+                   engine=engine_for(worker), worker=worker, rgb=rgb, colour_cache=None, preview_cache=None,
+                   set_luminosity=set_luminosity, psb_preview=True, psb_params=params,
+                   psb_exposure_ev=0., native=False, calibrate=False, warmth_background=background)
+        neutral = render_snapshot(dict(job, display=dict(neutral_grade=dict(
+            sky_temperature=0., corona_temperature=0., sky_level=1.))))
+        self.assertIsNone(neutral[-1])
+        self.assertLess(float(np.ptp(neutral[0][15,15])), .02)
+        preview, *_, error = render_snapshot(job)
+        self.assertIsNone(error)
+        self.assertGreater(preview[15,15,2], preview[15,15,0])
+        golden = render_snapshot(dict(job, display=dict(neutral_grade=dict(grade, sky_temperature=1.))))
+        self.assertIsNone(golden[-1])
+        red, green, blue = golden[0][15,15]
+        self.assertGreater(red, green)
+        self.assertLess(red / green, 1.3)
+        self.assertLess(blue / green, .6)
+        self.assertTrue(np.all(preview[r < 9] == 0))
+        missing = render_snapshot(dict(job, warmth_background=dict(background, points=[])))
+        self.assertIn('exclusion radius', missing[-1])
+        from unittest.mock import patch
+        from core.background import fit_background
+        with patch('core.neutral_grade.fit_background',
+                   side_effect=[ValueError('Too few uncontaminated sky samples remain'), fit_background(
+                       rgb, geometry, 4., 25, sample_grid(source.shape, geometry, 4., 25))]) as fit:
+            self.assertIsNone(render_snapshot(job)[-1])
+            self.assertEqual(fit.call_count, 2)
+            self.assertGreater(len(fit.call_args.args[4]), len(points))
+        with patch('core.neutral_grade.fit_background', side_effect=ValueError('Too few sky samples')) as fit:
+            self.assertIn('Too few sky samples',
+                render_snapshot(dict(job, warmth_background=dict(background, points=points[1:])))[-1])
+            fit.assert_called_once()
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp)/'grade.tif'
+            export_images(source, params, display, str(target), 'camera.fits', source_rgb=rgb,
+                warmth_background=background, export_layers=True, layers_format='psb')
+            tif = tifffile.imread(target)
+            np.testing.assert_array_equal(tif, to_u16(preview))
+            doc = PSDImage.open(Path(tmp)/'grade_PS_layers.psb')
+            layers = [layer for layer in doc if layer.name in ('Sky grade', 'Corona grade')]
+            self.assertEqual([layer.name for layer in layers], ['Sky grade', 'Corona grade'])
+            for layer in layers:
+                self.assertEqual(layer.blend_mode, BlendMode.LINEAR_LIGHT)
+                self.assertTrue(layer.has_mask())
+            planes = doc._record.image_data.get_data(doc._record.header)
+            merged = np.stack([np.frombuffer(plane, dtype='>u2').reshape(source.shape) for plane in planes], axis=-1)
+            np.testing.assert_array_equal(tif, merged)
+            with Image.open(Path(tmp)/'grade_preview.jpg') as preview_jpeg:
+                self.assertEqual(preview_jpeg.size, (160,120))
 
     def test_hdr_tiff_matches_psb_pixels_has_profile_and_keeps_float_sources(self):
         y,x=np.indices((96,128));r=np.hypot(x-64,y-48)

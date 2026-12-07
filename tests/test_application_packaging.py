@@ -29,8 +29,12 @@ class ApplicationPackagingTests(unittest.TestCase):
                 self.assertEqual(application_icon_path(),str(assets/'Eclipse_Image_Processor.png'))
 
     def test_build_commands_use_native_icons_and_generated_version(self):
-        for module,platform,suffix in ((build_macos,'darwin','.icns'),(build_windows,'win32','.ico')):
-            with self.subTest(platform=platform),tempfile.TemporaryDirectory() as tmp:
+        for module,platform,suffix,args in (
+            (build_macos,'darwin','.icns',[]),
+            (build_macos,'darwin','.icns',['--dmg']),
+            (build_windows,'win32','.ico',[]),
+        ):
+            with self.subTest(platform=platform,args=args),tempfile.TemporaryDirectory() as tmp:
                 root=Path(tmp).resolve();(root/'assets').mkdir();(root/'scripts').mkdir()
                 for ext in (suffix,'.png'):
                     (root/'assets'/('Eclipse_Image_Processor'+ext)).touch()
@@ -42,7 +46,7 @@ class ApplicationPackagingTests(unittest.TestCase):
                         plist.parent.mkdir(parents=True)
                         plist.write_bytes(plistlib.dumps({'CFBundleIconFile':'Eclipse_Image_Processor.icns'}))
                 with patch.object(module,'__file__',str(root/'scripts'/'builder.py')), \
-                     patch.object(module.sys,'platform',platform),patch.object(module.sys,'argv',['builder']), \
+                     patch.object(module.sys,'platform',platform),patch.object(module.sys,'argv',['builder',*args]), \
                      patch.object(module.subprocess,'run',side_effect=run):
                     module.main()
                 command=commands[0]
@@ -53,6 +57,14 @@ class ApplicationPackagingTests(unittest.TestCase):
                     data=plistlib.loads((root/'dist'/'Eclipse Image Processor.app'/'Contents'/'Info.plist').read_bytes())
                     self.assertEqual(data['CFBundleShortVersionString'],APP_VERSION)
                     self.assertEqual(data['CFBundleVersion'],APP_VERSION)
+                    app = root/'dist'/'Eclipse Image Processor.app'
+                    verify = ['/usr/bin/codesign','--verify','--deep','--strict']
+                    self.assertEqual(commands[1], ['/usr/bin/codesign','--force','--deep','--sign','-',str(app)])
+                    self.assertEqual(commands[2], [*verify,str(app)])
+                    if args:
+                        self.assertEqual(commands[3][:2], ['/usr/bin/ditto',str(app)])
+                        self.assertEqual(commands[4], [*verify,commands[3][2]])
+                        self.assertEqual(commands[5][:2], ['/usr/bin/hdiutil','create'])
                 else:
                     resource=Path(command[command.index('--version-file')+1]).read_text()
                     ast.parse(resource)

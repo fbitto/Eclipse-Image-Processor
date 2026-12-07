@@ -4,6 +4,7 @@ from gui_wait import wait_for_gui, close_window
 import json
 from pathlib import Path
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -183,8 +184,31 @@ class MaskedImageTests(unittest.TestCase):
                 window.combo_input_state.setCurrentIndex(window.combo_input_state.findData('linear'))
                 # This normalized-float fixture is deliberately above white=1;
                 # this test checks missing-data export without neutralization.
-                window.chk_calibrate_colour.setChecked(False)
+                window.chk_neutral_grade.setChecked(False)
                 window.chk_export_layers.setChecked(True)
+                from core.layer_engine import ORDER
+                for name in ORDER:
+                    getattr(window, 'sec_'+name).chk_active.setChecked(False)
+                for controls in window.achf_ael_controls.values():
+                    controls['enabled'].setChecked(False)
+                window.sec_nrgf.chk_active.setChecked(True)
+                recipe = Path(tmp)/'nrgf.json'
+                with patch('gui.app.QFileDialog.getSaveFileName', return_value=(str(recipe), '')):
+                    window.save_settings_action()
+                window.combo_nrgf_partial_annuli.setCurrentIndex(0)
+                with patch('gui.app.QFileDialog.getOpenFileName', return_value=(str(recipe), '')):
+                    window.load_image_action()
+                    wait_for_gui(window)
+                self.assertEqual(window.combo_nrgf_partial_annuli.currentData(), 'chain_anchored')
+                self.assertTrue(window.sec_nrgf.is_filter_active())
+                window.chk_verify_preview.setChecked(True)
+                window.dispatch_pipeline_request()
+                from PySide6.QtTest import QTest
+                deadline = time.monotonic() + 10
+                while window._full_cache is None and time.monotonic() < deadline:
+                    QTest.qWait(20)
+                    time.sleep(.002)
+                self.assertIsNotNone(window._full_cache, window.status_label.text())
                 result = Path(tmp)/'final.tif'
                 with patch('gui.app.QFileDialog.getSaveFileName', return_value=(str(result), '')):
                     window.export_image_action()
@@ -195,6 +219,9 @@ class MaskedImageTests(unittest.TestCase):
                 self.assertEqual(final.dtype, np.uint16)
                 self.assertEqual(final.shape, (160, 240, 3))
                 self.assertTrue((final[~np.isfinite(image)] == 0).all())
+                from PIL import Image
+                with Image.open(Path(tmp)/'final_preview.jpg') as preview:
+                    self.assertEqual(preview.size, (240,160))
                 self.assertTrue((Path(tmp)/'final_PS_layers.psb').is_file())
                 from psd_tools import PSDImage
                 psb = PSDImage.open(Path(tmp)/'final_PS_layers.psb')

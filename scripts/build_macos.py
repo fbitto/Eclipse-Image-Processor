@@ -48,20 +48,22 @@ def main():
         "--hidden-import", "PIL.TiffImagePlugin",
         str(root / "main.py"),
     ], cwd=root, env=environment, check=True)
-    plist_path=root/'dist'/'Eclipse Image Processor.app'/'Contents'/'Info.plist'
+    app = root / 'dist' / 'Eclipse Image Processor.app'
+    plist_path = app / 'Contents' / 'Info.plist'
     with plist_path.open('rb') as stream:
         metadata=plistlib.load(stream)
     metadata.update(CFBundleShortVersionString=APP_VERSION,CFBundleVersion=APP_VERSION)
     with plist_path.open('wb') as stream:
         plistlib.dump(metadata,stream)
-    subprocess.run(["/usr/bin/codesign","--force","--deep","--sign","-",str(plist_path.parents[1])],check=True)
-    print(f"Application ready: {root / 'dist' / 'Eclipse Image Processor.app'}")
+    subprocess.run(["/usr/bin/codesign", "--force", "--deep", "--sign", "-", str(app)], check=True)
+    subprocess.run(["/usr/bin/codesign", "--verify", "--deep", "--strict", str(app)], check=True)
+    print(f"Application ready: {app}")
     if args.dmg:
-        app = root / "dist" / "Eclipse Image Processor.app"
-        subprocess.run(["/usr/bin/codesign", "--verify", "--deep", "--strict", str(app)], check=True)
         with tempfile.TemporaryDirectory(prefix="dmg-", dir=build) as staging:
             destination = Path(staging)
-            subprocess.run(["/usr/bin/ditto", str(app), str(destination / app.name)], check=True)
+            staged_app = destination / app.name
+            subprocess.run(["/usr/bin/ditto", str(app), str(staged_app)], check=True)
+            subprocess.run(["/usr/bin/codesign", "--verify", "--deep", "--strict", str(staged_app)], check=True)
             (destination / "Applications").symlink_to("/Applications", target_is_directory=True)
             dmg = root / "dist" / "Eclipse Image Processor.dmg"
             subprocess.run([
