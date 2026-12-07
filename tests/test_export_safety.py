@@ -3,12 +3,14 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from threading import Event
 from unittest.mock import patch
 
 import numpy as np
 import tifffile
 
 from core.export import export_images
+from core.cancellation import ProcessingCancelled, cancellation_scope
 from core.export_paths import export_paths, protect_source, available_export_path
 from core.project_settings import write_settings
 from gui.background_tasks import load_source
@@ -105,7 +107,7 @@ class ExportSafetyTests(unittest.TestCase):
                 raise OSError('disk full')
             cases = [('core.export.tifffile.imwrite', dict(side_effect=partial)),
                      ('core.export.Image.Image.save', dict(side_effect=partial)),
-                     ('core.export.os.replace', dict(side_effect=OSError('replace failed')))]
+                     ('core.export_paths.os.replace', dict(side_effect=OSError('replace failed')))]
             for name, behavior in cases:
                 target.write_bytes(b'previous tiff')
                 jpeg.write_bytes(b'previous jpeg')
@@ -115,6 +117,78 @@ class ExportSafetyTests(unittest.TestCase):
                 self.assertEqual(target.read_bytes(), b'previous tiff')
                 self.assertEqual(jpeg.read_bytes(), b'previous jpeg')
                 self.assertEqual(set(root.iterdir()), {target, jpeg})
+
+    def test_mid_publication_failure_restores_replaced_files(self):
+        image = np.ones((8, 10), np.float32)
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp)/'final.tif'
+            jpeg = target.with_name('final_preview.jpg')
+            target.write_bytes(b'old TIFF')
+            jpeg.write_bytes(b'old JPEG')
+            replace = os.replace
+
+            def fail_second(source, destination):
+                if destination == jpeg:
+                    raise OSError('JPEG publication failed')
+                return replace(source, destination)
+
+            with patch('core.export_paths.os.replace', side_effect=fail_second):
+                with self.assertRaisesRegex(OSError, 'JPEG publication failed'):
+                    export_images(image, {}, {}, str(target), 'source.fits')
+            self.assertEqual(target.read_bytes(), b'old TIFF')
+            self.assertEqual(jpeg.read_bytes(), b'old JPEG')
+            self.assertEqual(set(Path(tmp).iterdir()), {target, jpeg})
+
+    def test_late_failure_or_cancellation_publishes_no_companions(self):
+        image = np.ones((8, 10), np.float32)
+        for outcome in ('write failure', 'cancel', 'collision'):
+            with self.subTest(outcome=outcome), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                target = root/'final.tif'
+                companion = root/'final_sources'
+                cancel = Event()
+
+                def progress(_, label):
+                    if label == 'Writing JPEG':
+                        if outcome == 'cancel':
+                            cancel.set()
+                        elif outcome == 'collision':
+                            companion.mkdir()
+
+                def save(*args, **kwargs):
+                    if outcome == 'write failure':
+                        raise OSError('JPEG write failed')
+
+                expected = {'write failure': OSError, 'cancel': ProcessingCancelled,
+                            'collision': FileExistsError}[outcome]
+                with cancellation_scope(cancel, check_at_exit=False), patch('core.export.Image.Image.save', side_effect=save):
+                    with self.assertRaises(expected):
+                        export_images(image, {}, {}, str(target), 'source.fits',
+                                      export_linear=True, progress=progress)
+                self.assertEqual(set(root.iterdir()), {companion} if outcome == 'collision' else set())
+
+    def test_failed_rollback_retains_and_reports_recovery_copy(self):
+        image = np.ones((8, 10), np.float32)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            target = root/'final.tif'
+            jpeg = root/'final_preview.jpg'
+            target.write_bytes(b'old TIFF')
+            jpeg.write_bytes(b'old JPEG')
+            replace = os.replace
+
+            def fail_publication_and_restore(source, destination):
+                if destination == jpeg or source.parent.name.startswith('.eclipse-recovery-'):
+                    raise OSError('simulated failure')
+                return replace(source, destination)
+
+            with patch('core.export_paths.os.replace', side_effect=fail_publication_and_restore):
+                with self.assertRaisesRegex(OSError, 'recovery copies in') as error:
+                    export_images(image, {}, {}, str(target), 'source.fits')
+            recovery, = root.glob('.eclipse-recovery-*')
+            self.assertIn(str(recovery), str(error.exception))
+            self.assertEqual((recovery/target.name).read_bytes(), b'old TIFF')
+            self.assertEqual(jpeg.read_bytes(), b'old JPEG')
 
     def test_unsupported_tiff_photometric_does_not_fall_back(self):
         with tempfile.TemporaryDirectory() as tmp:

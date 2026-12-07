@@ -16,6 +16,7 @@ from .parallelism import CPU_CORES, filter_budget, layer_workers
 from .image_data import observed_image
 from .result_cache import parameter_signature
 from .presentation import normalized_base
+from .progress import report
 
 ORDER = ('nrgf', 'nafe', 'fnrgf', 'rhef', 'mgn', 'wow', 'tangential', 'larson_sekanina')
 # Relative native cost of each layer, measured on a 10551x7506 frame; only the order in
@@ -167,6 +168,10 @@ class LayerEngine:
                 controls['achf_ael_scale']=params.get('achf_ael_scale',1.)
         if name == 'tangential' or (name == 'achf' and variant == 'adaptive'):
             controls['encoding_scale']=params.get('nrgf_scale',1.)
+            if controls.get('normalization_mode') == 'revised':
+                limits = params.get('layer_display', {}).get('normalization_range')
+                if limits is not None:
+                    controls['native_normalization_range'] = np.asarray(limits)
         signature=parameter_signature(controls)
         entries=self._entries(source)
         slot=(name,variant)
@@ -367,9 +372,10 @@ class LayerEngine:
         print(f'[FILTERS] Calculating {len(pending)} layers at {source.shape[1]}×{source.shape[0]}; up to {workers} in parallel')
         if workers == 1:
             with filter_budget(budget):
-                for name,variant,p in pending:
+                for completed, (name, variant, p) in enumerate(pending, 1):
                     check_cancelled()
                     self.layer(worker,source,p,name,variant)
+                    report(completed, len(pending), 'Filters completed')
         else:
             stopped=Event()
             parent_check=cancellation_check()
@@ -398,9 +404,10 @@ class LayerEngine:
                 for name,variant,p in pending:
                     context=copy_context()
                     futures.append(executor.submit(context.run,run,name,variant,p))
-                for future in as_completed(futures):
+                for completed, future in enumerate(as_completed(futures), 1):
                     check_cancelled()
                     future.result()
+                    report(completed, len(pending), 'Filters completed')
             except BaseException:
                 stopped.set()
                 raise

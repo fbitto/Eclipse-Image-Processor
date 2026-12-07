@@ -167,6 +167,15 @@ class PresentedExportTests(unittest.TestCase):
             np.testing.assert_array_equal(tif, merged)
             with Image.open(Path(tmp)/'grade_preview.jpg') as preview_jpeg:
                 self.assertEqual(preview_jpeg.size, (160,120))
+                jpeg_pixels = np.asarray(preview_jpeg)
+            tiff_target = target.with_name('tiff-layers.tif')
+            export_images(source, params, display, str(tiff_target), 'camera.fits', source_rgb=rgb,
+                          warmth_background=background, export_layers=True, layers_format='tiff')
+            np.testing.assert_array_equal(tif, tifffile.imread(tiff_target))
+            np.testing.assert_array_equal(tif, tifffile.imread(
+                target.parent/'tiff-layers_PS_layers'/'REFERENCE_COMBINED.tif'))
+            with Image.open(target.parent/'tiff-layers_preview.jpg') as tiff_jpeg:
+                np.testing.assert_array_equal(jpeg_pixels, np.asarray(tiff_jpeg))
 
     def test_hdr_tiff_matches_psb_pixels_has_profile_and_keeps_float_sources(self):
         y,x=np.indices((96,128));r=np.hypot(x-64,y-48)
@@ -176,7 +185,15 @@ class PresentedExportTests(unittest.TestCase):
         before=a.copy()
         with tempfile.TemporaryDirectory() as tmp:
             target=Path(tmp)/'out.tif'
-            export_images(a,p,{},str(target),'camera.fits',export_layers=True,layers_format='psb',input_state='linear')
+            progress = []
+            export_images(a,p,{},str(target),'camera.fits',export_layers=True,layers_format='psb',
+                          input_state='linear', progress=lambda *event: progress.append(event))
+            values, labels = zip(*progress)
+            self.assertEqual(list(values), sorted(values))
+            self.assertEqual(values.count(100), 1)
+            self.assertEqual(progress[-1], (100, 'Export complete'))
+            self.assertIn('compressing PSB planes', labels)
+            self.assertIn('verifying PSB channels', labels)
             image=tifffile.imread(target)
             self.assertEqual(image.shape,(*a.shape,3));self.assertEqual(image.dtype,np.uint16)
             self.assertGreater(np.median(image[(r>14.4)&np.isfinite(a)])/65535,.02)

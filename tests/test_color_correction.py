@@ -93,11 +93,9 @@ class ColorCorrectionTests(unittest.TestCase):
 
     def test_final_tiff_jpeg_are_identical_with_correction_on_and_off(self):
         source=np.linspace(1,10,np.prod(self.shape),dtype=np.float32).reshape(self.shape)
-        from core.psb_export import _folder_package
-        with patch('core.layer_package.build_layer_package',side_effect=lambda *a,**k:_folder_package(self.package,validity=True)):
-            for name,enabled in (('plain',False),('corrected',True)):
-                export_images(source,self.geometry,{},str(self.root/(name+'.tif')),'source.fits',
-                              export_layers=True,layers_format='psb',color_correction=enabled)
+        for name,enabled in (('plain',False),('corrected',True)):
+            export_images(source,self.geometry,{},str(self.root/(name+'.tif')),'source.fits',
+                          export_layers=True,layers_format='psb',color_correction=enabled)
         np.testing.assert_array_equal(tifffile.imread(self.root/'plain.tif'),tifffile.imread(self.root/'corrected.tif'))
         self.assertEqual((self.root/'plain_preview.jpg').read_bytes(),(self.root/'corrected_preview.jpg').read_bytes())
         self.assertEqual(PSDImage.open(self.root/'corrected_PS_layers.psb')[-1].name,'Color Correction')

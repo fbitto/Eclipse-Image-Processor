@@ -89,7 +89,12 @@ class RevisedNormalizationTests(unittest.TestCase):
         self.assertTrue(np.isnan(q[~self.valid]).all())
 
     def test_linear_reference_units_and_invalid_bounds(self):
-        first=self.layer(self.base,'tangential')
+        engine = LayerEngine()
+        worker = FilterWorker()
+        first = engine.layer(worker, self.base, self.p, 'tangential')
+        changed = dict(self.p, layer_display=dict(normalization_range=[.04, 2.2]))
+        adjusted = engine.layer(worker, self.base, changed, 'tangential')
+        self.assertFalse(np.array_equal(first['image'], adjusted['image']))
         p=dict(self.p,layer_display=dict(normalization_range=[.04*7,1.1*7]))
         scaled=self.layer(self.base*7,'tangential',params=p)
         np.testing.assert_allclose(first['image'].astype(float)/65535,scaled['image']/65535,atol=5e-5)
@@ -147,9 +152,15 @@ class RevisedNormalizationGUI(unittest.TestCase):
             for name in ('nrgf','nafe','fnrgf','rhef','mgn','wow','tangential','larson_sekanina'):p[name+'_enabled']=False
             y,x=np.indices(a.shape);source=(1+np.exp(-np.hypot(x-128,y-128)/50)).astype(np.float32)
             p.update(sx=128.,sy=128.,sr=30.)
+            p.update(tangential_enabled=True, tangential_opacity=30,
+                     tangential_encoding='normalization',
+                     layer_display={'normalization_range': [.5, 1.5]})
             package=build_layer_package(FilterWorker(),source,p,{},'synthetic.fits')
             record=next(v for v in package.recipe['layers'] if v['filter']=='achf')
             self.assertIn('normalization_revision',record['normalization'])
+            tangential = next(v for v in package.recipe['layers'] if v['filter']=='tangential')
+            self.assertEqual(tangential['normalization']['reference'], 'native normalization range')
+            self.assertNotIn('layer_display', package.recipe['parameters'])
             with tempfile.TemporaryDirectory() as tmp:
                 path=Path(tmp)/'revised.psb';export_psb_layers(package,path);verify_psb_document(path,package)
         finally:close_window(w)

@@ -33,7 +33,7 @@ class ExportThread(QThread):
                 self.message = export_images(**self.request,progress=self.report_progress)
         except ProcessingCancelled:
             self.cancelled=True
-            self.message='Status: Export cancelled; completed companion packages may remain'
+            self.message='Status: Export cancelled'
         except Exception as error:
             self.error = str(error)
             traceback.print_exc()

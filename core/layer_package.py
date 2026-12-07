@@ -100,7 +100,6 @@ def _produce_layers(worker, source, valid, params, display, rgb, colour_report, 
         display = dict(psb_presentation_settings(source, params.get('valid_mask'), rgb=rgb, params=params),
                        dark_structure=display.get('dark_structure', {}), **({'neutral_grade': display['neutral_grade']} if 'neutral_grade' in display else {}))
         base_colour = None
-    params = {k:v for k,v in params.items() if k != 'layer_display'}
     engine=engine_for(worker)
     def write(label,image,alpha,mode,amount,**metadata):
         name=f'{label}_{mode.replace(" ","")}'
@@ -201,7 +200,9 @@ def _produce_layers(worker, source, valid, params, display, rgb, colour_report, 
 
 def _recipe(source, records, params, display, original_path, colour_report, prominences):
     recipe=dict(shape=list(source.shape),layers=records,combined='REFERENCE_COMBINED.tif',
-                parameters=recipe_parameters(params),display=display,source=original_path,
+                parameters=recipe_parameters({key: value for key, value in params.items()
+                                              if key != 'layer_display'}),
+                display=display,source=original_path,
                 colour_calibration=colour_report,role='Independent linear-input layers; display composition',
                 alpha='Original validity retained separately; editable Edge Antialias adds display-only black fade',
                 missing_samples='Numerical files store zero; VALID marks unobserved samples')
@@ -211,11 +212,13 @@ def _recipe(source, records, params, display, original_path, colour_report, prom
 
 
 def build_layer_package(worker, source, params, display, original_path, rgb=None, colour_report=None,
-                        prominences=None, base_colour=None, warmth=0., warmth_background=None, general_warmth=0., reduce_green_sky=False, green_reduction=.75):
+                        prominences=None, base_colour=None, warmth=0., warmth_background=None, general_warmth=0., reduce_green_sky=False, green_reduction=.75, *, composite_ready=None):
     """Every layer of the export in memory, in Photoshop order, with the recipe of the TIFF route.
 
     For core.psb_export.export_psb_layers. The rows name the files a TIFF
     package would have; their sha256 is added by the PSB writer (LAYER_SHA256).
+    When requested, composite_ready receives the float and RGB16 composites
+    before the float canvas is released.
     """
     from .presentation import quantize_u16
     started=time.perf_counter()
@@ -231,13 +234,15 @@ def build_layer_package(worker, source, params, display, original_path, rgb=None
                    colour_report,prominences)
     package=LayerPackage(source.shape,layers,quantize_u16(combined),recipe,
                          corona_combined=None if corona is None else quantize_u16(corona),valid=valid)
+    if composite_ready is not None:
+        composite_ready(combined, package.combined)
     print(f'[LAYERS PACKAGE: IN MEMORY] Done in {time.perf_counter()-started:.3f}s; {len(layers)} layers')
     return package
 
 
 def export_layered_package(worker, source, params, display, original_path, destination,
                            rgb=None, colour_report=None, prominences=None, base_colour=None,
-                           warmth=0., warmth_background=None, general_warmth=0., reduce_green_sky=False, green_reduction=.75):
+                           warmth=0., warmth_background=None, general_warmth=0., reduce_green_sky=False, green_reduction=.75, *, composite_ready=None):
     from .layer_export import to_u16, photoshop_loader
     from .color_correction import srgb_profile
     profile=srgb_profile()
@@ -281,8 +286,12 @@ def export_layered_package(worker, source, params, display, original_path, desti
                              iccprofile=profile)
         recipe=_recipe(source,records,params,display,original_path,colour_report,prominences)
         combined_file=recipe['combined']
-        tifffile.imwrite(stage/combined_file,to_u16(combined),photometric='rgb',compression='zlib',metadata=None,
+        combined_u16 = to_u16(combined)
+        tifffile.imwrite(stage/combined_file,combined_u16,photometric='rgb',compression='zlib',metadata=None,
                          iccprofile=profile)
+        if composite_ready is not None:
+            composite_ready(combined, combined_u16)
+        del combined_u16
         tifffile.imwrite(stage/'SOURCE_float32.tif',zero_missing(source,valid).astype(np.float32),compression='zlib')
         tifffile.imwrite(stage/'VALID.tif',valid.astype(np.uint8)*255,compression='zlib')
         from .statistics_support import statistics_support

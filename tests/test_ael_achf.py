@@ -138,11 +138,10 @@ class AELACHFTests(unittest.TestCase):
 
     def test_layer_export_option_leaves_main_pixels_unchanged(self):
         from unittest.mock import patch
-        from core.export import export_images
+        from core.export import export_images, export_layer_package
         source = np.nan_to_num(self.image,nan=1.)
         p = dict(sx=self.cx,sy=self.cy,sr=self.radius)
-        with tempfile.TemporaryDirectory() as tmp, patch('core.export.export_layer_package') as package:
-            package.return_value = Path(tmp)/'layers'
+        with tempfile.TemporaryDirectory() as tmp, patch('core.export.export_layer_package', wraps=export_layer_package) as package:
             first = str(Path(tmp)/'single.tif')
             export_images(source,p,{},first,'synthetic.fits',processed=source,export_layers=False)
             package.assert_not_called()

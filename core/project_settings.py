@@ -16,14 +16,14 @@ class MissingSourceImage(FileNotFoundError):
         self.settings = settings
 
 
-def write_settings(output_path, source_path, settings, parameters, display):
+def write_settings(output_path, source_path, settings, parameters, display, *, relative_to=None):
     from .image_data import recipe_parameters
     destination=Path(output_path).with_suffix('.json')
     from .export_paths import protect_source
     protect_source([destination], source_path)
     source=Path(source_path).resolve()
     try:
-        relative=Path(os.path.relpath(source,destination.parent.resolve())).as_posix()
+        relative=Path(os.path.relpath(source, Path(relative_to or destination.parent).resolve())).as_posix()
     except ValueError:
         relative=None
     document=dict(format=FORMAT,version=VERSION,source=str(source),

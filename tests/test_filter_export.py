@@ -44,17 +44,19 @@ class FilterExportTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             destination=Path(tmp)/'final.tif'
             jpeg=Path(tmp)/'final_preview.jpg'
+            from core.export import export_layer_package
+
             def layers(*args, **kwargs):
                 self.assertFalse(destination.exists())
                 self.assertFalse(jpeg.exists())
-                return Path(tmp)/'layers'
+                return export_layer_package(*args, **kwargs)
             updates=[]
             with patch('core.export.export_layer_package',side_effect=layers) as package:
                 export_images(image,{}, {},str(destination),'source.fits',
                               export_layers=True,processed=image,progress=lambda value,label:updates.append((value,label)))
             self.assertEqual([label for _,label in updates],[
                 'Preparing export','Calculating filters','Writing layer package','Writing source images',
-                'Composing final image','Writing TIFF','Writing JPEG','Publishing export','Export complete'])
+                'Writing TIFF','Writing JPEG','Publishing export','Export complete'])
             self.assertEqual(updates[0][0],0)
             self.assertEqual(updates[-1][0],100)
             self.assertEqual([value for value,_ in updates],sorted(value for value,_ in updates))
