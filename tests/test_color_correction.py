@@ -111,30 +111,14 @@ class ColorCorrectionGuiTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):cls.app=QApplication.instance() or QApplication([])
 
-    def test_checkbox_is_psb_only_and_current_json_requires_its_state(self):
-        w=EclipseProcessorApp();w.auto_calculate=False
-        w.full_raw_image=w.raw_image=w.preview_image=np.ones((64,80),np.float32)
-        w.txt_x.setText('40');w.txt_y.setText('32');w.txt_r.setText('8')
+    def test_retired_checkbox_is_ignored_when_opening_a_recipe(self):
+        w = EclipseProcessorApp()
         try:
-            before=w.collect_filter_parameters(w.raw_image.shape)
-            self.assertFalse(w.chk_color_correction.isChecked())
-            self.assertTrue(w.chk_color_correction.isEnabled())
-            with patch.object(w,'dispatch_pipeline_request_if_auto') as pipeline,patch.object(w,'render_matrix_to_screen') as preview:
-                w.chk_color_correction.setChecked(True)
-                pipeline.assert_not_called();preview.assert_not_called()
-            from core.result_cache import parameter_signature
-            self.assertEqual(parameter_signature(before),parameter_signature(w.collect_filter_parameters(w.raw_image.shape)))
-            w.combo_layers_format.setCurrentIndex(1)
-            self.assertFalse(w.chk_color_correction.isEnabled())
-            w.combo_layers_format.setCurrentIndex(0)
-            self.assertTrue(w.chk_color_correction.isEnabled())
-            w.chk_export_layers.setChecked(False)
-            self.assertFalse(w.chk_color_correction.isEnabled())
-            w.chk_export_layers.setChecked(True)
-            settings=capture_settings(w)
-            restore_settings(w,settings)
-            self.assertEqual(capture_settings(w),settings)
-            old=deepcopy(settings);old['controls'].pop('chk_color_correction')
-            with self.assertRaises(ValueError):restore_settings(w,old)
-            self.assertEqual(capture_settings(w),settings)
-        finally:close_window(w)
+            settings = capture_settings(w)
+            old = deepcopy(settings)
+            old['controls']['chk_color_correction'] = dict(kind='check', value=True)
+            restore_settings(w, old)
+            self.assertFalse(hasattr(w, 'chk_color_correction'))
+            self.assertEqual(capture_settings(w), settings)
+        finally:
+            close_window(w)

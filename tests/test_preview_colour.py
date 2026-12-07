@@ -84,11 +84,3 @@ class FastColourPreviewTests(unittest.TestCase):
                 w.render_matrix_to_screen()
                 wait_for_gui(w)
                 np.testing.assert_array_equal(w.last_preview_presentation,graded)
-
-    def test_psb_color_correction_does_not_change_fast_preview(self):
-        w = self.window
-        before = w.last_preview_presentation.copy()
-        w.chk_color_correction.setChecked(True)
-        w.render_matrix_to_screen()
-        wait_for_gui(w)
-        np.testing.assert_array_equal(w.last_preview_presentation,before)

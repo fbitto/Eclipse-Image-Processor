@@ -20,7 +20,7 @@ The main TIFF is an enhanced composition, not a photometric linear master. JPEG 
 
 Preview PSB presentation starts enabled, with exposure 0 EV. Controls sit above export options and remain usable when layer export is off. Double-click Exposure restores 0 EV; no separate reset button or Display Stretch selector exists.
 
-`core/presentation.py` estimates P99.5 from positive native luminance outside 1.2 reference-disk radii, sampled at stride `ceil(max(shape)/1024)`. RGB estimation uses weights 0.25/0.5/0.25 and follows enabled background preparation/calibration. The scale is `automatic_scale * 2**(-EV)`, with EV from −6 to +6. Empty positive sample domains fall back to scale 1. **Automatic scale selection is an application heuristic, not an AEL default.** The native scale is shared across resolutions and export.
+`core/presentation.py` estimates P99.5 from positive native luminance outside 1.2 reference-disk radii, sampled at stride `ceil(max(shape)/1024)`. RGB estimation uses weights 0.25/0.5/0.25 and uses the working RGB after any enabled background preparation. The scale is `automatic_scale * 2**(-EV)`, with EV from −6 to +6. Empty positive sample domains fall back to scale 1. **Automatic scale selection is an application heuristic, not an AEL default.** The native scale is shared across resolutions and export.
 
 The tone curve follows AEL 1.3.3 `ael.develop.tone_map`:
 
@@ -42,9 +42,9 @@ Enable Also export editable Photoshop layers and select PSB (the default) or the
 3. Visible **Display base**.
 4. Active filter layers in [fixed order](layer-composition.md), with their modes, opacity and alpha.
 5. RGB Color layer when applicable.
-6. Display-only **Edge Antialias** when needed.
-7. Optional Photoshop-only **Color Correction** group.
-8. Optional **Prominences and chromosphere**, Normal at 100%, with an editable 16-bit pixel mask. Its RGB comes from the original loaded file, before any working-source preparation or neutralization. The correction group's snapshot excludes this layer, so native colour adjustments remain below the original red prominences.
+6. Editable **Sky grade** and **Corona grade** layers when Neutral color grade is active.
+7. Display-only **Edge Antialias** when needed.
+8. Optional **Prominences and chromosphere**, Normal at 100%, with an editable 16-bit pixel mask. Its RGB comes from the original loaded file, before working-source preparation or color grading.
 
 Prominence image and mask previews run in the presentation worker. Selection always runs at native resolution before reducing the mask and premultiplied RGB for the fast view, so narrow red features are not erased by averaging RGB with neutral neighbours before selection. The native original supplies a shared P99.5 peak-RGB reference in red candidates between 0.9 and 1.5 lunar radii (fallback: all positive observed pixels in that annulus). Exposure multiplies original RGB independently of corona exposure, followed by a shared soft shoulder after saturation adjustment. Advanced contrast c changes the mapped peak x to `x**c / (1 + x**c)`, scaling all RGB channels together; c=1 retains `RGB / (1 + peak RGB)` exactly. This keeps bright intensity differences instead of normalizing every over-range pixel to the same peak. The initial mask uses smooth red-excess fractions 0.05–0.25 and peak/reference levels 0.005–0.03 and fades out from 1.3 to 1.5 lunar radii. It applies no geometric lunar-disk exclusion: valid pixels inside the fitted circle are retained according to their original colour and intensity, while missing pixels remain excluded. A margin already removed from the loaded HDR cannot be recovered. These are presentation heuristics requiring review on real images. The mask does not change with EV or contrast. Its existing support is blended inward over up to three native pixels; local thickness limits that width so isolated one-pixel chromosphere features retain opacity. No image blur, mask expansion or missing-data filling is applied.
 
@@ -54,19 +54,15 @@ The TIFF layer package stores unmasked RGB and a separate mask; its JSX imports 
 
 The mask's red score is `(R - max(G,B) - max(G-B,0)) / peak(RGB)`. The extra green-minus-blue term discounts yellow/orange continuum, which otherwise passes a simple red-dominance test and creates a dark Normal-blend ring around a warm corona. This score only selects pixels; the shared shoulder preserves the saturation-adjusted RGB channel ratios. The same score supplies reference candidates and the native mask, with the existing 0.05–0.25 smooth transition. Strong pure red and pink signals remain selected in synthetic controls; this is not a calibrated emission-line measurement.
 
-The working linear reference includes enabled background correction and RGB calibration. Its positive observed maximum is divided by 0.98 to obtain the recorded storage scale. Mono is repeated into RGB when needed. Negative values clip in this 16-bit reference; it is not an untouched original or a replacement for floating input.
+The working linear reference includes enabled background correction. Its positive observed maximum is divided by 0.98 to obtain the recorded storage scale. Mono is repeated into RGB when needed. Negative values clip in this 16-bit reference; it is not an untouched original or a replacement for floating input.
 
 The TIFF package includes `01_LINEAR_REFERENCE_Normal.tif`, numbered base/filter files, `REFERENCE_COMBINED.tif` (the PSB presentation), `SOURCE_float32.tif` (working mono), `VALID.tif`, `STATISTICS_SUPPORT.tif`, `recipe.json`, `Load_layers_Photoshop.jsx` and `Layers.md`. Missing float samples store zero; VALID distinguishes missing observations from measured black. GUI export always adds the matching `_sources` folder with float32 mono/RGB, a validity mask and preprocessing receipt. The original source remains unchanged; numerical source files do not carry a display profile.
 
 The PSB route keeps the layers in memory and writes no temporary TIFF package; a selected TIFF directory persists. The PSB pixels, layer order, names, modes and opacities are the same on both routes. Without layer files, each recipe row in the PSB metadata records the sha256 of its uint16 pixels (`layer_sha256` in the recipe says how), not of a TIFF file. The layer package and the main TIFF/JPEG use the same presentation, so the export computes the 16-bit presentation base once for both. Hide the black background to inspect transparency; original layer alpha remains separate.
 
-## Optional Color Correction and profile
+## Display profile
 
-Add Color Correction to PSB (sRGB) starts off, appears directly below Also export, and is enabled only for PSB layer export. It adds a **Color Correction** group in Normal at byte opacity 128/255, containing a base snapshot, a Copper Gold Ivory Gradient Map (Color, 30%), Color Balance (Color, 30%) and sky Hue/Saturation (Normal, 100%). Native editable 16-bit masks separate sky/corona and exclude the lunar region; inspect them in Photoshop.
-
-Color Balance uses midtones `(8, -2, -8)` and highlights `(4, 0, -6)` with luminosity preserved. Sky saturation reduces cyan by 10 and blue by 20. The group uses the palette in `core/color_correction.py`; the [historical design](propuesta-color-atardecer-psb.md) explains its origin.
-
-All display TIFF/JPEG/PSB products embed **sRGB** for assumed-sRGB application display RGB, including PSBs without Color Correction. This is profile assignment, not general camera/source-ICC conversion. The group is absent from GUI preview and main TIFF/JPEG. Its cached merged RGB is the uncorrected reference and is explicitly marked as requiring native Photoshop recomposition. Third-party flattened previews may omit the correction. Rebuild the snapshot group after changing underlying filter layers.
+TIFF, JPEG and PSB display exports embed **sRGB**. EIP assigns that profile to its display RGB values. Source ICC profiles are outside this conversion path.
 
 ## Verification and publication
 

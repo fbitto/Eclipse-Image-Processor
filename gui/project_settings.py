@@ -141,6 +141,7 @@ def _normalized_settings(window,settings):
             if limit < record['value'] <= old_limit:
                 record['value'] = limit
     values.pop('chk_calibrate_colour', None)
+    values.pop('chk_color_correction', None)
     old=values.get('combo_input_state')
     if isinstance(old,dict):
         mapping={(0,'Input: linearity unspecified'):'linear',(1,'Input: linear'):'linear',

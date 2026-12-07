@@ -49,5 +49,4 @@ class OpacityOnlyTests(unittest.TestCase):
         self.assertFalse(hasattr(w,'sl_blend'))
         self.assertNotIn('sl_blend',capture_settings(w)['controls'])
         layout=w.chk_export_layers.parentWidget().layout()
-        self.assertEqual(layout.indexOf(w.chk_color_correction),layout.indexOf(w.chk_export_layers)+1)
-        self.assertEqual(layout.indexOf(w.combo_layers_format),layout.indexOf(w.chk_color_correction)+1)
+        self.assertEqual(layout.indexOf(w.combo_layers_format),layout.indexOf(w.chk_export_layers)+1)

@@ -277,7 +277,7 @@ For image export, choose a TIFF destination. The application writes:
 - `<name>.json`: reloadable processing settings.
 - `<name>_sources/`: float32 working mono/RGB in source units, validity mask and preprocessing receipt. No presentation curve, normalization or display ICC is applied.
 - Optionally, `<name>_PS_layers.psb`, or a TIFF layer directory with `Load_layers_Photoshop.jsx`, reference composite and recipe.
-- With prominences enabled, `<name>_prominences/PROMINENCES.tif` (RGB16 on black) and `PROMINENCES_MASK.tif` (16-bit). Photoshop export also includes an unmasked original-colour layer with an editable mask, above the corona and optional Color Correction group. If a requested product already exists, the whole bundle uses a new numbered stem.
+- With prominences enabled, `<name>_prominences/PROMINENCES.tif` (RGB16 on black) and `PROMINENCES_MASK.tif` (16-bit). Photoshop export also includes an unmasked original-colour layer with an editable mask, above the corona and its color grade. If a requested product already exists, the whole bundle uses a new numbered stem.
 
 The default Photoshop format is **PSB, 16-bit layers**. Open it directly in Photoshop; layer names, modes, opacities and transparency are retained. The bottom **00_BACKGROUND_Black** layer fills missing regions visually; hide it to reveal transparency. Original layer masks remain intact. The TIFF alternative includes a Photoshop import script.
 
@@ -287,7 +287,7 @@ The default Photoshop format is **PSB, 16-bit layers**. Open it directly in Phot
 
 The progress bar advances by export stages, not estimated time. Long filters or PSB verification may remain at one stage for a while. The console reports calculation times and, after completion, whether processing is idle or another update is pending. Layered exports use one available numbered stem for every companion, preserving previous bundles. GUI exports always include working sources and choose one unused stem for the full bundle.
 
-The PSB is verified before publication. Its cached composition matches the main presented TIFF; Photoshop can round 16-bit blending slightly when recomputing layers. Display exports include an sRGB profile. The optional **Add Color Correction to PSB (sRGB)** group is rendered only in Photoshop; disable it when comparing with the application TIFF. See [PSB validation and limits](docs/psb-export.md).
+The PSB is verified before publication. Its cached composition matches the main presented TIFF; Photoshop can round 16-bit blending slightly when recomputing layers. Display exports include an sRGB profile. See [PSB validation and limits](docs/psb-export.md).
 
 ## Input, color and limitations
 
@@ -300,7 +300,7 @@ The PSB is verified before publication. Its cached composition matches the main 
 
 ## Development
 
-Historical Windows 11 validation on 2 November 2026 passed **429 tests**, packaged full-resolution export and recipe reopening, cross-drive source loading, and cancellation/close during export. Native Photoshop 2026 recomposition closely matched the application TIFF with Color Correction off. See the [Windows validation report](docs/windows-validation-20261102.md) for measurements and limits; this predates the current Basic starter and recent layout changes and is not a public-release acceptance claim.
+Historical Windows 11 validation on 2 November 2026 passed **429 tests**, packaged full-resolution export and recipe reopening, cross-drive source loading, and cancellation/close during export. Native Photoshop 2026 recomposition closely matched the application TIFF for the tested layer stack. See the [Windows validation report](docs/windows-validation-20261102.md) for measurements and limits; this predates the current Basic starter and recent layout changes and is not a public-release acceptance claim.
 
 ```bash
 python -m unittest discover -s tests -v

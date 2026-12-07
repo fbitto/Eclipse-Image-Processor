@@ -47,7 +47,7 @@ Fast editing reduces the longest side to at most 1500 pixels using observed-supp
 
 Fit selects the reduced view unless full-resolution verification is checked. 100%/200% request native results asynchronously, then reuse the rendered pixels for zoom/pan. Zoom denotes physical screen pixels, accounting for display pixel ratio. The painter crops the visible ROI; 200% does not allocate an enlarged full image and shows pixel blocks.
 
-View Original bypasses detail layers but uses the prepared source and selected colour calibration. Disk overlay toggles only red geometry painting; it never changes pixels, statistics or filter signatures. It resets visible on each load. Sky-sample overlays have separate controls. All overlays are absent from export.
+View Original uses the prepared source and bypasses detail layers, Neutral color grade, and the original-prominence overlay. Disk overlay toggles only red geometry painting; it never changes pixels, statistics or filter signatures. It resets visible on each load. Sky-sample overlays have separate controls. All overlays are absent from export.
 
 ## Threads and stale results
 

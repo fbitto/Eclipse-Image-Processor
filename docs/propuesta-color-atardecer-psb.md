@@ -2,7 +2,7 @@
 
 > Historical report. This document preserves its original research, measurements and implementation context. Controls, defaults, sequential processing and export behaviour described below may have changed. Use the [current technical guides](README.md) and [validation boundaries](validation.md) for the active application.
 
-Estado: implementado y comprobado con Photoshop 2026. La casilla «Add Color Correction to PSB (sRGB)» está disponible junto al formato de capas y comienza desmarcada.
+Documento histórico del diseño y las pruebas con Photoshop 2026. La interfaz actual usa el ajuste de color neutro y ha retirado esta casilla de exportación.
 
 ## Conclusión
 

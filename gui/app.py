@@ -241,7 +241,7 @@ class EclipseProcessorApp(QMainWindow):
 
         self.btn_compare = QPushButton("View Original")
         self.btn_compare.setCheckable(True)
-        self.btn_compare.setToolTip("Compare with the working input by temporarily bypassing enhancement filters and the separate prominence layer. Background correction, color calibration, warmth and green reduction still apply when enabled. Keeps the selected presentation and exposure. Does not change saved filter settings or exports.")
+        self.btn_compare.setToolTip("Compare with the working input by temporarily bypassing enhancement filters, Neutral color grade, and the separate prominence layer. Background correction and enabled legacy warmth or green reduction still apply. Keeps the selected presentation and exposure. Does not change saved filter settings or exports.")
         self.btn_compare.toggled.connect(self.toggle_compare_mode)
         btn_row.addWidget(self.btn_compare)
 
@@ -707,7 +707,7 @@ class EclipseProcessorApp(QMainWindow):
         self.sl_dark_structure_amount.valueChanged.connect(lambda _: update_dse_visibility(self))
         self.chk_prominences = QCheckBox('Original prominences and chromosphere')
         self.chk_prominences.setEnabled(False)
-        self.chk_prominences.setToolTip('Use the originally loaded RGB, before background extraction, color calibration, Warmth and filters. Adjust its display with Prominences (EV), saturation and Expert prominence contrast. Save a separate dark TIFF and mask; add an editable masked layer when Photoshop layers are exported. Requires RGB. Review the automatic red-excess mask.')
+        self.chk_prominences.setToolTip('Use the originally loaded RGB, before background extraction, color grading and filters. Adjust its display with Prominences (EV), saturation and Expert prominence contrast. Save a separate dark TIFF and mask; add an editable masked layer when Photoshop layers are exported. Requires RGB. Review the automatic red-excess mask.')
         psb_group.addWidget(self.chk_prominences)
         self.sl_prominence_exposure, _ = create_slider(
             'Prominences (EV)', -300, 500, 0, psb_group, divisor=100,
@@ -752,7 +752,7 @@ class EclipseProcessorApp(QMainWindow):
         self.btn_psb_preview = QPushButton('Preview PSB presentation')
         self.btn_psb_preview.setCheckable(True)
         self.btn_psb_preview.setChecked(True)
-        self.btn_psb_preview.setToolTip('Show the Photoshop presentation (default). Turn off to inspect the un-stretched working composition in the viewport. Exports remain presented RGB. Native verification matches the exported presentation; fast view is approximate. The optional Color Correction group is rendered only in Photoshop.')
+        self.btn_psb_preview.setToolTip('Show the Photoshop presentation (default). Turn off to inspect the un-stretched working composition in the viewport. Exports remain presented RGB. Native verification matches the exported presentation; fast view is approximate.')
         self.btn_psb_preview.toggled.connect(self.render_matrix_to_screen)
         psb_group.addWidget(self.btn_psb_preview)
         self.lbl_psb_presentation = QLabel('Auto scale + exposure compensation · Asinh 10')
@@ -771,15 +771,7 @@ class EclipseProcessorApp(QMainWindow):
         self.combo_layers_format.addItem("Photoshop · PSB (16-bit layers)", "psb")
         self.combo_layers_format.addItem("TIFF layers + Photoshop script", "tiff")
         self.combo_layers_format.setToolTip("PSB writes a verified layered file directly. TIFF keeps the individual layers and JSX import script as an alternative. Includes all active ACHF variants.")
-        self.chk_color_correction = QCheckBox('Add Color Correction to PSB (sRGB)')
-        self.chk_color_correction.setToolTip('PSB only: editable gradient map, color balance and sky saturation in a Normal 50% group. Photoshop renders the correction; preview and TIFF/JPEG stay unchanged. Initial masks need review.')
-        layout.addWidget(self.chk_color_correction)
         layout.addWidget(self.combo_layers_format)
-        def update_correction_option():
-            self.chk_color_correction.setEnabled(self.chk_export_layers.isChecked() and self.combo_layers_format.currentData()=='psb')
-        self.chk_export_layers.toggled.connect(update_correction_option)
-        self.combo_layers_format.currentIndexChanged.connect(update_correction_option)
-        update_correction_option()
         self.combo_input_state = ScrollSafeComboBox()
         # Use a Qt list rather than the native macOS popup, whose light item
         # background can conflict with our inherited dark-theme text colours.
@@ -825,7 +817,7 @@ class EclipseProcessorApp(QMainWindow):
         self.combo_input_state.setToolTip('Declare Linear or Non-linear (stretched). The default is Linear; there is no automatic detection. Background equalization requires Linear. This setting does not undo stretching.')
         self.combo_input_state.currentIndexChanged.connect(self.on_input_state_changed)
         self.btn_export = QPushButton("Export Final Image")
-        self.btn_export.setToolTip("Save full-resolution RGB16 TIFF and JPEG using the PSB presentation, plus float32 working sources and validity in a companion folder. The viewport preview toggle does not change these products. Optional Color Correction remains Photoshop-only.")
+        self.btn_export.setToolTip("Save full-resolution RGB16 TIFF and JPEG using the PSB presentation, plus float32 working sources and validity in a companion folder. The viewport preview toggle does not change these products.")
         self.btn_export.clicked.connect(self.export_image_action)
         self.btn_save_settings = QPushButton("Save Settings Only")
         self.btn_save_settings.setToolTip("Save current adjustments to JSON without calculating filters or exporting images. Pixels are not embedded; reopening asks you to locate the original image if its paths are unavailable.")
@@ -1798,7 +1790,6 @@ class EclipseProcessorApp(QMainWindow):
                 green_reduction=self.sl_green_reduction.value()/100,
                 warmth_background=self.background.warmth_parameters(),
                 export_layers=self.chk_export_layers.isChecked(), layers_format=self.combo_layers_format.currentData(),
-                color_correction=self.chk_color_correction.isEnabled() and self.chk_color_correction.isChecked(),
                 psb_exposure_ev=self.sl_psb_exposure.value()/100 if hasattr(self,'sl_psb_exposure') else 0.,
                 psb_preview_jpeg=self.btn_psb_preview.isChecked() if hasattr(self,'btn_psb_preview') else False,
                 input_state=self.combo_input_state.currentData(), processed=processed,export_linear=True,
@@ -1990,7 +1981,7 @@ class EclipseProcessorApp(QMainWindow):
                 self.last_preview_presentation = final
                 if psb_settings is not None:
                     pending = ' · filters pending calculation' if psb_settings.get('pending_filters') else ''
-                    self.lbl_psb_presentation.setText(f"Auto scale: {psb_settings['automatic_scale']:.5g} · Exposure: {psb_settings['exposure_ev']:+.2f} EV\nPSB preview{pending} · Color Correction excluded")
+                    self.lbl_psb_presentation.setText(f"Auto scale: {psb_settings['automatic_scale']:.5g} · Exposure: {psb_settings['exposure_ev']:+.2f} EV\nPSB preview{pending}")
                 else:
                     self.lbl_psb_presentation.setText(f'Auto scale + {self.sl_psb_exposure.value()/100:+.2f} EV · Asinh 10')
                 if grade_error:
