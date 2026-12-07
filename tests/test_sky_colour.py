@@ -277,77 +277,21 @@ class ColourUIAcceptance(unittest.TestCase):
 
     def tearDown(self):close_window(self.w)
 
-    def test_controls_defaults_ranges_order_and_mono_enablement(self):
-        w=self.w
-        self.assertEqual((w.sl_general_warmth.minimum(),w.sl_general_warmth.maximum(),w.sl_general_warmth.value()),(0,100,0))
-        self.assertFalse(w.chk_reduce_green_sky.isChecked())
-        self.assertEqual(w.sl_green_reduction.value(),75)
-        self.assertFalse(w.sl_green_reduction.isEnabled())
-        self.assertFalse(w.sl_general_warmth.isEnabled())
-        self.assertFalse(w.chk_reduce_green_sky.isEnabled())
-        layout=w.appearance_layout
-        self.assertLess(layout.indexOf(w.sl_general_warmth.parameter_row),layout.indexOf(w.sl_warmth.parameter_row))
-        self.assertLess(layout.indexOf(w.sl_warmth.parameter_row),layout.indexOf(w.chk_reduce_green_sky))
-        self.assertIn('Corona',w.sl_warmth.title_label.text())
-
-    def test_green_strength_enablement_settings_and_legacy_default(self):
-        from gui.project_settings import capture_settings,restore_settings,validate_settings
-        w=self.w;rgb,_=scene();w.full_source_rgb=rgb;w.on_input_state_changed()
-        self.assertFalse(w.sl_green_reduction.isEnabled())
-        w.chk_reduce_green_sky.setChecked(True)
-        self.assertTrue(w.sl_green_reduction.isEnabled())
-        w.sl_green_reduction.setValue(95)
-        saved=capture_settings(w);restore_settings(w,saved)
-        self.assertEqual(w.sl_green_reduction.value(),95)
-        legacy=deepcopy(saved);legacy['controls'].pop('sl_green_reduction')
-        restore_settings(w,legacy)
-        self.assertEqual(w.sl_green_reduction.value(),75)
-        for bad in (-1,101):
-            invalid=deepcopy(saved);invalid['controls']['sl_green_reduction']['value']=bad
-            with self.assertRaises(ValueError):validate_settings(w,invalid)
-        w.chk_reduce_green_sky.setChecked(False)
-        self.assertFalse(w.sl_green_reduction.isEnabled())
-
-    def test_controls_visible_for_all_levels_and_enabled_for_rgb(self):
-        w=self.w;rgb,_=scene()
-        w.full_source_rgb=rgb;w.on_input_state_changed()
+    def test_grade_controls_follow_enabled_state_in_all_interface_levels(self):
+        w = self.w
+        self.assertFalse(w.chk_neutral_grade.isEnabled())
+        w.full_source_rgb, _ = scene()
+        w.on_input_state_changed()
+        self.assertTrue(w.chk_neutral_grade.isEnabled())
         for level in range(3):
-            w.ui_level.setCurrentIndex(level)
-            w.chk_neutral_grade.setChecked(True)
-            self.assertTrue(w.sl_sky_temperature.isVisibleTo(w))
-            self.assertTrue(w.sl_corona_temperature.isEnabled())
-            self.assertFalse(w.chk_reduce_green_sky.isVisibleTo(w))
-            w.chk_neutral_grade.setChecked(False)
-            self.assertTrue(w.sl_general_warmth.isVisibleTo(w))
-            self.assertTrue(w.chk_reduce_green_sky.isVisibleTo(w))
-            self.assertTrue(w.sl_general_warmth.isEnabled())
-            self.assertTrue(w.chk_reduce_green_sky.isEnabled())
-
-    def test_new_recipe_roundtrip_and_legacy_defaults_keep_old_corona_amount(self):
-        from gui.project_settings import capture_settings,restore_settings
-        w=self.w;w.sl_warmth.setValue(43);w.sl_general_warmth.setValue(37);w.chk_reduce_green_sky.setChecked(True)
-        saved=capture_settings(w);restore_settings(w,saved)
-        self.assertEqual(capture_settings(w),saved)
-        old=deepcopy(saved)
-        for name in ('sl_general_warmth','chk_reduce_green_sky'):old['controls'].pop(name)
-        restore_settings(w,old)
-        self.assertEqual(w.sl_warmth.value(),43)
-        self.assertEqual(w.sl_general_warmth.value(),0)
-        self.assertFalse(w.chk_reduce_green_sky.isChecked())
-
-    def test_control_edits_do_not_dispatch_numerical_filters(self):
-        w=self.w
-        with patch.object(w,'dispatch_pipeline_request_if_auto') as dispatch,patch.object(w,'render_matrix_to_screen') as render:
-            w.sl_general_warmth.setValue(37);w.chk_reduce_green_sky.setChecked(True)
-            dispatch.assert_not_called()
-            self.assertGreaterEqual(render.call_count,2)
-
-    def test_invalid_saved_values_are_rejected(self):
-        from gui.project_settings import capture_settings,validate_settings
-        saved=capture_settings(self.w)
-        for name,value in (('sl_general_warmth',-1),('sl_general_warmth',101),('chk_reduce_green_sky','yes')):
-            bad=deepcopy(saved);bad['controls'][name]['value']=value
-            with self.subTest(name=name,value=value),self.assertRaises(ValueError):validate_settings(self.w,bad)
+            with self.subTest(level=level):
+                w.ui_level.setCurrentIndex(level)
+                w.chk_neutral_grade.setChecked(True)
+                self.assertTrue(w.sl_sky_temperature.isVisibleTo(w))
+                self.assertTrue(w.sl_corona_temperature.isEnabled())
+                w.chk_neutral_grade.setChecked(False)
+                self.assertFalse(w.sl_sky_temperature.isVisibleTo(w))
+                self.assertNotIn('neutral_grade', w.collect_display_parameters())
 
     def test_presentation_snapshot_copies_values_for_fit_half_and_native(self):
         from core.image_data import resize_observed
@@ -358,24 +302,24 @@ class ColourUIAcceptance(unittest.TestCase):
         w.preview_image=w.raw_image;w.processed_image=w.raw_image.copy()
         for name,value in zip(('x','y','r'),bg['geometry']):
             getattr(w,'txt_'+name).setText(str(value))
-        w.chk_neutral_grade.setChecked(False)
+        w.chk_neutral_grade.setChecked(True)
         wait_for_gui(w)
         for zoom in (None,.5,1.):
             with patch.object(w,'_start_presentation'):
                 w.image_label.set_zoom(zoom)
-                w.sl_general_warmth.setValue(37);w.chk_reduce_green_sky.setChecked(True)
-                w.sl_green_reduction.setValue(95)
+                w.chk_neutral_grade.setChecked(True)
+                w.sl_corona_temperature.setValue(37)
+                w.sl_sky_temperature.setValue(-12)
+                w.sl_sky_level.setValue(95)
                 w.render_matrix_to_screen()
                 job=w._presentation_request
                 try:
                     self.assertIsNotNone(job)
-                    self.assertEqual(job['general_warmth'],.37)
-                    self.assertIs(job['reduce_green_sky'],True)
-                    self.assertEqual(job['green_reduction'],.95)
-                    w.sl_general_warmth.setValue(81);w.chk_reduce_green_sky.setChecked(False)
-                    self.assertEqual(job['general_warmth'],.37)
-                    self.assertIs(job['reduce_green_sky'],True)
-                    self.assertEqual(job['green_reduction'],.95)
+                    self.assertEqual(job['display']['neutral_grade'], dict(
+                        corona_temperature=.37, sky_temperature=-.12, sky_level=.95))
+                    w.sl_corona_temperature.setValue(81);w.chk_neutral_grade.setChecked(False)
+                    self.assertEqual(job['display']['neutral_grade'], dict(
+                        corona_temperature=.37, sky_temperature=-.12, sky_level=.95))
                 finally:
                     w._presentation_request=None
 
@@ -385,11 +329,11 @@ class ColourUIAcceptance(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             source=Path(tmp)/'new.tif'
             tifffile.imwrite(source,rgb.astype(np.float32),photometric='rgb')
-            w.sl_general_warmth.setValue(71);w.chk_reduce_green_sky.setChecked(True)
+            w.sl_corona_temperature.setValue(71);w.chk_neutral_grade.setChecked(False)
             with patch.object(w,'detect_lunar_limb',return_value=(180,120,12)):
                 w.open_file(str(source));wait_for_gui(w)
-            self.assertEqual(w.sl_general_warmth.value(),0)
-            self.assertFalse(w.chk_reduce_green_sky.isChecked())
+            self.assertEqual(w.sl_corona_temperature.value(),0)
+            self.assertTrue(w.chk_neutral_grade.isChecked())
 
     def test_export_snapshot_copies_controls_without_starting_export(self):
         w=self.w;rgb,bg=scene()
@@ -399,8 +343,9 @@ class ColourUIAcceptance(unittest.TestCase):
             getattr(w,'txt_'+name).setText(str(value))
         w.on_input_state_changed();wait_for_gui(w)
         w.background.dirty=False
-        w.sl_general_warmth.setValue(37);w.chk_reduce_green_sky.setChecked(True)
-        w.sl_green_reduction.setValue(95)
+        w.sl_corona_temperature.setValue(37)
+        w.sl_sky_temperature.setValue(-12)
+        w.sl_sky_level.setValue(95)
         wait_for_gui(w)
         with tempfile.TemporaryDirectory() as tmp, \
              patch('gui.app.QFileDialog.getSaveFileName',return_value=(str(Path(tmp)/'out.tif'),'')), \
@@ -410,12 +355,11 @@ class ColourUIAcceptance(unittest.TestCase):
             try:
                 self.assertIsNotNone(thread,w.status_label.text())
                 job=thread.request
-                self.assertEqual(job['green_reduction'],.95)
-                self.assertEqual(job['general_warmth'],.37)
-                self.assertIs(job['reduce_green_sky'],True)
-                w.sl_general_warmth.setValue(81);w.chk_reduce_green_sky.setChecked(False)
-                self.assertEqual(job['general_warmth'],.37)
-                self.assertIs(job['reduce_green_sky'],True)
+                self.assertEqual(job['display']['neutral_grade'], dict(
+                    corona_temperature=.37, sky_temperature=-.12, sky_level=.95))
+                w.sl_corona_temperature.setValue(81);w.chk_neutral_grade.setChecked(False)
+                self.assertEqual(job['display']['neutral_grade'], dict(
+                    corona_temperature=.37, sky_temperature=-.12, sky_level=.95))
             finally:
                 w._export_thread=None
                 if thread is not None:thread.deleteLater()
@@ -427,15 +371,18 @@ class ColourUIAcceptance(unittest.TestCase):
         from core.presentation import psb_presentation_settings
         from core.result_cache import parameter_signature
         w=self.w;rgb,bg=scene(green=True)
+        y, x = np.indices(rgb.shape[:2])
+        cx, cy, radius = bg['geometry']
+        inner = .24 * np.maximum(1 - np.hypot(x-cx,y-cy)/(3*radius), 0.)**2
+        rgb = rgb + inner[..., None] * np.array([1., .85, .7])
         source=(rgb @ [.299,.587,.114]).astype(np.float32)
         w.full_raw_image=w.raw_image=w.preview_image=source
         w.full_source_rgb=w.original_source_rgb=rgb
         for name,value in zip(('x','y','r'),bg['geometry']):
             getattr(w,'txt_'+name).setText(str(value))
-        w.chk_neutral_grade.setChecked(False)
-        w.sl_background_radius.setValue(60)
-        w.sl_general_warmth.setValue(35);w.sl_warmth.setValue(60)
-        w.chk_reduce_green_sky.setChecked(True)
+        w.chk_neutral_grade.setChecked(True)
+        w.sl_corona_temperature.setValue(35)
+        w.sl_sky_temperature.setValue(-20)
         wait_for_gui(w)
         params=w.collect_filter_parameters(source.shape)
         engine=engine_for(w.filter_worker)
@@ -445,8 +392,10 @@ class ColourUIAcceptance(unittest.TestCase):
         with patch.object(engine,'_calculate',side_effect=AssertionError('Recalculated a numerical filter')):
             w.set_preview_zoom(1.);wait_for_gui(w)
             settings=psb_presentation_settings(source,rgb=rgb,params=params,exposure_ev=w.sl_psb_exposure.value()/100)
+            settings['neutral_grade']=w.collect_display_parameters()['neutral_grade']
             package=build_layer_package(w.filter_worker,source,params,settings,'synthetic.fits',rgb=rgb,
-                warmth=.6,general_warmth=.35,reduce_green_sky=True,warmth_background=w.background.warmth_parameters())
+                warmth_background=w.background.warmth_parameters())
+            self.assertIn('grade_sky',[layer.record['filter'] for layer in package.layers])
         expected=np.clip(package.combined.astype(float)/65535*255,0,255).astype(np.uint8)
         np.testing.assert_allclose(w.image_label._native_pixels,expected,atol=1,rtol=0)
 
@@ -459,9 +408,8 @@ class ColourUIAcceptance(unittest.TestCase):
         w.full_raw_image=w.raw_image=w.preview_image=source
         for name,value in zip(('x','y','r'),bg['geometry']):
             getattr(w,'txt_'+name).setText(str(value))
-        w.on_input_state_changed();w.chk_neutral_grade.setChecked(False)
-        w.sl_general_warmth.setValue(35);w.sl_warmth.setValue(40)
-        w.chk_reduce_green_sky.setChecked(True)
+        w.on_input_state_changed()
+        w.sl_corona_temperature.setValue(35)
         w.sl_prominence_exposure.setValue(200);w.sl_prominence_edge_softness.setValue(0)
         for psb in (False,True):
             with self.subTest(psb=psb):
@@ -484,8 +432,8 @@ class ColourUIAcceptance(unittest.TestCase):
         w.full_raw_image=w.raw_image=w.preview_image=source
         for name,value in zip(('x','y','r'),bg['geometry']):
             getattr(w,'txt_'+name).setText(str(value))
-        w.on_input_state_changed();w.chk_neutral_grade.setChecked(False)
-        w.sl_general_warmth.setValue(35);w.chk_reduce_green_sky.setChecked(True)
+        w.on_input_state_changed()
+        w.sl_corona_temperature.setValue(35)
         w.sl_prominence_exposure.setValue(200);w.sl_prominence_edge_softness.setValue(0)
         w.chk_prominences.setChecked(True)
         for index in (1,2):

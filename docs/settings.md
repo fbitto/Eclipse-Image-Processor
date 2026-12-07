@@ -67,18 +67,9 @@ Prominence contrast is optional in older v4 recipes and restores to 1.0 when omi
 
 The optional `sec_nafe`, `combo_nafe_sigma`, `combo_nafe_window` and `sl_nafe_*` controls use the existing version-4 envelope. Older recipes without them restore NAFE disabled, automatic residual-MAD sigma, multiplier 12, noise region 4 reference radii, residual guide sigma 4 native pixels and window 129. Manual `nafe_sigma` uses working linear input units; automatic mode records null in the parameter snapshot and the effective measured sigma in the layer receipt. `nafe_scale` identifies target/native resolution for the window and residual guide. Hidden Expert values persist. See [NAFE](nafe-ael.md) for noise fallbacks and the approximate-preview contract.
 
-## General and corona colour controls
+## Neutral color grade
 
-The optional `chk_neutral_grade` enables an independent sky/corona display grade using `background_samples`. Its sliders are `sl_corona_temperature` and `sl_sky_temperature` (−100 to 100, both default 0) and `sl_sky_level` (60–140, default 100). Recipes without these controls use the neutral defaults. The retired `chk_calibrate_colour` setting is ignored. Legacy warmth and green settings retain their values while the grade is active. The grade reuses the robust sampled RGB plane fit, measures a corona reference from 1.05–1.6 disk radii, and applies separate display deltas above the existing detail layers. If the regular grid cannot support a fit, the grade retries at 25 samples per row using the same exclusion radius. This retry leaves the saved points and grid setting intact. Edited sample lists are used as supplied. Reduced preview recalculates the fit from the reduced image. Use native preview to inspect the export result.
-
-`sl_warmth` retains the existing Corona warmth percentage. Optional
-`sl_general_warmth` (integer 0–100, default 0) and `chk_reduce_green_sky`
-(boolean, default false), and optional `sl_green_reduction` (integer 0–100, default 75) are presentation settings. Older version-4 recipes
-restore warmth to 0, green enablement to off and green strength to 75% while retaining their saved corona value.
-Direct image loads reset both new controls. All modes expose them for RGB input.
-General warmth precedes additive corona warmth and sky-only green suppression;
-changes reuse numerical filters. Sky masks use the untinted presentation and
-native sky-sample coordinates. A failed sky fit bypasses only the masked stages.
+The optional `chk_neutral_grade` enables an independent sky/corona display grade using `background_samples`. Its sliders are `sl_corona_temperature` and `sl_sky_temperature` (−100 to 100, both default 0) and `sl_sky_level` (60–140, default 100). Recipes without these controls use the neutral defaults. Recipes can switch the grade off to use the working RGB directly. EIP ignores retired color-control fields when reopening older recipes. The grade reuses the robust sampled RGB plane fit, measures a corona reference from 1.05–1.6 disk radii, and applies separate display deltas above the existing detail layers. If the regular grid cannot support a fit, the grade retries at 25 samples per row using the same exclusion radius. This retry leaves the saved points and grid setting intact. Edited sample lists are used as supplied. Reduced preview recalculates the fit from the reduced image. Use native preview to inspect the export result.
 
 AEL WOW noise reduction is saved as raw slider ticks in `sl_wow_noise_reduction` (0–50, displayed 0–5). Missing controls reset to 0. The numerical `wow_noise_reduction` value enters the WOW cache signature and exported recipe. Other WOW backends ignore it and retain its saved value.
 

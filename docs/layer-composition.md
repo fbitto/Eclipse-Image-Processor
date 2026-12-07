@@ -99,14 +99,7 @@ Same-mask image/alpha parity passes for all three AEL ACHF variants and guided W
 
 ## Presentation colour layers
 
-Above the RGB Color layer, General warmth provides an RGB-wide baseline,
-Corona warmth adds enhanced coronal excess, and Reduce green sky suppresses
-an adjustable 0–100% (default 75%) of positive G − (R+B)/2 only in supported sky. All use Normal RGB16 targets
-with separate editable alpha16 masks. Coverage is measured before tinting and
-is independent of warmth strengths. Unsupported sky sampling disables the
-masked stages, while general warmth remains available. Original prominence
-RGB and masks are composed afterward and keep their independent colours.
-Neutral/off settings retain the historical layer list and corona-only pixels.
+With Neutral color grade enabled, the presentation adds editable **Sky grade** and **Corona grade** layers above RGB Color. Each carries a signed RGB16 change with a separate 16-bit pixel mask. The layer pair uses sky samples and the inner corona as separate neutral references. When the grade is off, the presentation uses the working RGB without these layers. Original prominences use their own RGB and mask and are composed above the grade.
 
 ## Optional revised normalization
 

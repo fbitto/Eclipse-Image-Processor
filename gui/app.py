@@ -241,7 +241,7 @@ class EclipseProcessorApp(QMainWindow):
 
         self.btn_compare = QPushButton("View Original")
         self.btn_compare.setCheckable(True)
-        self.btn_compare.setToolTip("Compare with the working input by temporarily bypassing enhancement filters, Neutral color grade, and the separate prominence layer. Background correction and enabled legacy warmth or green reduction still apply. Keeps the selected presentation and exposure. Does not change saved filter settings or exports.")
+        self.btn_compare.setToolTip("Compare with the working input by temporarily bypassing enhancement filters, Neutral color grade, and the separate prominence layer. Enabled background correction still applies. Keeps the selected presentation and exposure. Does not change saved filter settings or exports.")
         self.btn_compare.toggled.connect(self.toggle_compare_mode)
         btn_row.addWidget(self.btn_compare)
 
@@ -661,24 +661,6 @@ class EclipseProcessorApp(QMainWindow):
         for slider in (self.sl_corona_temperature, self.sl_sky_temperature, self.sl_sky_level):
             slider.valueChanged.connect(lambda _: self.presentation_timer.start(100))
         self.chk_neutral_grade.toggled.connect(self._on_neutral_grade_changed)
-        self.sl_general_warmth, _ = create_slider('General warmth', 0, 100, 0, self.appearance_layout,
-            tooltip='Warm sky and corona together. Corona warmth adds extra tint above this baseline. Zero bypasses the adjustment. Requires RGB, but no sky fit. Original prominences keep their own color controls.')
-        self.sl_general_warmth.setEnabled(False)
-        self.sl_general_warmth.valueChanged.connect(lambda _: self.render_matrix_to_screen())
-        self.sl_warmth, _ = create_slider('Corona warmth', 0, 100, 0, self.appearance_layout,
-            tooltip='Add warmth to enhanced corona and streamers above the General warmth baseline, while protecting sampled sky color. Zero adds no extra tint. Requires RGB and at least six usable sky patches spread across the image; review Background Gradient samples even when equalization is off. Exported layers have an editable mask. Original prominences keep their own color controls.')
-        self.sl_warmth.setEnabled(False)
-        self.sl_warmth.valueChanged.connect(lambda _: self.render_matrix_to_screen())
-        self.chk_reduce_green_sky = QCheckBox('Reduce green sky')
-        self.chk_reduce_green_sky.setStyleSheet(CHECKBOX_STYLE)
-        self.chk_reduce_green_sky.setToolTip('Conservatively reduce excess green only in sampled sky, protecting corona and original prominences. Requires a supported sky fit; review Background Gradient samples. Off by default.')
-        self.chk_reduce_green_sky.setEnabled(False)
-        self.chk_reduce_green_sky.toggled.connect(self._on_green_sky_changed)
-        self.appearance_layout.addWidget(self.chk_reduce_green_sky)
-        self.sl_green_reduction, _ = create_slider('Green reduction (%)', 0, 100, 75, self.appearance_layout,
-            tooltip='Strength of green suppression in supported sky. Zero bypasses it; 100% removes the measured green excess above the red/blue average where the sky mask is fully active. The soft mask blends the correction and luminance is retained. Default 75%.')
-        self.sl_green_reduction.setEnabled(False)
-        self.sl_green_reduction.valueChanged.connect(lambda _: self.render_matrix_to_screen())
         self._on_neutral_grade_changed()
 
     def _build_presentation_section(self, layout: QVBoxLayout):
@@ -841,18 +823,11 @@ class EclipseProcessorApp(QMainWindow):
 
     def _on_neutral_grade_changed(self, *_):
         active = self.chk_neutral_grade.isChecked()
-        for widget in (self.sl_general_warmth.parameter_row, self.sl_warmth.parameter_row,
-                       self.chk_reduce_green_sky, self.sl_green_reduction.parameter_row):
-            widget.setVisible(not active)
         for slider in (self.sl_corona_temperature, self.sl_sky_temperature, self.sl_sky_level):
             slider.parameter_row.setVisible(active)
             slider.setEnabled(self.full_source_rgb is not None)
         if self.full_raw_image is not None:
             self.render_matrix_to_screen()
-
-    def _on_green_sky_changed(self, *_):
-        self.sl_green_reduction.setEnabled(self.full_source_rgb is not None and self.chk_reduce_green_sky.isChecked())
-        self.render_matrix_to_screen()
 
     def on_input_state_changed(self, *_):
         warning = getattr(self, '_input_linearity_warning', '')
@@ -866,10 +841,6 @@ class EclipseProcessorApp(QMainWindow):
             self.chk_background.setChecked(False)
         self.chk_neutral_grade.setEnabled(self.full_source_rgb is not None)
         self._on_neutral_grade_changed()
-        self.sl_warmth.setEnabled(self.full_source_rgb is not None)
-        self.sl_general_warmth.setEnabled(self.full_source_rgb is not None)
-        self.chk_reduce_green_sky.setEnabled(self.full_source_rgb is not None)
-        self.sl_green_reduction.setEnabled(self.full_source_rgb is not None and self.chk_reduce_green_sky.isChecked())
         self.chk_prominences.setEnabled(self.original_source_rgb is not None)
         if self.original_source_rgb is None:
             self.chk_prominences.setChecked(False)
@@ -1655,11 +1626,7 @@ class EclipseProcessorApp(QMainWindow):
                 self.sl_corona_temperature.setValue(0)
                 self.sl_sky_temperature.setValue(0)
                 self.sl_sky_level.setValue(100)
-                with QSignalBlocker(self.sl_warmth), QSignalBlocker(self.sl_general_warmth), QSignalBlocker(self.chk_reduce_green_sky), QSignalBlocker(self.sl_green_reduction), QSignalBlocker(self.sl_prominence_saturation):
-                    self.sl_warmth.setValue(0)
-                    self.sl_general_warmth.setValue(0)
-                    self.chk_reduce_green_sky.setChecked(False)
-                    self.sl_green_reduction.setValue(75)
+                with QSignalBlocker(self.sl_prominence_saturation):
                     self.sl_prominence_saturation.setValue(65)
             self.combo_input_state.setVisible(True)
             self.source_path = file_path
@@ -1784,10 +1751,6 @@ class EclipseProcessorApp(QMainWindow):
                 prominence_saturation=self.sl_prominence_saturation.value()/100,
                 prominence_contrast=self.sl_prominence_contrast.value()/20,
                 prominence_edge_softness=self.sl_prominence_edge_softness.value()/10,
-                warmth=self.sl_warmth.value()/100,
-                general_warmth=self.sl_general_warmth.value()/100,
-                reduce_green_sky=self.chk_reduce_green_sky.isChecked(),
-                green_reduction=self.sl_green_reduction.value()/100,
                 warmth_background=self.background.warmth_parameters(),
                 export_layers=self.chk_export_layers.isChecked(), layers_format=self.combo_layers_format.currentData(),
                 psb_exposure_ev=self.sl_psb_exposure.value()/100 if hasattr(self,'sl_psb_exposure') else 0.,
@@ -1894,10 +1857,6 @@ class EclipseProcessorApp(QMainWindow):
                 prominence_saturation=self.sl_prominence_saturation.value()/100,
                 prominence_contrast=self.sl_prominence_contrast.value()/20,
                 prominence_edge_softness=self.sl_prominence_edge_softness.value()/10,
-                warmth=self.sl_warmth.value()/100,
-                general_warmth=self.sl_general_warmth.value()/100,
-                reduce_green_sky=self.chk_reduce_green_sky.isChecked(),
-                green_reduction=self.sl_green_reduction.value()/100,
                 warmth_background=self.background.warmth_parameters(),
                 prominence_view=self.prominence_view.currentData(),
                 colour_cache=self._colour_cache, preview_cache=self._preview_colour_cache,

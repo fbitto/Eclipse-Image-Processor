@@ -144,16 +144,16 @@ class BackgroundGuiTests(unittest.TestCase):
 
     def tearDown(self):close_window(self.w)
 
-    def test_warmth_preview_export_and_sample_cache_invalidation(self):
+    def test_grade_preview_export_and_sample_cache_invalidation(self):
         import tempfile, time
         from pathlib import Path
         from PySide6.QtTest import QTest
         from core.warmth import colour_layers
         w = self.w
-        w.sl_warmth.setEnabled(True)
-        w.sl_warmth.setValue(100)
+        w.chk_neutral_grade.setChecked(True)
+        w.sl_corona_temperature.setValue(100)
         w.render_matrix_to_screen();wait_for_gui(w)
-        # Warmth is now a display layer; cached calibrated/linear RGB is unchanged.
+        # The grade uses working RGB without changing the cached pixels.
         self.assertIs(w._colour_cache[0],w.full_source_rgb)
         revision = w._colour_revision
         w.sl_background_radius.setValue(50)
@@ -164,15 +164,15 @@ class BackgroundGuiTests(unittest.TestCase):
         w.background.points = []
         w.background.invalidate(False);wait_for_gui(w)
         self.assertIs(w._colour_cache[0], w.full_source_rgb)
-        self.assertIsNone(snapshot['points'])
+        self.assertGreaterEqual(len(snapshot['points']),6)
         w.background.points = None
         w.background.invalidate(False);wait_for_gui(w)
         w.combo_input_state.setCurrentIndex(w.combo_input_state.findData('linear'))
         self.assertEqual(w._colour_cache[2]['method'], 'none')
         with tempfile.TemporaryDirectory() as tmp:
             w.chk_export_layers.setChecked(False)
-            with patch('gui.app.QFileDialog.getSaveFileName', return_value=(str(Path(tmp)/'warm.tif'), '')), \
-                 patch('core.export.colour_layers', wraps=colour_layers) as warmth:
+            with patch('gui.app.QFileDialog.getSaveFileName', return_value=(str(Path(tmp)/'grade.tif'), '')), \
+                 patch('core.export.colour_layers', wraps=colour_layers) as grade:
                 w.export_image_action()
                 deadline = time.monotonic()+30
                 while (w.background.thread is not None or w._export_thread is not None
@@ -181,9 +181,9 @@ class BackgroundGuiTests(unittest.TestCase):
                 self.assertIsNone(w._export_thread)
                 self.app.processEvents();wait_for_gui(w)
                 self.assertIn('Exported', w.status_label.text())
-                kwargs = warmth.call_args.kwargs
+                kwargs = grade.call_args.kwargs
                 self.assertEqual(kwargs['background'], w.background.warmth_parameters())
-                self.assertEqual(kwargs['warmth'],1.)
+                self.assertEqual(kwargs['neutral_grade']['corona_temperature'],1.)
 
     def test_enable_disable_prepares_all_layers_and_keeps_original(self):
         w=self.w

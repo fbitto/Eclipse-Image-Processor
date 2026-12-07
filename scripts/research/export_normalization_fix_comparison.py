@@ -38,7 +38,6 @@ def main():
         for key,entry in snapshot['controls'].items():
             if key.startswith('achf_ael_controls.') and key.endswith('.enabled') or key=='chk_achf_adaptive':entry['value']=True
         for name in ('fnrgf','tangential','achf'):snapshot['controls']['sl_'+name+'_opacity']['value']=10
-        snapshot['controls']['sl_general_warmth']['value']=35;snapshot['controls']['sl_warmth']['value']=40;snapshot['controls']['chk_reduce_green_sky']['value']=True
         snapshot['controls']['chk_prominences']['value']=True
         w=EclipseProcessorApp();w.auto_calculate=False;w.full_raw_image=full;w.raw_image=w.preview_image=loaded['preview'];w._display_reference_source=full;w._display_bounds=loaded['display_bounds']
         restore_settings(w,snapshot);p=w.collect_filter_parameters(full.shape,include_mask=False);snapshot=capture_settings(w)

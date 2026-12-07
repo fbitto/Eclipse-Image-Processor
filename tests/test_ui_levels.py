@@ -141,8 +141,8 @@ class UILevelTests(unittest.TestCase):
         layout=w.appearance_layout
         self.assertLess(layout.indexOf(w.chk_neutral_grade),layout.indexOf(w.sl_sky_level.parameter_row))
         self.assertLess(layout.indexOf(w.sl_psb_exposure.parameter_row),layout.indexOf(w.chk_neutral_grade))
-        self.assertEqual(w.sl_warmth.title_label.text(),'Corona warmth')
-        self.assertIsInstance(w.sl_warmth.title_label,QLabel)
+        self.assertEqual(w.sl_corona_temperature.title_label.text(),'Corona temperature')
+        self.assertIsInstance(w.sl_corona_temperature.title_label,QLabel)
         self.assertIsNot(w.chk_verify_preview.parentWidget(),w.status_label.parentWidget())
         self.assertIs(w.combo_input_state.parentWidget(),w.preparation_layout.parentWidget())
         self.assertIs(w.combo_normalization_mode.parentWidget(),w.filter_settings_layout.parentWidget())

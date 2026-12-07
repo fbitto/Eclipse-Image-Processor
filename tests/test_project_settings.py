@@ -21,13 +21,16 @@ class ProjectSettingsTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):cls.app=QApplication.instance() or QApplication([])
 
-    def test_neutral_grade_restores_values_and_retains_legacy_controls(self):
+    def test_neutral_grade_restores_values_and_ignores_retired_controls(self):
         w = EclipseProcessorApp()
         w.auto_calculate = False
         try:
-            w.sl_general_warmth.setValue(67)
             legacy = capture_settings(w)
-            legacy['controls']['chk_calibrate_colour'] = dict(kind='check', value=True)
+            legacy['controls'].update(
+                chk_calibrate_colour=dict(kind='check', value=True),
+                chk_reduce_green_sky=dict(kind='check', value=True),
+                sl_general_warmth=dict(kind='slider', value=67),
+            )
             for name in ('chk_neutral_grade', 'sl_corona_temperature', 'sl_sky_temperature', 'sl_sky_level'):
                 legacy['controls'].pop(name)
             w.chk_neutral_grade.setChecked(True)
@@ -35,16 +38,14 @@ class ProjectSettingsTests(unittest.TestCase):
             w.sl_sky_temperature.setValue(50)
             w.sl_sky_level.setValue(80)
             saved = capture_settings(w)
-            self.assertTrue(w.sl_general_warmth.parameter_row.isHidden())
-            self.assertTrue(w.chk_reduce_green_sky.isHidden())
             self.assertFalse(w.sl_sky_level.parameter_row.isHidden())
             restore_settings(w, legacy)
             self.assertTrue(w.chk_neutral_grade.isChecked())
             self.assertNotIn('chk_calibrate_colour', capture_settings(w)['controls'])
+            self.assertNotIn('sl_general_warmth', capture_settings(w)['controls'])
+            self.assertNotIn('chk_reduce_green_sky', capture_settings(w)['controls'])
             w.chk_neutral_grade.setChecked(False)
             self.assertTrue(w.sl_sky_level.parameter_row.isHidden())
-            self.assertFalse(w.sl_general_warmth.parameter_row.isHidden())
-            self.assertEqual(w.sl_general_warmth.value(), 67)
             self.assertEqual(w.sl_sky_level.value(), 100)
             restore_settings(w, saved)
             self.assertEqual(capture_settings(w), saved)
