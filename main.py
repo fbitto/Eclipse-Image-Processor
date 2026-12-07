@@ -83,10 +83,10 @@ def main():
             window.activateWindow()
 
         show_action = menu.addAction("Show window", show_window)
-        show_action.setToolTip("Show or restore the main application window")
+        show_action.setToolTip("Bring the main window to the front, restoring it if minimized.")
         menu.addSeparator()
         quit_action = menu.addAction("Quit", window.close)
-        quit_action.setToolTip("Close the application after the current worker finishes")
+        quit_action.setToolTip("Request cancellation of active processing and close when background tasks have stopped.")
         tray.setContextMenu(menu)
         tray.show()
 

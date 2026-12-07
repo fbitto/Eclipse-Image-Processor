@@ -253,9 +253,9 @@ def create_filter_group(group_title: str, control_layout: QVBoxLayout) -> QVBoxL
     group_help={
         'PREPARATION':'Declare the input type, set solar geometry and prepare sky samples before enhancement.',
         'APPEARANCE':'Exposure, neutral sky and corona grading, dark structures and original prominences for preview and presented exports.',
-        'EXPORT':'Choose output formats and optional editable layers, or save the processing settings.',
+        'EXPORT':'Export the finished image, choose an editable layer format, or save a settings JSON for later.',
         'FILTER STATISTICS & NORMALIZATION':'Choose samples used to estimate filter models and how signed detail is displayed. Statistical exclusions do not replace missing-data validity. Per-filter contrast choices can override global normalization. Hidden in Basic; values are retained.',
-        'RADIAL ENHANCEMENT':'Radial normalization uses the configured reference disk geometry.',
+        'RADIAL ENHANCEMENT':'Reduce the radial brightness falloff so faint corona is easier to see. These filters use the reference disk center and radius.',
         'RADIAL HISTOGRAM EQUALIZATION':'Adjust contrast by ranking working-input intensities within radial distributions.',
         'MULTI-SCALE / WAVELETS':'Extract contrast at multiple spatial scales from the shared working input, including enabled background equalization.',
         'SHARPENING':'Independent signed-detail layers; each starts from the shared working input, including enabled background equalization.',

@@ -158,7 +158,7 @@ class EclipseProcessorApp(QMainWindow):
         viewer_layout.setSpacing(6)
         zoom_row=QHBoxLayout()
         view_label=QLabel('View:')
-        view_label.setToolTip('Preview magnification: Fit, 50%, 100% or 200% of native pixels.')
+        view_label.setToolTip('Choose how much of the image to see and which resolution to use for preview calculations.')
         zoom_row.addWidget(view_label)
         self.zoom_buttons=QButtonGroup(self)
         self.zoom_buttons.setExclusive(True)
@@ -174,14 +174,14 @@ class EclipseProcessorApp(QMainWindow):
         self.zoom_buttons.button(0).setChecked(True)
         zoom_row.addStretch()
         self.lbl_view_state=QLabel('Open an image')
-        self.lbl_view_state.setToolTip('Current preview magnification and native-resolution availability.')
+        self.lbl_view_state.setToolTip('Shows the current view and whether the native-resolution preview is ready.')
         zoom_row.addWidget(self.lbl_view_state)
         self.zoom_toolbar=QWidget()
         self.zoom_toolbar.setLayout(zoom_row)
         view_header=QHBoxLayout()
         view_header.addWidget(self.zoom_toolbar,stretch=1)
         self.btn_cancel_export=QPushButton('Cancel export')
-        self.btn_cancel_export.setToolTip('Stop at the next safe checkpoint. An active write finishes first; completed companion packages may remain.')
+        self.btn_cancel_export.setToolTip('Cancel at the next safe checkpoint. An active write may finish in temporary storage. Cancellation is available until the app begins publishing the export files.')
         self.btn_cancel_export.clicked.connect(self.cancel_export)
         self.btn_cancel_export.hide()
         view_header.addWidget(self.btn_cancel_export)
@@ -189,7 +189,7 @@ class EclipseProcessorApp(QMainWindow):
         self.image_label=ImageView()
         self.image_label.circle_center_requested.connect(self.on_circle_center_requested)
         self.image_label.view_changed.connect(self._update_view_scale_label)
-        self.image_label.setToolTip('Fit shows the complete image. 50% calculates at half resolution; 100% and 200% inspect native pixels: drag, scroll or use arrow keys to pan. Ctrl-click (Command-click on macOS) moves the disk center.')
+        self.image_label.setToolTip('Fit shows the whole frame. 50% uses half-resolution calculations. At 100% and 200%, drag, scroll or use the arrow keys to pan across native detail. Ctrl-click (Command-click on macOS) moves the reference disk center.')
         viewer_layout.addWidget(self.image_label,stretch=1)
         main_layout.addWidget(viewer_panel,stretch=3)
 
@@ -235,26 +235,26 @@ class EclipseProcessorApp(QMainWindow):
 
         btn_row = QHBoxLayout()
         self.btn_load = QPushButton("Open Image / Settings")
-        self.btn_load.setToolTip("Open a settings JSON to restore its original image and adjustments; locate the original if its saved paths are unavailable. Or open TIFF, FITS, XISF, PNG, JPEG or BMP. Filters use monochrome intensity; source RGB is retained for preview and export. Missing samples remain excluded.")
+        self.btn_load.setToolTip('Open an image or a saved settings JSON. A JSON restores the original image and its adjustments and prompts you to locate the source if it moved. Supported images include TIFF, FITS, XISF, PNG, JPEG and BMP.')
         self.btn_load.clicked.connect(self.load_image_action)
         btn_row.addWidget(self.btn_load)
 
         self.btn_compare = QPushButton("View Original")
         self.btn_compare.setCheckable(True)
-        self.btn_compare.setToolTip("Compare with the working input by temporarily bypassing enhancement filters, Neutral color grade, and the separate prominence layer. Enabled background correction still applies. Keeps the selected presentation and exposure. Does not change saved filter settings or exports.")
+        self.btn_compare.setToolTip('Compare the enhanced view with the working input. The comparison bypasses filters, dark structure enhancement, Neutral color grade and the separate prominence layer. It keeps background equalization, exposure and the selected presentation.')
         self.btn_compare.toggled.connect(self.toggle_compare_mode)
         btn_row.addWidget(self.btn_compare)
 
         self.btn_auto_calc = QPushButton("Auto Calculate")
         self.btn_auto_calc.setCheckable(True)
         self.btn_auto_calc.setChecked(True)
-        self.btn_auto_calc.setToolTip("Recalculate automatically after a 650 ms pause in geometry or filter adjustments")
+        self.btn_auto_calc.setToolTip('Update the preview automatically after you pause for 650 ms while editing geometry or filter settings. Turn off to choose when to Calculate.')
         self.btn_auto_calc.clicked.connect(self.toggle_auto_calc_mode)
         btn_row.addWidget(self.btn_auto_calc)
 
         self.btn_recalc = QPushButton("🔄")
         self.btn_recalc.setFixedSize(32, 26)
-        self.btn_recalc.setToolTip("Update the preview with the current settings. Reuse cached layers and calculate only missing or changed filters. If busy, queue the latest settings.")
+        self.btn_recalc.setToolTip('Apply the current settings to the preview. The app reuses unchanged filter layers and queues your latest settings if a calculation is already running.')
         self.btn_recalc.clicked.connect(self.dispatch_pipeline_request)
         self.btn_recalc.setVisible(False)
         btn_row.addWidget(self.btn_recalc)
@@ -262,7 +262,7 @@ class EclipseProcessorApp(QMainWindow):
         top_header_layout.addLayout(btn_row)
         self.chk_verify_preview = QCheckBox('Full-resolution preview')
         self.chk_verify_preview.setChecked(False)
-        self.chk_verify_preview.setToolTip('Use native filter calculations even in Fit view. 50% calculates at half resolution; 100% and 200% request native resolution automatically. Export reuses native layers when settings match. Disable and use Fit for fast approximate editing.')
+        self.chk_verify_preview.setToolTip('Use full-resolution filter calculations in Fit view to check fine detail before export. 50% still uses half resolution. 100% and 200% request full resolution automatically. Export can reuse matching native layers.')
         self.chk_verify_preview.toggled.connect(self.dispatch_pipeline_request_if_auto)
         view_header.insertWidget(1,self.chk_verify_preview)
         right_layout.addWidget(top_header_panel)
@@ -282,7 +282,7 @@ class EclipseProcessorApp(QMainWindow):
         main_layout.addWidget(right_container)
 
         self.lbl_input_linearity = QLabel()
-        self.lbl_input_linearity.setToolTip('Explicit input type declaration; no automatic detection. This does not undo a previous stretch.')
+        self.lbl_input_linearity.setToolTip('Choose the input type based on how the image was prepared. Declaring a type leaves the source pixel values as loaded.')
         self.lbl_input_linearity.setWordWrap(False)
         self.lbl_input_linearity.setStyleSheet("color: #e5a00d; font-size: 11px;")
         self.lbl_input_linearity.setVisible(False)
@@ -301,7 +301,7 @@ class EclipseProcessorApp(QMainWindow):
         build_achf_cards(self)
         self._build_presentation_section(control_layout)
         input_label=QLabel('Input type')
-        input_label.setToolTip('Explicit input declaration: Linear or Non-linear (stretched). No automatic detection.')
+        input_label.setToolTip('Choose Linear for an unstretched image, or Non-linear for an image that already has a display stretch.')
         self.preparation_layout.insertWidget(0,input_label)
         self.preparation_layout.insertWidget(1,self.combo_input_state)
         self.preparation_layout.insertWidget(2,self.lbl_input_linearity)
@@ -313,20 +313,22 @@ class EclipseProcessorApp(QMainWindow):
         add_ui_levels(self,top_header_layout)
         section_help = {
             self.sec_geo: "Set the disk center and reference radius in native image pixels for radial filtering and the circle overlay.",
-            self.sec_nrgf: "Normalizing Radial Graded Filter (AEL): continuous annular brightness and spread on linear input; independent Multiply layer. Undefined annuli stay transparent.",
-            self.sec_nafe: "AEL NAFE: noise-adaptive fuzzy equalization of linear input; independent Overlay layer. Expert exposes noise and support controls. Fast preview is approximate; export calculates natively.",
-            self.sec_fnrgf: "Fourier Normalizing Radial Gradient Filter: model annular brightness and spread as functions of angle.",
-            self.sec_mgn: "Multi-scale Gaussian Normalization: combine local contrast at several scales with a global gamma image.",
-            self.sec_wow: "Wavelets Optimized Whitening: normalize multiscale contrast with optional noise suppression.",
-            self.sec_rhef: "Radial Histogram Equalization: map intensities to ranks within radial distributions.",
-            self.sec_tangential: "Tangential detail: subtract an angular background from observed intensities to form an independent signed-detail layer. Source-relative contrast is the Basic starting mapping.",
-            self.sec_larson_sekanina: "Larson-Sekanina: extract signed rotational detail from the shared working input using the reference disk center. Radial increment is fixed at zero; the layer uses Linear Light.",
-            self.sec_achf: "ACHF detail layers: Adaptive uses accepted opposite neighbor pairs; AEL ISO 01, ISO 04 and Angular use log-luminance residuals. Enable variants independently.",
+            self.sec_nrgf: "Normalizing Radial Graded Filter. Reduce the radial brightness falloff using a model fitted to rings around the disk. Rings without support stay transparent in this Multiply layer.",
+            self.sec_nafe: "Noise-adaptive fuzzy equalization. Enhance local contrast using a noise estimate. Expert offers control over the noise estimate and neighborhood size.",
+            self.sec_fnrgf: "Fourier Normalizing Radial Gradient Filter. Model brightness and contrast around each ring so the radial correction can adapt to angular structure.",
+            self.sec_mgn: "Multi-scale Gaussian Normalization. Bring out local detail at several sizes and mix it with a global brightness curve.",
+            self.sec_wow: "Wavelets Optimized Whitening. Balance the contrast of fine and broad structures. Noise controls can suppress weak variations, including faint detail.",
+            self.sec_rhef: "Radial Histogram Equalization. Adjust contrast using each pixel’s brightness rank at its distance from the reference disk center.",
+            self.sec_tangential: "Reveal detail across angles around the disk by subtracting a locally smoothed angular background. The detail layer includes both brighter and darker departures.",
+            self.sec_larson_sekanina: "Reveal rotational detail by comparing the image with copies rotated in both directions around the reference disk center. The result blends in Linear Light.",
+            self.sec_achf: "Extract fine detail from the working image. Adaptive uses opposite neighbor pairs. The AEL variants work on log-luminance.",
         }
         for section, description in section_help.items():
-            section.toggle_btn.setToolTip(description + " Click to expand or collapse controls; this does not enable the stage.")
+            expand_help = " Click to expand or collapse the controls."
             if section.chk_active is not None:
-                section.chk_active.setToolTip(description + " Enable or bypass this stage without resetting its controls.")
+                expand_help += " Use the checkbox to activate the filter."
+                section.chk_active.setToolTip(description + " Turn the filter on or off while keeping its settings.")
+            section.toggle_btn.setToolTip(description + expand_help)
 
     def _build_geometry_section(self, layout: QVBoxLayout):
         """Build the solar disk geometry section."""
@@ -347,7 +349,7 @@ class EclipseProcessorApp(QMainWindow):
         self.sec_geo.content_layout.addLayout(coord_layout)
 
         self.lbl_scale_info = QLabel("Scale: 1.0x (100% resolution)")
-        self.lbl_scale_info.setToolTip("Pipeline scale compares native image pixels with preview pixels; display scale compares native pixels with the fitted on-screen image. Geometry is entered in native pixels.")
+        self.lbl_scale_info.setToolTip('Pipeline scale describes the image used for preview calculations. Display scale describes its on-screen size. Enter center and radius in original-image pixels.')
         self.lbl_scale_info.setStyleSheet("color: #aaaaaa; font-size: 10px;")
         self.sec_geo.content_layout.addWidget(self.lbl_scale_info)
 
@@ -358,14 +360,14 @@ class EclipseProcessorApp(QMainWindow):
             field.textChanged.connect(self._on_geometry_changed)
 
         self.btn_auto_moon = QPushButton("Auto-detect Lunar Disk")
-        self.btn_auto_moon.setToolTip("Enclose a closed, nearly circular missing-data region, or use robust contrast normalization, Hough detection and limb refinement. The enclosing radius protects the data gap and is not necessarily the physical lunar radius.")
+        self.btn_auto_moon.setToolTip('Estimate the lunar disk center and radius from the limb or a nearly circular missing-data region. If the estimate encloses a data gap, review the red circle before relying on its radius for filtering.')
         self.btn_auto_moon.clicked.connect(self.auto_detect_moon_action)
         detection_row = QHBoxLayout()
         detection_row.addWidget(self.btn_auto_moon, 1)
         self.btn_disk_overlay = QPushButton('Disk overlay')
         self.btn_disk_overlay.setCheckable(True)
         self.btn_disk_overlay.setChecked(True)
-        self.btn_disk_overlay.setToolTip('Show or hide the red lunar circle and center cross. Visible by default when opening an image. This changes only the overlay, not the processing or export.')
+        self.btn_disk_overlay.setToolTip('Show the reference disk circle and center cross so you can check the geometry against the limb. This overlay is for the viewport.')
         self.btn_disk_overlay.toggled.connect(self.image_label.set_disk_overlay_visible)
         detection_row.addWidget(self.btn_disk_overlay)
         self.sec_geo.content_layout.addLayout(detection_row)
@@ -375,22 +377,22 @@ class EclipseProcessorApp(QMainWindow):
         """Build shared statistical support controls outside disk geometry."""
         self.chk_statistics_lunar = QCheckBox('Exclude lunar disk from filter statistics')
         self.chk_statistics_lunar.setChecked(True)
-        self.chk_statistics_lunar.setToolTip('Exclude lunar/guard samples from estimation. Observed targets can still be evaluated where a supported model exists; missing-data validity is separate. AEL compatibility keeps its original support policy.')
+        self.chk_statistics_lunar.setToolTip('Omit lunar and guard-band pixels when estimating filter models. A supported model can still produce output at observed pixels. AEL ACHF and guided WOW follow their original support rules unless Experimental AEL support separation is enabled.')
         self.chk_statistics_separate_ael=QCheckBox('Experimental AEL support separation')
-        self.chk_statistics_separate_ael.setToolTip('Separate statistical exclusions from observed support for AEL ACHF and guided WOW. Excluded positive observations may still contribute to local responses; exclusions restrict radial fitting and display statistics. Missing/nonpositive samples remain excluded. Does not affect NAFE. Experimental; enabled in the Basic starter, off when absent from older recipes.')
+        self.chk_statistics_separate_ael.setToolTip('For AEL ACHF and guided WOW, use positive observed pixels for local filter responses and apply statistical exclusions to model fitting and display statistics. NAFE uses its own support rules. Basic enables this for newly opened images.')
         self.chk_statistics_separate_ael.toggled.connect(self.on_ael_support_changed)
         layout.addWidget(self.chk_statistics_separate_ael)
         self.chk_statistics_bright = QCheckBox('Exclude bright limb samples from statistics')
-        self.chk_statistics_bright.setToolTip('Exclude bright samples in the limb annulus when estimating filter statistics. Set the percentile and outer radius below. Output at excluded observations depends on filter support and the AEL support-separation setting. This does not mask prominences in the separate original-color layer.')
+        self.chk_statistics_bright.setToolTip('Omit the brightest pixels near the limb when estimating filter statistics. Set the intensity percentile and the outer radius below. The separate prominence layer uses its own selection mask.')
         for checkbox in (self.chk_statistics_lunar, self.chk_statistics_bright):
             checkbox.toggled.connect(self.dispatch_pipeline_request_if_auto)
             layout.addWidget(checkbox)
         self.sl_statistics_guard, _ = create_slider_float('Lunar guard (preview px)', 0, 640, 0, 10., layout,
-            tooltip='Extra statistical exclusion beyond the reference lunar radius, scaled on export.', on_release_callback=self.dispatch_pipeline_request_if_auto)
+            tooltip='Widen the area skipped in filter statistics beyond the reference disk. Enter the width in preview pixels. Zero adds no extra margin.', on_release_callback=self.dispatch_pipeline_request_if_auto)
         self.sl_statistics_percentile, _ = create_slider_float('Bright-limb percentile', 900, 1000, 995, 10., layout,
-            tooltip='Exclude samples above this percentile within the selected limb annulus. 100 excludes none.', on_release_callback=self.dispatch_pipeline_request_if_auto)
+            tooltip='Exclude samples brighter than this percentile within the limb ring. Lower values omit more bright samples. At 100, none are omitted.', on_release_callback=self.dispatch_pipeline_request_if_auto)
         self.sl_statistics_outer, _ = create_slider_float('Limb annulus outer radius', 11, 30, 15, 10., layout,
-            tooltip='Outer radius of the bright-sample statistics annulus in reference disk radii; its inner radius is one.', on_release_callback=self.dispatch_pipeline_request_if_auto)
+            tooltip='Set how far from the limb to look for bright samples to exclude. The ring starts at the limb (1 disk radius).', on_release_callback=self.dispatch_pipeline_request_if_auto)
         for slider in (self.sl_statistics_guard, self.sl_statistics_percentile, self.sl_statistics_outer):
             slider.valueChanged.connect(self.dispatch_pipeline_request_if_auto)
         self.chk_statistics_lunar.toggled.connect(self.sl_statistics_guard.setEnabled)
@@ -411,11 +413,11 @@ class EclipseProcessorApp(QMainWindow):
             on_release_callback=lambda: self.on_filter_slider_released(self.sec_nrgf))
         self.sl_nrgf_bin_px, _ = create_slider_float(
             'Ring width (native px)', 5, 320, 20, 10., self.sec_nrgf.content_layout,
-            tooltip='Annular measurement width at original resolution. Fast preview scales it to the same physical footprint; no image smoothing.',
+            tooltip='Width of the rings used to measure radial brightness and spread, in original-image pixels. Wider rings include more samples. Fast preview scales the ring width down.',
             on_release_callback=lambda: self.on_filter_slider_released(self.sec_nrgf))
         self.combo_nrgf_statistics = ScrollSafeComboBox()
         self.combo_nrgf_statistics.addItems(['Median / MAD (AEL)', 'Mean / STD'])
-        self.combo_nrgf_statistics.setToolTip('Median/MAD is the robust AEL/application default; mean/standard deviation follows the original NRGF definition. Both use the continuous radial profile; only observed samples contribute.')
+        self.combo_nrgf_statistics.setToolTip('Choose median and scaled median absolute deviation for an estimate less sensitive to outliers, or mean and standard deviation for the original NRGF statistics. Both use a continuous radial profile fitted to observed pixels.')
         self.combo_nrgf_statistics.currentIndexChanged.connect(lambda _: self.on_filter_slider_released(self.sec_nrgf))
         self.sec_nrgf.content_layout.addWidget(self.combo_nrgf_statistics)
         self.sec_nrgf.toggled_active.connect(self.on_filter_toggled)
@@ -429,7 +431,7 @@ class EclipseProcessorApp(QMainWindow):
         self.sl_fnrgf_seg, _ = create_dyadic_slider(
             "Angular segments", 4, 10, 4, self.sec_fnrgf.content_layout,
             on_release_callback=lambda: self.on_filter_slider_released(self.sec_fnrgf),
-            tooltip="At least the smallest power of two >= 2*Fourier Order+1. Higher manually chosen values are retained when the order changes."
+            tooltip="Divide each ring into this many angular sectors. The app raises the minimum to the next power of two that can support the Fourier order. Higher values remain selected when possible."
         )
         self.sl_fnrgf_cut, _ = create_slider(
             "Remove coefficients", 0, 7, 0, self.sec_fnrgf.content_layout,
@@ -498,7 +500,7 @@ class EclipseProcessorApp(QMainWindow):
         self.sl_fnrgf_mask, _ = create_slider(
             "Limb protection (%)", 0, 100, 0, self.sec_fnrgf.content_layout,
             on_release_callback=lambda: self.on_filter_slider_released(self.sec_fnrgf),
-            tooltip="Reduce FNRGF layer opacity near r/R = 1 with a triangular band from 0.95 to 1.05. Zero disables protection; 100 removes FNRGF at the band center. This is not the missing-data mask."
+            tooltip="Fade the FNRGF layer near the limb, between 0.95 and 1.05 disk radii. At 0% the filter applies normally. At 100% the layer is fully transparent at the limb and fades back in toward either edge of the band."
         )
         self.sec_fnrgf.toggled_active.connect(self.on_filter_toggled)
         radial_group.addWidget(self.sec_fnrgf)
@@ -547,7 +549,7 @@ class EclipseProcessorApp(QMainWindow):
             "Gamma", 1, 100, 32, self.sec_mgn.content_layout,
             divisor=10,
             on_release_callback=lambda: self.on_filter_slider_released(self.sec_mgn),
-            tooltip="Gamma of the global MGN component, from 0.1 to 10. Values above 1 brighten faint intensities; 1 is linear. Default 3.2. Global weight controls how much this component contributes."
+            tooltip="Set the brightness curve for the global MGN component. Above 1 brightens faint tones, below 1 darkens them, and 1 keeps the response linear. Global weight controls how much of this component is used."
         )
         self.sl_mgn_k, _ = create_slider(
             "Factor k", 0, 500, 70, self.sec_mgn.content_layout,
@@ -564,7 +566,7 @@ class EclipseProcessorApp(QMainWindow):
         self.sl_mgn_trunc, _ = create_slider(
             "Kernel Truncation (Sigmas)", 1, 6, 3, self.sec_mgn.content_layout,
             on_release_callback=lambda: self.on_filter_slider_released(self.sec_mgn),
-            tooltip="Gaussian truncation in standard deviations; all values 1–6 are honored"
+            tooltip="Set how far each Gaussian blur reaches, in standard deviations. Higher values retain more of the kernel and can take longer."
         )
         self.sec_mgn.toggled_active.connect(self.on_filter_toggled)
         multiscale_group.addWidget(self.sec_mgn)
@@ -573,7 +575,7 @@ class EclipseProcessorApp(QMainWindow):
         self.sl_wow_scales, _ = create_slider(
             "Native wavelet scales", 0, 10, 0, self.sec_wow.content_layout,
             on_release_callback=lambda: self.on_filter_slider_released(self.sec_wow),
-            tooltip="Integer number of native-resolution wavelet scales, not a power of two. Auto uses eight for AEL and the largest supported count for native WOW (up to 10). The internal dilation doubles at each scale. Fast preview adapts physical bands approximately."
+            tooltip="Choose how many wavelet scales WOW uses. More scales include broader detail. Auto uses eight for AEL and up to ten for the other modes, depending on image size. Fast preview approximates the native scale sizes."
         )
         self.sl_wow_scales.setProperty("zero_label", "Auto")
         update_slider_display(self.sl_wow_scales)
@@ -589,7 +591,7 @@ class EclipseProcessorApp(QMainWindow):
             self.sl_wow_denoise.append(slider)
         self.combo_wow_bilateral = ScrollSafeComboBox()
         self.combo_wow_bilateral.addItems(["Standard WOW (observed support)", "watroo bilateral (observed support)", "AEL edge-aware (guided)"])
-        self.combo_wow_bilateral.setToolTip("Standard and watroo bilateral WOW use observed-support application kernels. AEL edge-aware uses linear luminance, guided range weights and symmetric observed starlet pairs. Worst sectors can still invert faint detail. No mode fills missing data.")
+        self.combo_wow_bilateral.setToolTip('Choose Standard for wavelet whitening, watroo bilateral to limit mixing across intensity differences, or AEL edge-aware for guided weighting with symmetric observed pixel pairs. Inspect faint detail at native resolution because even AEL can reverse local contrast.')
         self.combo_wow_bilateral.setCurrentIndex(1)
         self.combo_wow_bilateral.currentIndexChanged.connect(lambda _: self.on_filter_slider_released(self.sec_wow))
         self.combo_wow_bilateral.currentIndexChanged.connect(lambda _: self.update_wow_controls())
@@ -616,7 +618,7 @@ class EclipseProcessorApp(QMainWindow):
         self.combo_achf_variant.addItem("AEL · ISO 01", "ael_iso_01")
         self.combo_achf_variant.addItem("AEL · ISO 04", "ael_iso_04")
         self.combo_achf_variant.addItem("AEL · Angular", "ael_angular_4")
-        self.combo_achf_variant.setToolTip("Each ACHF variant has its own card and Active checkbox. Enable variants independently; each retains its opacity and parameters. AEL variants use positive log-luminance detail with Overlay blending. Inspect native output for boundary bands.")
+        self.combo_achf_variant.setToolTip('Choose which ACHF controls to show. Each variant keeps its own settings, opacity and Active checkbox. Active AEL variants contribute independent Overlay layers.')
         self.sec_achf.content_layout.addWidget(self.combo_achf_variant)
         self.achf_adaptive_panel = QWidget()
         adaptive_layout = QVBoxLayout(self.achf_adaptive_panel)
@@ -648,14 +650,14 @@ class EclipseProcessorApp(QMainWindow):
 
     def _build_color_grade_controls(self):
         self.chk_neutral_grade = QCheckBox('Neutral color grade')
-        self.chk_neutral_grade.setToolTip('On by default for RGB images. Use the existing Background Gradient sky samples and the inner corona to set a neutral baseline. The grade applies to RGB presentation and export.')
+        self.chk_neutral_grade.setToolTip('Set separate neutral color references from sampled sky and the inner corona. On by default for RGB. Sky samples come from Background Gradient, even when equalization is off. Review the samples there if the grade is unavailable or the sky color looks wrong.')
         self.appearance_layout.addWidget(self.chk_neutral_grade)
         self.sl_corona_temperature, _ = create_slider('Corona temperature', -100, 100, 0,
-            self.appearance_layout, tooltip='Cool to warm. Zero uses the neutral corona reference.')
+            self.appearance_layout, tooltip='Shift the corona toward cooler colors with negative values or warmer colors with positive values. Zero uses the neutral reference from the inner corona.')
         self.sl_sky_temperature, _ = create_slider('Sky temperature', -100, 100, 0,
-            self.appearance_layout, tooltip='Blue to sunset gold. Zero uses the neutral sampled sky.')
+            self.appearance_layout, tooltip='Shift the sky toward blue with negative values or sunset gold with positive values. Zero uses the neutral sky estimate from Background Gradient samples.')
         self.sl_sky_level, _ = create_slider('Sky level (%)', 60, 140, 100,
-            self.appearance_layout, tooltip='Scale the estimated sky brightness. 100% retains the baseline level.')
+            self.appearance_layout, tooltip='Adjust the estimated sky contribution. Below 100% darkens it, above 100% brightens it, and 100% keeps the fitted sky brightness.')
         self.chk_neutral_grade.setEnabled(False)
         self.chk_neutral_grade.setChecked(True)
         for slider in (self.sl_corona_temperature, self.sl_sky_temperature, self.sl_sky_level):
@@ -672,28 +674,28 @@ class EclipseProcessorApp(QMainWindow):
         self.sl_psb_exposure, self.lbl_psb_exposure = create_slider(
             'Exposure (EV)', -600, 600, 0, psb_group,
             divisor=100, formatter=None,
-            tooltip='Automatic native-image scale plus exposure compensation: +1 EV doubles exposure; -1 EV halves it. Affects presented TIFF, JPEG and Photoshop layer presentation. The preview toggle changes only the viewport. Float32 working sources retain their units. Double-click to restore 0 EV.')
+            tooltip='Adjust exposure relative to the automatic scale. +1 EV doubles exposure and −1 EV halves it before the tone curve. Applies to the PSB presentation preview and to TIFF, JPEG and layered exports. Double-click the slider to reset to 0 EV.')
         self.sl_psb_exposure.valueChanged.connect(self._on_psb_exposure_changed)
         self._build_color_grade_controls()
         self.sl_dark_structure_amount, _ = create_slider(
             'Dark structures (DSE)', 0, 99, 0, psb_group, divisor=100,
-            tooltip='Selectively darken structures below a B3-smoothed background. Experimental PixInsight-style approximation. Zero bypasses it. Applies to presented preview, TIFF/JPEG and an editable Photoshop layer; original prominences are added afterward. Inspect native limbs and noise before export.')
+            tooltip='Darken detail below a locally smoothed background to reveal dark coronal structures. Zero turns the effect off. It can deepen noise and limb artifacts, so inspect it at full resolution. Layered exports include a separate dark-structure layer.')
         self.sl_dark_structure_layers, _ = create_slider(
             'DSE layers (native scale)', 1, 12, 8, psb_group,
-            tooltip='Number of B3 wavelet layers removed. Higher values include broader dark structures. Scale is specified at native resolution; fast preview uses the nearest dyadic scale and is approximate.')
+            tooltip='Choose the spatial scale used to estimate the local background. Higher values include broader dark structures. The scale refers to the native image, and fast preview approximates it.')
         self.sl_dark_structure_iterations, _ = create_slider(
             'DSE iterations', 1, 10, 1, psb_group,
-            tooltip='Repeat masked midtones darkening with a fixed mask. Start with one iteration.')
+            tooltip='Repeat the darkening on the same selected detail. Start with one pass and increase for a stronger effect.')
         for slider in (self.sl_dark_structure_amount, self.sl_dark_structure_layers, self.sl_dark_structure_iterations):
             slider.valueChanged.connect(lambda _: self.presentation_timer.start(100))
         self.sl_dark_structure_amount.valueChanged.connect(lambda _: update_dse_visibility(self))
         self.chk_prominences = QCheckBox('Original prominences and chromosphere')
         self.chk_prominences.setEnabled(False)
-        self.chk_prominences.setToolTip('Use the originally loaded RGB, before background extraction, color grading and filters. Adjust its display with Prominences (EV), saturation and Expert prominence contrast. Save a separate dark TIFF and mask; add an editable masked layer when Photoshop layers are exported. Requires RGB. Review the automatic red-excess mask.')
+        self.chk_prominences.setToolTip('Show a separate prominence layer from the original RGB using an automatic red-excess mask. Adjust its exposure and saturation here. Export saves a prominence TIFF and mask, and layered exports include the masked layer.')
         psb_group.addWidget(self.chk_prominences)
         self.sl_prominence_exposure, _ = create_slider(
             'Prominences (EV)', -300, 500, 0, psb_group, divisor=100,
-            tooltip='Expert prominence exposure from -3 to +5 EV, before its soft highlight curve. -1 EV halves the input exposure; the separate curve retains bright detail. Does not affect the corona or change the original file.')
+            tooltip='Set exposure for the original prominence layer before its highlight curve. −1 EV halves exposure and +1 EV doubles it. Expert supports −3 to +5 EV.')
         # Keep one recipe value; the Basic editor never clamps a saved negative exposure.
         self.prominence_exposure_basic, _ = create_slider(
             'Prominences (EV)', 0, 500, 0, psb_group, divisor=100,
@@ -705,7 +707,7 @@ class EclipseProcessorApp(QMainWindow):
         psb_group.addWidget(self.lbl_prominence_ev_retained)
         self.sl_prominence_contrast, _ = create_slider(
             'Prominence contrast', 10, 40, 20, psb_group, divisor=20,
-            tooltip='Separate tonal contrast from 0.5 to 2.0, in 0.05 steps. One preserves the standard soft shoulder. Higher values emphasize bright/dark differences and can emphasize noise. Exposure controls brightness; the selection mask is unchanged.')
+            tooltip='Change tonal separation in the prominence layer. Below 1 softens differences, 1 uses the default curve, and above 1 increases contrast and can emphasize noise. Use Prominences (EV) for exposure.')
         self.prominence_exposure_basic.valueChanged.connect(self.sl_prominence_exposure.setValue)
         self.prominence_exposure_basic.sliderReleased.connect(
             lambda: self.sl_prominence_exposure.setValue(self.prominence_exposure_basic.value()))
@@ -715,17 +717,17 @@ class EclipseProcessorApp(QMainWindow):
         self.sl_prominence_contrast.valueChanged.connect(self._on_prominence_changed)
         self.sl_prominence_saturation, _ = create_slider(
             'Prominence saturation (%)', 0, 100, 65, psb_group,
-            tooltip='Saturation of the separate original prominence layer: 0 is grayscale; 65 softens intense reds; 100 preserves original saturation. Applies to preview and prominence exports. Leaves the original RGB and mask unchanged; adjust brightness with Prominences (EV).')
+            tooltip='Adjust color intensity in the separate prominence layer. 0% gives grayscale, the 65% default softens intense reds, and 100% keeps the original saturation. Applies to the preview and exports.')
         self.sl_prominence_saturation.valueChanged.connect(self._on_prominence_changed)
         self.sl_prominence_edge_softness, _ = create_slider(
             'Prominence edge softness (px)', 0, 200, 30, psb_group, divisor=10,
-            tooltip='Inward mask feather from 0 to 20 native image pixels; default 3. Zero disables edge feathering. Higher values soften the blend without blurring image detail or expanding the selection. Thin chromosphere features retain thickness protection. Applies to preview and exports.')
+            tooltip='Soften the prominence mask inward by up to 20 native pixels. Zero keeps a hard edge. The default is 3 px and thin chromosphere detail is protected. Applies to the preview and exports.')
         self.sl_prominence_edge_softness.valueChanged.connect(self._on_prominence_changed)
         self.prominence_view = ScrollSafeComboBox()
         self.prominence_view.addItem('Preview composition', 'composition')
         self.prominence_view.addItem('Preview prominences on black', 'image')
         self.prominence_view.addItem('Preview prominence mask', 'mask')
-        self.prominence_view.setToolTip('Choose the composition, exposed prominences on black, or selection mask. This view selector affects only the preview. In the mask, white reveals the prominence layer and black retains the corona. No lunar-disk exclusion is applied. The mask fades out from 1.3 to 1.5 lunar radii; missing source pixels remain missing.')
+        self.prominence_view.setToolTip('Inspect the full composition, the exposed prominences on black, or the mask. In the mask, white reveals prominences and black keeps the underlying image. The mask fades between 1.3 and 1.5 disk radii. This selector affects only the viewport.')
         psb_group.addWidget(self.prominence_view)
         self.chk_prominences.toggled.connect(self._on_prominence_changed)
         self.sl_prominence_exposure.valueChanged.connect(self._on_prominence_changed)
@@ -734,12 +736,12 @@ class EclipseProcessorApp(QMainWindow):
         self.btn_psb_preview = QPushButton('Preview PSB presentation')
         self.btn_psb_preview.setCheckable(True)
         self.btn_psb_preview.setChecked(True)
-        self.btn_psb_preview.setToolTip('Show the Photoshop presentation (default). Turn off to inspect the un-stretched working composition in the viewport. Exports remain presented RGB. Native verification matches the exported presentation; fast view is approximate.')
+        self.btn_psb_preview.setToolTip('Show the same Asinh presentation used by export. Turn this off to inspect the working composition without that stretch. Use native verification to check export detail. Fit normally uses a reduced preview.')
         self.btn_psb_preview.toggled.connect(self.render_matrix_to_screen)
         psb_group.addWidget(self.btn_psb_preview)
         self.lbl_psb_presentation = QLabel('Auto scale + exposure compensation · Asinh 10')
         self.lbl_psb_presentation.setWordWrap(True)
-        self.lbl_psb_presentation.setToolTip('Automatic presentation scale estimated from the 99.5th percentile of positive native luminance outside 1.2 reference disk radii. Shared across preview resolutions and export; Exposure adjusts brightness above this scale.')
+        self.lbl_psb_presentation.setToolTip('Automatic scale comes from the 99.5th percentile of positive native luminance sampled beyond 1.2 disk radii. All preview resolutions and exports share this reference. Exposure adjusts brightness from it.')
         psb_group.addWidget(self.lbl_psb_presentation)
         layout.addSpacing(8)
         layout=create_filter_group('EXPORT',layout)
@@ -747,12 +749,12 @@ class EclipseProcessorApp(QMainWindow):
         self.chk_export_layers = QCheckBox("Also export editable Photoshop layers")
         self.chk_export_layers.setChecked(True)
         self.chk_export_layers.setStyleSheet("QCheckBox { color: #dddddd; font-size: 11px; }")
-        self.chk_export_layers.setToolTip("Export a 16-bit PSB or TIFF layer package with a stretched base, independent filter layers and optional RGB Color layer. Uses AEL-style presentation with automatic scale and adjustable exposure even when Preview PSB presentation is off. Includes a scaled 16-bit input preview; full-precision float32 working data and validity masks are saved separately.")
+        self.chk_export_layers.setToolTip('Include an editable 16-bit PSB or a folder of TIFF layers. The package includes a display base, independent filter layers and available RGB, grade and prominence layers. The separate source folder preserves the float32 working image and its validity mask.')
         layout.addWidget(self.chk_export_layers)
         self.combo_layers_format = ScrollSafeComboBox()
         self.combo_layers_format.addItem("Photoshop · PSB (16-bit layers)", "psb")
         self.combo_layers_format.addItem("TIFF layers + Photoshop script", "tiff")
-        self.combo_layers_format.setToolTip("PSB writes a verified layered file directly. TIFF keeps the individual layers and JSX import script as an alternative. Includes all active ACHF variants.")
+        self.combo_layers_format.setToolTip('PSB opens directly as a layered Photoshop document. TIFF layers are separate files with a JSX script that assembles them in Photoshop. Both include every active ACHF variant.')
         layout.addWidget(self.combo_layers_format)
         self.combo_input_state = ScrollSafeComboBox()
         # Use a Qt list rather than the native macOS popup, whose light item
@@ -796,19 +798,19 @@ class EclipseProcessorApp(QMainWindow):
         self.combo_input_state.addItem('Linear','linear')
         self.combo_input_state.addItem('Non-linear (stretched)','nonlinear')
         self.combo_input_state.setCurrentIndex(self.combo_input_state.findData("linear"))
-        self.combo_input_state.setToolTip('Declare Linear or Non-linear (stretched). The default is Linear; there is no automatic detection. Background equalization requires Linear. This setting does not undo stretching.')
+        self.combo_input_state.setToolTip('Choose Linear for unstretched data or Non-linear for data already stretched for display. The app starts in Linear and uses this declaration to decide whether background equalization is available.')
         self.combo_input_state.currentIndexChanged.connect(self.on_input_state_changed)
         self.btn_export = QPushButton("Export Final Image")
-        self.btn_export.setToolTip("Save full-resolution RGB16 TIFF and JPEG using the PSB presentation, plus float32 working sources and validity in a companion folder. The viewport preview toggle does not change these products.")
+        self.btn_export.setToolTip('Save a full-resolution 16-bit RGB TIFF, a JPEG preview and a settings JSON. Export also saves the float32 working image and validity mask in a companion folder. Enable Photoshop layers for an editable package. Exposure applies regardless of the viewport mode.')
         self.btn_export.clicked.connect(self.export_image_action)
         self.btn_save_settings = QPushButton("Save Settings Only")
-        self.btn_save_settings.setToolTip("Save current adjustments to JSON without calculating filters or exporting images. Pixels are not embedded; reopening asks you to locate the original image if its paths are unavailable.")
+        self.btn_save_settings.setToolTip('Save adjustments and a reference to the original image in a JSON. Reopen it to restore your work without saving another image. If the original moved, the app asks you to locate it.')
         self.btn_save_settings.clicked.connect(self.save_settings_action)
         layout.addWidget(self.btn_save_settings)
         layout.addWidget(self.btn_export)
         self.export_progress = QProgressBar()
         self.export_progress.setRange(0,100)
-        self.export_progress.setToolTip("Completed export stages, not an estimate of elapsed or remaining time.")
+        self.export_progress.setToolTip('Shows the current export step and progress across the steps. The percentage tracks work completed, so it may pause during a long filter or file write.')
         self.export_progress.hide()
         layout.addWidget(self.export_progress)
 
@@ -834,7 +836,7 @@ class EclipseProcessorApp(QMainWindow):
         state = self.combo_input_state.currentData()
         self.lbl_input_linearity.setText(
             'Linear input (user declaration).' if state == 'linear' else 'Non-linear (stretched) input.')
-        self.lbl_input_linearity.setToolTip(warning or 'Explicit input type declaration; no automatic detection. This does not undo a previous stretch.')
+        self.lbl_input_linearity.setToolTip(warning or self.combo_input_state.toolTip())
         self.lbl_input_linearity.setVisible(bool(warning))
         self.chk_background.setEnabled(self.full_raw_image is not None and state == 'linear')
         if state != 'linear' and self.chk_background.isChecked():
