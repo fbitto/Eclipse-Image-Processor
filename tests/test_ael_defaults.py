@@ -119,7 +119,7 @@ class LoadingDefaultsTests(unittest.TestCase):
         self.load(self.source)
         p=w.collect_filter_parameters(w.full_raw_image.shape)
         self.assertEqual([(n,v) for n,v,_,_ in requests(p)],
-                         [('fnrgf',None),('mgn',None),('wow',None),('achf','ael_iso_04'),('achf','ael_angular_4')])
+                         [('fnrgf',None),('mgn',None),('achf','ael_iso_04'),('achf','ael_angular_4'),('wow',None)])
         self.assertFalse(p['nrgf_enabled'])
         display=w.collect_display_parameters()
         self.assertTrue(w.btn_psb_preview.isChecked())

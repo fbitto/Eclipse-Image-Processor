@@ -10,6 +10,69 @@ from psd_tools.constants import BlendMode, Resource
 from core.export import export_images
 
 class PresentedExportTests(unittest.TestCase):
+    def test_author_stack_order_matches_preview_tiff_and_psb(self):
+        from unittest.mock import patch
+        from core.colour import set_luminosity
+        from core.filters import FilterWorker
+        from core.layer_engine import LayerEngine, engine_for, requests
+        from core.layer_export import to_u16
+        from gui.background_tasks import render_snapshot
+
+        expected = [
+            ('nrgf', None, 'NRGF_Multiply'),
+            ('fnrgf', None, 'FNRGF_Multiply'),
+            ('rhef', None, 'RHEF_Overlay'),
+            ('mgn', None, 'MGN_Overlay'),
+            ('achf', 'adaptive', 'ACHF_ADAPTIVE_Overlay'),
+            ('achf', 'ael_iso_01', 'ACHF_AEL_ISO_01_Overlay'),
+            ('achf', 'ael_iso_04', 'ACHF_AEL_ISO_04_Overlay'),
+            ('achf', 'ael_angular_4', 'ACHF_AEL_ANGULAR_Overlay'),
+            ('wow', None, 'WOW_Overlay'),
+            ('nafe', None, 'NAFE_Overlay'),
+            ('tangential', None, 'TANGENTIAL_Overlay'),
+            ('larson_sekanina', None, 'LARSON_SEKANINA_LinearLight'),
+        ]
+        source = np.linspace(.01, 1., 64 * 48).reshape(48, 64)
+        rgb = source[..., None] * np.array([1., .85, .7])
+        params = dict(sx=32, sy=24, sr=5, **{name+'_enabled': True for name, _, _ in expected})
+        params['achf_variants'] = {variant: {'enabled': True} for _, variant, _ in expected if variant}
+        layers = {}
+        for index, (name, variant, label) in enumerate(expected):
+            mode = label.rsplit('_', 1)[-1].replace('LinearLight', 'Linear Light')
+            layers[name, variant] = dict(image=np.full(source.shape, 17000 + 3200*index, np.uint16),
+                                         alpha=np.full(source.shape, 65535, np.uint16), mode=mode, mapping={})
+
+        def layer(engine, worker, source, params, name, variant, calculate=True):
+            return layers[name, variant]
+
+        worker = FilterWorker()
+        with tempfile.TemporaryDirectory() as tmp, patch.object(LayerEngine, 'layer', layer):
+            for disabled in (set(), {'fnrgf', 'ael_iso_01', 'wow'}):
+                with self.subTest(disabled=disabled):
+                    settings = dict(params, **{name+'_enabled': False for name in disabled if name != 'ael_iso_01'})
+                    if 'ael_iso_01' in disabled:
+                        settings['achf_variants'] = dict(params['achf_variants'], ael_iso_01={'enabled': False})
+                    active = [(name, variant, label) for name, variant, label in expected
+                              if name not in disabled and variant not in disabled]
+                    self.assertEqual([(name, variant) for name, variant, *_ in requests(settings)],
+                                     [(name, variant) for name, variant, _ in active])
+                    job = dict(source=source, source_identity=source, params=settings, display={},
+                               engine=engine_for(worker), worker=worker, rgb=rgb, colour_cache=None,
+                               preview_cache=None, set_luminosity=set_luminosity, psb_preview=True,
+                               psb_params=settings, psb_exposure_ev=0., native=False)
+                    target = Path(tmp)/('partial.tif' if disabled else 'all.tif')
+                    preview = render_snapshot(job)[0]
+                    export_images(source, settings, {}, str(target), 'camera.tif',
+                                  source_rgb=rgb, export_layers=True, layers_format='psb')
+                    doc = PSDImage.open(target.with_name(target.stem+'_PS_layers.psb'))
+                    self.assertEqual([layer.name for layer in doc][3:3+len(active)],
+                                     [f"{i:02d}_{label}" for i, (_, _, label) in enumerate(active, 3)])
+                    planes = doc._record.image_data.get_data(doc._record.header)
+                    merged = np.stack([np.frombuffer(p, dtype='>u2').reshape(source.shape) for p in planes], axis=-1)
+                    tiff = tifffile.imread(target)
+                    np.testing.assert_array_equal(tiff, to_u16(preview))
+                    np.testing.assert_array_equal(tiff, merged)
+
     def test_dse_preview_matches_tiff_and_psb_with_missing_samples(self):
         from core.colour import set_luminosity
         from core.filters import FilterWorker

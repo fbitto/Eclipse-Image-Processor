@@ -6,22 +6,24 @@ AEL ACHF's optional [bounded signed contrast](achf-bounded-contrast.md) uses a z
 
 ## Layer order and initial controls
 
+The table lists the blend order from bottom to top. It follows the AEL author’s personal stack, with Tangential Detail in the structure-detail position between NAFE and Larson–Sekanina.
+
 These are the prepared defaults for the first direct image load in Standard or Expert. Basic uses the reviewed six-layer starter described below. Geometry-dependent filter heuristics are evaluated for that image; this table is not a universal numerical recipe.
 
 | Layer | Fixed mode | Initially active/included | Opacity | Gain |
 | --- | --- | --- | ---: | ---: |
 | NRGF | Multiply | No | 40% | — |
-| NAFE (AEL) | Overlay | No | 40% | — |
 | FNRGF | Multiply | Yes | 20% | — |
 | RHEF | Overlay | No | 20% | — |
 | MGN | Overlay | Yes | 20% | — |
-| WOW (AEL guided edge-aware) | Overlay | Yes | 10% | — |
-| Tangential Detail | Overlay | No | 10% | — |
-| Larson–Sekanina | Linear Light | No | 75% | 25% |
 | ACHF Adaptive | Overlay | No | 10% | — |
 | ACHF ISO 01 | Overlay | No | 10% | — |
 | ACHF ISO 04 | Overlay | Yes | 10% | — |
 | ACHF Angular | Overlay | Yes | 10% | — |
+| WOW (AEL guided edge-aware) | Overlay | Yes | 10% | — |
+| NAFE (AEL) | Overlay | No | 40% | — |
+| Tangential Detail | Overlay | No | 10% | — |
+| Larson–Sekanina | Linear Light | No | 75% | 25% |
 
 Larson–Sekanina exposes Gain from 0 to 200%; tangential detail and adaptive ACHF also retain their operator-specific gain controls. The Larson–Sekanina radial increment is fixed at zero and angular increment starts at 3°. Other numerical branches run at internal strength 100 and expose opacity rather than redundant strength sliders. Opacity sliders map track position x to 100 × x^1.5 percent; displayed, typed and saved values stay in actual percentage units. Opacity mixes a cached layer; Gain changes Larson–Sekanina encoding before Linear Light clipping and therefore invalidates that layer.
 

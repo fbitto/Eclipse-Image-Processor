@@ -18,7 +18,9 @@ from .result_cache import parameter_signature
 from .presentation import normalized_base
 from .progress import report
 
-ORDER = ('nrgf', 'nafe', 'fnrgf', 'rhef', 'mgn', 'wow', 'tangential', 'larson_sekanina')
+# AEL author's personal stack, with Tangential in the structure-detail layers.
+STACK_ORDER = ('nrgf', 'fnrgf', 'rhef', 'mgn', 'achf', 'wow', 'nafe', 'tangential', 'larson_sekanina')
+ORDER = tuple(name for name in STACK_ORDER if name != 'achf')
 # Relative native cost of each layer, measured on a 10551x7506 frame; only the order in
 # which a batch starts its layers depends on it (longest first), never a result. NAFE is an estimated first-start hint.
 COSTS = dict(nafe=12, wow=10, tangential=6, mgn=4, fnrgf=3, rhef=3, nrgf=2, larson_sekanina=1,
@@ -30,24 +32,28 @@ LABELS = dict(adaptive='ACHF_ADAPTIVE', ael_iso_01='ACHF_AEL_ISO_01',
 
 def requests(params):
     """Ordered active layers; the family checkbox gates ACHF inclusion flags."""
-    result=[]
-    for name in ORDER:
-        if params.get(name+'_enabled', False):
-            result.append((name, None, params, True))
-    for variant in VARIANTS:
-        settings = dict(params.get('achf_variants', {}).get(variant, {}))
-        enabled = params.get('achf_enabled', False) and settings.get('enabled', variant == 'adaptive')
-        if not enabled:
+    result = []
+    for name in STACK_ORDER:
+        if name != 'achf':
+            if params.get(name+'_enabled', False):
+                result.append((name, None, params, True))
             continue
-        p=dict(params,achf_variant=variant,achf_enabled=True)
-        if variant == 'adaptive':
-            p['achf_str']=params.get('achf_adaptive_strength',params.get('achf_str',10))
-        else:
-            from .ael_achf import AEL_PRESETS
-            preset=dict(AEL_PRESETS[variant]); preset.update(settings)
-            p.update(achf_str=preset['strength'],achf_ael_parameters=preset)
-        p['achf_opacity']=settings.get('opacity',params.get('achf_opacity',50))
-        result.append(('achf',variant,p,enabled))
+        if not params.get('achf_enabled', False):
+            continue
+        for variant in VARIANTS:
+            settings = dict(params.get('achf_variants', {}).get(variant, {}))
+            enabled = settings.get('enabled', variant == 'adaptive')
+            if not enabled:
+                continue
+            p=dict(params,achf_variant=variant,achf_enabled=True)
+            if variant == 'adaptive':
+                p['achf_str']=params.get('achf_adaptive_strength',params.get('achf_str',10))
+            else:
+                from .ael_achf import AEL_PRESETS
+                preset=dict(AEL_PRESETS[variant]); preset.update(settings)
+                p.update(achf_str=preset['strength'],achf_ael_parameters=preset)
+            p['achf_opacity']=settings.get('opacity',params.get('achf_opacity',50))
+            result.append(('achf',variant,p,enabled))
     return result
 
 
