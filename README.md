@@ -279,7 +279,7 @@ The PSB contains a hidden **Scaled input preview (16-bit)**, storing the working
 
 ![A red prominence on the left lunar limb at 200% zoom beside the Expert prominence controls](docs/images/prominence-support.png)
 
-*At 200%, inspect the red prominence against the dark limb. This example uses 0 EV, contrast 1.2, saturation 95% and 3 px of inward feathering.*
+*At 200%, inspect the red prominence against the dark limb. This example uses +5 EV for prominences, contrast 1.85, saturation 38% and 13.2 px of edge softness.*
 
 The automatic mask selects red excess with soft transitions and an outer fade from 1.3 to 1.5 lunar radii. Its colour score discounts yellow/orange continuum so a warm corona does not become a dark ring when the low-exposure layer is blended. It does not exclude the lunar disk geometrically: observed pixels inside the fitted circle remain available, and original dark lunar signal stays faint. Review it for noise, colour casts and correct geometry; this is an editable presentation selection, not a physical separation of emissions. Monochrome input cannot supply original red prominences. Saturated colour or pixels already removed from the loaded HDR cannot be recovered by lowering exposure.
 
