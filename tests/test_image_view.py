@@ -174,6 +174,7 @@ class NativeZoomTests(unittest.TestCase):
         w.zoom_buttons.button(50).click()
         self.assertEqual(w.image_label.zoom,.5)
         self.assertTrue(w.zoom_buttons.button(50).isChecked())
+        wait_for_gui(w)
         self.assertEqual(len(self.requests),1)
         source,params=self.requests[-1]
         self.assertEqual(source.shape,(96,128))
@@ -191,6 +192,40 @@ class NativeZoomTests(unittest.TestCase):
         w.set_preview_zoom(.5);wait_for_gui(w)
         self.assertEqual(len(self.requests),2)
         self.assertEqual(w.image_label._native_pixels.shape[:2],source.shape)
+
+    def test_half_resize_coalesces_and_never_overwrites_a_new_zoom(self):
+        from threading import Event, get_ident
+        from gui.background_tasks import half_resolution
+        from PySide6.QtCore import QTimer
+        entered, release = Event(), Event()
+        callers = []
+        def blocked(*args):
+            callers.append(get_ident())
+            entered.set()
+            if not release.wait(3):
+                raise TimeoutError('half-size test timed out')
+            return half_resolution(*args)
+
+        w = self.w
+        with patch('gui.app.half_resolution', side_effect=blocked):
+            try:
+                w.set_preview_zoom(.5)
+                self.assertTrue(entered.wait(2))
+                w.set_preview_zoom(.5)
+                self.assertEqual(self.requests, [])
+                ticks = []
+                QTimer.singleShot(0, lambda: ticks.append(True))
+                QTest.qWait(20)
+                self.assertEqual(ticks, [True])
+                w.set_preview_zoom(1.)
+            finally:
+                release.set()
+            wait_for_gui(w)
+        self.assertEqual(len(callers), 1)
+        self.assertNotEqual(callers[0], get_ident())
+        self.assertEqual(len(self.requests), 1)
+        self.assertIs(self.requests[0][0], w.full_raw_image)
+        self.complete_native()
 
     def complete_native(self):
         w=self.w

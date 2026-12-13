@@ -199,7 +199,7 @@ class MaskedImageTests(unittest.TestCase):
                 with patch('gui.app.QFileDialog.getOpenFileName', return_value=(str(recipe), '')):
                     window.load_image_action()
                     wait_for_gui(window)
-                self.assertEqual(window.combo_nrgf_partial_annuli.currentData(), 'chain_anchored')
+                self.assertEqual(window.combo_nrgf_partial_annuli.currentData(), 'ael_161')
                 self.assertTrue(window.sec_nrgf.is_filter_active())
                 window.chk_verify_preview.setChecked(True)
                 window.dispatch_pipeline_request()

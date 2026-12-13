@@ -1,6 +1,6 @@
 # Third-party code and implementation attributions
 
-Eclipse Image Processor 0.7.1 is developed by Francisco Bitto. Third-party implementation authors retain credit and copyright for their contributions. The application's MIT license does not replace the notices retained for those components. Scientific-method references and other software acknowledgments are listed in the [README credits](README.md#algorithm-credits-scientific-references-and-acknowledgments).
+Eclipse Image Processor 0.7.2 is developed by Francisco Bitto. Third-party implementation authors retain credit and copyright for their contributions. The application's MIT license does not replace the notices retained for those components. Scientific-method references and other software acknowledgments are listed in the [README credits](README.md#algorithm-credits-scientific-references-and-acknowledgments).
 
 ## Agentic Eclipse Library (AEL)
 
@@ -10,6 +10,7 @@ Eclipse Image Processor 0.7.1 is developed by Francisco Bitto. Third-party imple
 - **Original source version used for the bundled filter ports, tone curve and PSB writer:** AEL 1.3.3, confirmed from the installed runtime metadata (`pyproject.toml`). This identifies the source used, not a claim about the latest upstream release.
 - **Updated WOW operator and ACHF display:** AEL 1.3.5, commit `9a391b6ab5ec325efb98ea8d9e18d14ff54de9b6` (2026-10-28); other ports retain their stated source versions.
 - **Optional bounded ACHF contrast:** local EIP algebraic display extension over the attributed AEL operators; not an upstream AEL release or a new spatial filter. See [method and qualification](docs/achf-bounded-contrast.md).
+- **AEL 1.6.1 algorithms:** [revision 13d946a4](https://github.com/PeterWar/Agentic-Eclipse-Library/tree/13d946a4bdc28e4944c6a3ed5fc36fefcc5f7153), Copyright (c) 2026 Pere Guerra Serra, MIT. [core/ael_edges.py](core/ael_edges.py) and [core/ael_achf.py](core/ael_achf.py) adapt the local polynomial Gaussian means from `filters.py` and the chained radial fit from `filterbank.py`. [core/nrgf.py](core/nrgf.py) adapts the multiple-anchor correction from `radial.py`. Local changes include bounded working buffers, cancellation checks, display options and project integration.
 - **Updated NRGF partial-annulus statistics:** AEL 1.4.1 `radial.py`, commit `17029c9284748c087adcd0d40241f7e3faf8d778` (2026-10-31), including shared-angle chaining and its cut-corona regression control.
 - **NAFE operator and residual-noise estimator:** AEL 1.4.2 `filters.py` (`nafe_neighbourhood`, `nafe`) and `filterbank.py` (`nafe_noise_sigma`), from the installed plugin 1.1.6 runtime. Local changes add validation, stable input-unit scaling, cooperative cancellation, bounded two-level concurrency with shared FFT budgets and independent-layer integration.
 - **Copyright:** Copyright (c) 2026 Pere Guerra Serra.

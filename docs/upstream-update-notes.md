@@ -2,12 +2,12 @@
 
 ## Release changes
 
-- New projects and filter resets select **Anchored shared-angle chain (EIP)** for NRGF. Explicit selections in saved recipes retain their meaning. Older recipes without the selector reopen with legacy chaining. Settings remain at schema version 4.
-- The macOS builder verifies the signature of the finished app in both build modes. Disk-image builds also verify the staged app copy. Compilation and package acceptance are deferred.
+- New projects and filter resets select **Multi-anchor chain (AEL 1.6.1)** for NRGF and **Unbiased (AEL 1.6.1)** for both isotropic ACHF variants. Older projects without edge settings retain Classic. Explicit selections in saved recipes retain their meaning. Older recipes without the selector reopen with legacy chaining. Settings remain at schema version 4.
+- The macOS builder verifies the signature of the finished app in both build modes. Disk-image builds also verify the staged app copy. See the [v0.7.2 package checks](release-notes-0.7.2.md#validation-and-limits).
 
 ## NRGF comparison
 
-The existing first-anchor implementation agrees with AEL 1.5.0 on AEL's off-center Moon fixture in the complete-annulus measurement region. A second synthetic test masks a bright angular sector from radii 201 to 230 px, between complete annuli. With 2 px annuli and a 12-sample minimum, the 255–310 px comparison against observed-only NRGF gave a median absolute error of 0.08858 for both EIP chain modes and 0.00000286 for AEL 1.5.0. The respective maxima were 0.17559 and 0.00036. This supports adopting all-annulus anchoring in a future, explicitly versioned recipe mode. [AEL annulus correction](https://github.com/PeterWar/Agentic-Eclipse-Library/commit/b7e96fe)
+The existing first-anchor implementation agrees with AEL 1.5.0 on AEL's off-center Moon fixture in the complete-annulus measurement region. A second synthetic test masks a bright angular sector from radii 201 to 230 px, between complete annuli. With 2 px annuli and a 12-sample minimum, the 255–310 px comparison against observed-only NRGF gave a median absolute error of 0.08858 for both EIP chain modes and 0.00000286 for AEL 1.5.0. The respective maxima were 0.17559 and 0.00036. The [AEL 1.6.1 update](ael-parity-1.6.1.md) implements this correction. [AEL annulus correction](https://github.com/PeterWar/Agentic-Eclipse-Library/commit/b7e96fe)
 
 ## Limb protection prototype
 

@@ -304,6 +304,9 @@ class ColourUIAcceptance(unittest.TestCase):
             getattr(w,'txt_'+name).setText(str(value))
         w.chk_neutral_grade.setChecked(True)
         wait_for_gui(w)
+        # Prepare the half-size canvas before intercepting presentation dispatch.
+        w._half_resolution_source()
+        wait_for_gui(w)
         for zoom in (None,.5,1.):
             with patch.object(w,'_start_presentation'):
                 w.image_label.set_zoom(zoom)

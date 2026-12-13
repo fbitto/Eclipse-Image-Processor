@@ -6,7 +6,8 @@ invalidate the affected signatures; visibility, opacity and display never do.
 """
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from contextvars import copy_context
+from contextlib import nullcontext
+from contextvars import ContextVar, copy_context
 from threading import Event, RLock
 import time
 import numpy as np
@@ -14,7 +15,8 @@ import numpy as np
 from .cancellation import check_cancelled, cancellation_check, cancellation_scope
 from .parallelism import CPU_CORES, filter_budget, layer_workers
 from .image_data import observed_image
-from .result_cache import parameter_signature
+from .result_cache import mask_revisions, parameter_signature
+from .memory import IMAGE_MEMORY
 from .presentation import normalized_base
 from .progress import report
 
@@ -92,10 +94,44 @@ def colour_display(rgb, source, display):
     return u16_to_unit(quantize_u16(colour_layer(rgb,source,display)))
 
 
+# Per-pixel working estimates include NumPy temporaries and native workspaces.
+# The shared preparation and uint16 output pairs are reserved separately.
+SCRATCH_BPP = {'fnrgf': 208, 'rhef': 208, 'nafe': 384, 'wow': 320, 'mgn': 256}
+_batch = ContextVar('layer_batch', default=None)
+
+
+def _scratch_bytes(name, source, params):
+    if name == 'achf' and params.get('achf_ael_parameters', {}).get('edges') == 'unbiased':
+        # Float64 edge moments and 6x6 systems live alongside the full-image buffers.
+        return 192 * source.size + 224 * min(source.size, 131072) + 768 * min(source.size, 32768)
+    if name == 'tangential':
+        from .tangential import scratch_bytes
+        return scratch_bytes(source.shape, params['sx'], params['sy'])
+    return SCRATCH_BPP.get(name, 192) * source.size
+
+
 class LayerEngine:
-    def __init__(self):
+    def __init__(self, memory=IMAGE_MEMORY):
         self.sources=OrderedDict()
-        self._lock=RLock()
+        self._preparation_lock = RLock()
+        self.memory = memory
+        self._lock = memory.lock
+        with self._lock:
+            memory.caches.add(self)
+
+    def evict_inactive(self, needed):
+        with self._lock:
+            for key in list(self.sources):
+                if self.memory.used + needed <= self.memory.limit:
+                    break
+                if not self.memory.pins[key]:
+                    del self.sources[key]
+
+    def copy_for_export(self, source):
+        with self.memory.pin(source), self.memory.reserve('Export snapshot', source.nbytes):
+            copied = source.copy()
+            self.memory.track(copied)
+            return copied
 
     def clear(self):
         with self._lock:
@@ -103,7 +139,8 @@ class LayerEngine:
 
     def snapshot(self, source, copied_source):
         """Share immutable layer arrays with an isolated export-worker cache."""
-        result=LayerEngine()
+        result=LayerEngine(self.memory)
+        self.memory.track(source, copied_source)
         with self._lock:
             cached=self.sources.get(id(source))
             if cached is not None:
@@ -124,8 +161,12 @@ class LayerEngine:
             identity=id(source)
             if identity not in self.sources:
                 self.sources[identity]=(source,{})
-                while len(self.sources)>2:
-                    self.sources.popitem(last=False)
+                self.memory.track(source)
+            while len(self.sources) > 2:
+                victim = next((k for k in self.sources if k != identity and not self.memory.pins[k]), None)
+                if victim is None:
+                    break
+                del self.sources[victim]
             self.sources.move_to_end(identity)
             return self.sources[identity][1]
 
@@ -141,7 +182,10 @@ class LayerEngine:
             cached=entries.get(slot)
         if cached is not None and cached[0]==signature:
             return cached[1]
-        alpha=black_edge_alpha(source,params.get('valid_mask'),scale,params)
+        with self.memory.pin(source, params.get('valid_mask')), self.memory.reserve(
+                'Edge coverage', source.size * 48):
+            alpha=black_edge_alpha(source,params.get('valid_mask'),scale,params)
+            self.memory.track(alpha)
         check_cancelled()
         with self._lock:
             entries[slot]=(signature,alpha)
@@ -188,7 +232,16 @@ class LayerEngine:
         if not calculate:
             return None
         started=time.perf_counter()
-        value=self._calculate(worker,source,params,name,variant)
+        in_batch = _batch.get() == (self, id(source))
+        # Direct layer calls need admission too. Batch helpers inherit their
+        # reservation via copy_context and must not reserve a second time.
+        pin = nullcontext() if in_batch else self.memory.pin(
+            source, params.get('valid_mask'), params.get('statistics_mask'))
+        reservation = nullcontext() if in_batch else self.memory.reserve(
+            name.upper(), _scratch_bytes(name, source, params) + 10 * source.size)
+        with pin, reservation:
+            value = self._calculate(worker, source, params, name, variant)
+            self.memory.track(value['image'], value['alpha'])
         check_cancelled()
         with self._lock:
             entries[slot]=(signature,value)
@@ -197,16 +250,41 @@ class LayerEngine:
         print(f'[FILTER: {LABELS.get(variant,name.upper())}] Calculated in {time.perf_counter()-started:.3f}s{detail}')
         return value
 
+    def _observations(self, source, params):
+        """One immutable float32 canvas and masks per source/support revision."""
+        from .statistics_support import statistics_support
+        controls = {k: v for k, v in params.items()
+                    if k in ('sx', 'sy', 'sr', 'valid_mask') or k.startswith('statistics_')}
+        signature = parameter_signature(controls)
+        entries = self._entries(source)
+        slot = ('observations', None)
+        with self._lock:
+            cached = entries.get(slot)
+            if cached is not None and cached[0] == signature:
+                return cached[1]
+        prepared, valid = observed_image(source, params.get('valid_mask'), dtype=np.float32)
+        if params.get('valid_mask') is not None:
+            valid = valid.copy()
+        statistics = statistics_support(prepared, params, valid)
+        if np.array_equal(statistics, valid):
+            statistics = valid
+        arrays = (prepared, valid, statistics)
+        for array in arrays:
+            array.setflags(write=False)
+        check_cancelled()
+        with self._lock:
+            self.memory.track(*arrays)
+            entries[slot] = (signature, arrays)
+        return arrays
+
     def _calculate(self, worker, source, params, name, variant):
         from .pipeline import apply_filter
-        from .statistics_support import statistics_support
         from .layer_export import branch_domain, neutral_layer, linear_detail_layer
         normalization=params.get('normalization_mode','compatible')
         if normalization not in ('compatible','revised'):raise ValueError('Unknown filter normalization')
         revised=normalization=='revised'
-        prepared,valid=observed_image(source,params.get('valid_mask'))
-        prepared=prepared.astype(np.float32)
-        statistics=statistics_support(prepared,params,valid)
+        with self._preparation_lock:
+            prepared, valid, statistics = self._observations(source, params)
         p=dict(params,valid_mask=valid)
         if not statistics.all():
             p["statistics_mask"]=statistics
@@ -221,6 +299,7 @@ class LayerEngine:
             p['operator_output']=True
         if name == 'tangential':
             p['tangential_gain']=1.
+            p['tangential_detail_only']=True
         if name == 'achf' and variant == 'adaptive':
             p['achf_boost']=10
             p['achf_background']=0
@@ -250,9 +329,9 @@ class LayerEngine:
                 nearby_delta=p.get('larson_sekanina_nearby_delta',0.),target_valid=valid,
                 input_mode=p.get('larson_sekanina_mode','linear'))
         else:
-            filtered=apply_filter(worker,prepared,p,process_label='INDEPENDENT '+name.upper(),verbose=False)
-            values=(filtered-prepared if name == 'tangential' else
-                    filtered-float(p.get('achf_background',10))/100*prepared if name == 'achf' else filtered)
+            filtered=apply_filter(worker,prepared,p,process_label='INDEPENDENT '+name.upper(),
+                                  verbose=False, prepared_input=True)
+            values=(filtered-float(p.get('achf_background',10))/100*prepared if name == 'achf' else filtered)
         filter_seconds=time.perf_counter()-filter_start
         encoding_start=time.perf_counter()
         domain=valid.copy() if name == 'nafe' else branch_domain(source.shape,p,name) & valid
@@ -366,13 +445,27 @@ class LayerEngine:
     def prepare(self, worker, source, params):
         """Calculate only cache misses concurrently; never blend in finish order."""
         check_cancelled()
+        with self.memory.pin(source, params.get('valid_mask'), params.get('statistics_mask')), mask_revisions(params):
+            return self._prepare(worker, source, params)
+
+    def _prepare(self, worker, source, params):
         pending=[(name,variant,p) for name,variant,p,_ in requests(params)
                  if self.layer(worker,source,p,name,variant,calculate=False) is None]
         if not pending:
             return 0
         # Longest first: the slowest layer never starts last behind short ones.
         pending.sort(key=lambda item: -COSTS.get(item[1] or item[0], 1))
-        workers=layer_workers(source,len(pending))
+        scratch = max(_scratch_bytes(name, source, p) for name, _, p in pending)
+        fixed = (6 + 4 * len(pending)) * source.size
+        with self.memory.reserve(pending[0][0].upper() + ' filter batch', scratch,
+                                 workers=layer_workers(source, len(pending)), fixed=fixed) as workers:
+            token = _batch.set((self, id(source)))
+            try:
+                return self._dispatch(worker, source, pending, workers)
+            finally:
+                _batch.reset(token)
+
+    def _dispatch(self, worker, source, pending, workers):
         budget=max(1,CPU_CORES//workers)
         started=time.perf_counter()
         print(f'[FILTERS] Calculating {len(pending)} layers at {source.shape[1]}×{source.shape[0]}; up to {workers} in parallel')
@@ -424,6 +517,15 @@ class LayerEngine:
         return len(pending)
 
     def render(self, worker, source, params, display, calculate=True, base=None):
+        if source is None or np.ndim(source) != 2 or not np.size(source):
+            raise ValueError('Layer composition needs a nonempty 2D image')
+        with self.memory.pin(source, base, params.get('valid_mask'), params.get('statistics_mask')), \
+             mask_revisions(params), self.memory.reserve('Layer composition', source.size * 40):
+            result = self._render(worker, source, params, display, calculate, base)
+            self.memory.track(result)
+            return result
+
+    def _render(self, worker, source, params, display, calculate, base):
         if calculate:
             computed=self.prepare(worker,source,params)
             if not computed and requests(params):

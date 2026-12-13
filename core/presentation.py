@@ -5,13 +5,14 @@ helper threads. Every operation is per pixel and the strips never depend
 on the number of threads, so the result is identical bit for bit to one thread.
 """
 from collections import OrderedDict
-from threading import RLock
 import weakref
 
 import numpy as np
 from .cancellation import check_cancelled
 from .image_data import normalize_observed
 from .parallelism import map_in_threads
+from .memory import IMAGE_MEMORY
+from .result_cache import array_revision
 
 STRIP_ROWS = 256
 
@@ -158,27 +159,46 @@ class PresentationCache:
     An entry holds 8 bytes per pixel for RGB (about 0.6 GB at 10551 x 7506) until
     another image is loaded; the export computes its own base.
 
-    The key holds the source and RGB objects (weakly) and the curve settings:
+    The key holds the source and RGB objects (weakly) and the curve settings
+    plus a content revision for the validity mask:
     another image, a new colour calibration (a new RGB array) or another
     exposure (another scale) never reuses an entry. Values are read-only.
     """
 
-    def __init__(self, size=2):
+    def __init__(self, size=2, memory=IMAGE_MEMORY):
         self._size=size
         self._entries=OrderedDict()
-        self._lock=RLock()
+        self.memory = memory
+        self._lock = memory.lock
+        with self._lock:
+            memory.caches.add(self)
+
+    def evict_inactive(self, needed):
+        # Returned bases remain charged while a renderer holds them.
+        with self._lock:
+            while self._entries and self.memory.used + needed > self.memory.limit:
+                self._entries.popitem(last=False)
 
     def clear(self):
         with self._lock:
             self._entries.clear()
 
     @staticmethod
-    def _key(source, rgb, settings):
+    def _key(source, rgb, settings, params):
+        mask = params.get('valid_mask', True)
+        revision = None
+        if mask is not True:
+            # Masks can be replaced or edited in place. Hash contiguous data
+            # directly and reuse the same immutable key on cache insertion.
+            data = np.asarray(mask)
+            revision = (data.shape, data.dtype.str, array_revision(data))
         return (id(source), None if rgb is None else id(rgb), float(settings['scale']),
-                float(settings.get('strength',10.)), float(settings.get('highlight_ceiling',.9)))
+                float(settings.get('strength',10.)), float(settings.get('highlight_ceiling',.9)), revision)
 
-    def lookup(self, source, rgb, settings):
-        key=self._key(source,rgb,settings)
+    def lookup(self, source, rgb, settings, params=None):
+        return self._lookup(source, rgb, self._key(source, rgb, settings, params or {}))
+
+    def _lookup(self, source, rgb, key):
         with self._lock:
             entry=self._entries.get(key)
             if entry is None or entry[0]() is not source or (rgb is not None and entry[1]() is not rgb):
@@ -187,14 +207,17 @@ class PresentationCache:
             return entry[2], entry[3]
 
     def base_u16(self, source, params, settings, rgb=None):
-        cached=self.lookup(source,rgb,settings)
+        key = self._key(source, rgb, settings, params)
+        cached = self._lookup(source, rgb, key)
         if cached is not None:
             return cached
-        base,colour=psb_base_u16(source,params,settings,rgb)
+        with self.memory.pin(source, rgb, params.get('valid_mask')), self.memory.reserve(
+                'Presentation base', source.size * (96 if rgb is not None else 40)):
+            base,colour=psb_base_u16(source,params,settings,rgb)
+            self.memory.track(base, colour)
         for array in (base,colour):
             if array is not None:
                 array.setflags(write=False)
-        key=self._key(source,rgb,settings)
         with self._lock:
             self._entries[key]=(weakref.ref(source),None if rgb is None else weakref.ref(rgb),base,colour)
             self._entries.move_to_end(key)

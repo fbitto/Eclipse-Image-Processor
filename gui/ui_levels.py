@@ -57,7 +57,7 @@ def add_ui_levels(window, header_layout):
     for title,value in [('Basic','basic'),('Standard','standard'),('Expert','expert')]:
         window.ui_level.addItem(title,value)
     window.ui_level.setCurrentIndex(0)
-    window.ui_level.setToolTip('Basic offers a guided filter set and a starter for newly opened images. Standard shows all filters and common controls. Expert adds numerical settings and statistical exclusions. Switching to Basic disables excluded filters, which stay off when you switch back.')
+    window.ui_level.setToolTip('Standard shows all filters. Expert adds detailed settings. Switching to Basic selects AEL edge-aware WOW and median/MAD NRGF. It turns off RHEF, Larson–Sekanina, Adaptive ACHF and ISO 01. Switching back leaves those changes in place.')
     label.setToolTip(window.ui_level.toolTip())
     row.addWidget(label);row.addWidget(window.ui_level,1)
     window.btn_reset_filters = QPushButton('Reset Filter Settings')
@@ -68,7 +68,7 @@ def add_ui_levels(window, header_layout):
     window.ui_level_note=QLabel()
     window.ui_level_note.setWordWrap(True)
     window.ui_level_note.setStyleSheet('QLabel { color: #bbbbbb; background: transparent; border: none; }')
-    window.ui_level_note.setToolTip('Basic turns off filters outside its supported set and keeps their parameters. To use them again, switch to Standard or Expert and turn them on.')
+    window.ui_level_note.setToolTip('Basic keeps the settings of disabled filters. Switch to Standard or Expert to enable them again.')
     header_layout.addWidget(window.ui_level_note)
     window.chk_advanced.hide()
     window.ui_level.currentIndexChanged.connect(lambda _: apply_ui_level(window))

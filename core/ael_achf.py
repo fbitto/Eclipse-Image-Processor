@@ -1,9 +1,10 @@
 """AEL isotropic and angular ACHF variants. Copyright (c) 2026 Pere Guerra Serra.
 
-Adapted from AEL filterbank.py and filters.py, verified through 1.4.1 (17029c9) (MIT; docs/third-party/AEL-MIT.txt).
+Adapted from AEL filterbank.py and filters.py, classic 1.4.1 (17029c9) and unbiased 1.6.1 (13d946a4) (MIT; docs/third-party/AEL-MIT.txt).
 Log-luminance radial spline or angular residual, outer Gaussian and AEL
 MAD/tanh encoding. Missing/nonpositive samples never enter the operator.
 """
+from .ael_edges import chain_profile, normalized_gaussian_fit
 import cv2
 import numpy as np
 from scipy.interpolate import LSQUnivariateSpline
@@ -56,7 +57,7 @@ def normalized_gaussian(img: np.ndarray, valid: np.ndarray | None, sigma: float,
     return (out, den) if return_support else out
 
 
-def radial_log_residual(luminance, valid, geometry, statistics=None, *, revised=False):
+def radial_log_residual(luminance, valid, geometry, statistics=None, *, revised=False, edges='classic'):
     """Subtract a smooth cubic spline in ln r BEFORE isotropic high-pass.
 
     Ring medians are observations for a smooth fit, never a stepwise image to
@@ -66,6 +67,8 @@ def radial_log_residual(luminance, valid, geometry, statistics=None, *, revised=
     The spline is evaluated over chunks of rows (same values), with a
     cancellation point between chunks, so the GUI thread never waits long.
     """
+    if edges == 'unbiased':
+        revised = False  # The AEL chain uses mean log radii even with a local display curve.
     a = np.asarray(luminance, np.float32)
     m = valid & np.isfinite(a) & (a>0)
     r = geometry.radius_map()
@@ -82,6 +85,13 @@ def radial_log_residual(luminance, valid, geometry, statistics=None, *, revised=
     # Revised pairs medians consistently; compatibility retains the upstream mean radius.
     lr_values=np.log(r[m].astype(np.float64))[order]
     lr=np.array([(np.median if revised else np.mean)(lr_values[cuts[i]:cuts[i+1]]) for i in bins])
+    chain = {}
+    if edges == 'unbiased':
+        bins, med, lr, chain = chain_profile(a, m, geometry, ri, cnt, bins, med, lr)
+        centre = float(np.median(med))
+        med = med.astype(np.float64) - centre
+    elif edges != 'classic':
+        raise ValueError('Unknown ACHF edge algorithm')
     candidates=np.log(geometry.sun_radius_px*np.array([1.03,1.06,1.10,1.15,1.22,1.32,1.45,1.65,1.95,2.4,3,3.8,4.8,6]))
     knots=[v for v in candidates if lr[3]<v<lr[-4]]
     # Avoid overparameterised/singular splines on small images, preserving a
@@ -111,27 +121,30 @@ def radial_log_residual(luminance, valid, geometry, statistics=None, *, revised=
         mm=targets[y0:y1]
         ln=np.zeros(mm.shape,np.float32); ln[mm]=np.log(a[y0:y1][mm])
         profile=fit(np.log(np.clip(r[y0:y1],low,high)))
+        if edges == 'unbiased':
+            ln = ln.astype(np.float64) - centre
         out[y0:y1]=np.where(mm,ln-profile,np.nan)
     return out,dict(method='cubic spline in ln r fitted to annular log-luminance medians',
                     knots_rsun=(np.exp(knots)/geometry.sun_radius_px).tolist(),
-                    revised=revised,annuli=len(bins),fit_rms=float(np.sqrt(np.mean((med-fit(lr))**2))))
+                    revised=revised,**chain,annuli=len(bins),fit_rms=float(np.sqrt(np.mean((med-fit(lr))**2))))
 
 
-def achf_isotropic(luminance, valid, geometry, *, sigmas=(1,2,4,8,16), outer_sigma=1.5, statistics=None, revised=False):
+def achf_isotropic(luminance, valid, geometry, *, sigmas=(1,2,4,8,16), outer_sigma=1.5, statistics=None, revised=False, edges='classic'):
     """Mean over the bands of (residual - normalised Gaussian).
 
-    Two band means are in flight at a time (cv2 and NumPy release the GIL) and
+    Up to two classic means or one unbiased fit are in flight at a time and
     are added in band order, so the result is the same, bit for bit, as one at
     a time.
     """
     check_cancelled()
-    residual, info=radial_log_residual(luminance,valid,geometry,statistics=statistics,revised=revised)
+    residual, info=radial_log_residual(luminance,valid,geometry,statistics=statistics,revised=revised,edges=edges)
+    gaussian_mean = normalized_gaussian_fit if edges == 'unbiased' else normalized_gaussian
     m=np.isfinite(residual)
     detail=np.zeros(residual.shape,np.float32)
-    in_flight=2 if filter_cpu_budget()>=2 else 1
+    in_flight=2 if edges == 'classic' and filter_cpu_budget()>=2 else 1
     def smooth(s):
         check_cancelled()
-        return normalized_gaussian(residual,m,s,min_support=.01)
+        return gaussian_mean(residual,m,s,min_support=.01)
     sigmas=list(sigmas)
     for first in range(0,len(sigmas),in_flight):
         group=sigmas[first:first+in_flight]
@@ -140,7 +153,7 @@ def achf_isotropic(luminance, valid, geometry, *, sigmas=(1,2,4,8,16), outer_sig
             del mean
     check_cancelled()
     if outer_sigma:
-        detail=normalized_gaussian(detail,m,outer_sigma,min_support=.01)
+        detail=gaussian_mean(detail,m,outer_sigma,min_support=.01)
     detail[~m]=np.nan
     return detail,dict(**info,sigmas_px=list(sigmas),outer_sigma_px=outer_sigma)
 
@@ -250,7 +263,7 @@ def ael_achf_layer(image, cx, cy, radius, valid=None, scale=1.,
     y = (np.arange(a.shape[0], dtype=float)-cy)[:, None]
     x = (np.arange(a.shape[1], dtype=float)-cx)[None, :]
     r = np.hypot(x, y).astype(np.float32)
-    geometry = SimpleNamespace(sun_radius_px=radius, radius_map=lambda: r)
+    geometry = SimpleNamespace(sun_xy=(cx,cy), sun_radius_px=radius, radius_map=lambda: r)
     if variant not in AEL_PRESETS:
         raise ValueError('Unknown AEL ACHF variant')
     settings = dict(AEL_PRESETS[variant])
@@ -260,7 +273,8 @@ def ael_achf_layer(image, cx, cy, radius, valid=None, scale=1.,
     contrast=settings.get('contrast',BOUNDED_CONTRAST_LIMITS[variant])
     if encoding=='bounded' and (not np.isfinite(contrast) or not 1<=contrast<=BOUNDED_CONTRAST_LIMITS[variant]):
         raise ValueError(f'Bounded {variant} contrast must be in [1,{BOUNDED_CONTRAST_LIMITS[variant]:g}]')
-    profile_revised=revised or encoding=='bounded'
+    edges = settings.get('edges', 'classic') if variant != 'ael_angular_4' else 'classic'
+    profile_revised = edges == 'classic' and (revised or encoding == 'bounded')
     outer = float(settings['outer_sigma'])
     if not np.isfinite(outer) or not 0 <= outer <= 64:
         raise ValueError('AEL outer sigma must be in [0,64] native pixels')
@@ -280,18 +294,22 @@ def ael_achf_layer(image, cx, cy, radius, valid=None, scale=1.,
         target_sigmas=scale*sigmas
         resolved=np.ones(len(sigmas),bool) if scale >= 1 else target_sigmas >= .5
         detail, info = achf_isotropic(a, mask, geometry,
-                                     sigmas=tuple(target_sigmas[resolved]), outer_sigma=outer*scale,statistics=statistics,revised=profile_revised)
+                                     sigmas=tuple(target_sigmas[resolved]), outer_sigma=outer*scale,statistics=statistics,revised=profile_revised,edges=edges)
         info['omitted_sigmas_px']=target_sigmas[~resolved].tolist()
         info.update(native_sigmas=sigmas.tolist(), native_outer_sigma=outer)
     if encoding=='bounded':
         layer,display=signed_detail_layer(detail,mask,.05,float(contrast),curve='algebraic')
-        display.update(scale_units='natural-log intensity contrast',operator_revision='EIP bounded AEL ACHF 2026-11-08',radial_profile='revised' if variant!='ael_angular_4' else 'not used')
+        display.update(scale_units='natural-log intensity contrast',operator_revision='EIP bounded AEL ACHF 2026-11-08',radial_profile='AEL chain' if edges == 'unbiased' else 'revised' if variant!='ael_angular_4' else 'not used')
     elif revised:
         layer,display=signed_detail_layer(detail,mask,.05)
         display['scale_units']='natural-log intensity contrast'
     else:
         layer, display = display_detail_rings(detail, mask, geometry, width_px=2.*scale,statistics=statistics)
-    return layer, dict(info, **display, variant=variant, target_scale=scale, upstream_version='1.4.1', upstream_commit='17029c9284748c087adcd0d40241f7e3faf8d778',
+    version, commit = '1.4.1', '17029c9284748c087adcd0d40241f7e3faf8d778'
+    if edges == 'unbiased':
+        version, commit = '1.6.1', '13d946a4bdc28e4944c6a3ed5fc36fefcc5f7153'
+        info['edges'] = edges
+    return layer, dict(info, **display, variant=variant, target_scale=scale, upstream_version=version, upstream_commit=commit,
                        support_mode='experimental statistics separation' if statistics is not None else 'compatibility')
 
 

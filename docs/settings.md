@@ -55,7 +55,9 @@ RHEF/FNRGF ring-width ticks now denote native pixels. Reopening an older v4 reci
 
 `chk_statistics_separate_ael` records the opt-in experimental AEL statistics/output policy. Missing fields default off. The mode retains observed positive operator samples while restricting ACHF radial fits and display statistics, rather than reconstructing missing pixels.
 
-The optional Expert `combo_nrgf_partial_annuli` selector stores legacy shared-angle chaining (index 0, `chain`) or the EIP anchored variant (index 1, `chain_anchored`). New sessions and filter resets use anchored chaining. Older v4 recipes without this control use legacy chaining, even if the preceding image used anchoring. Hiding Expert controls retains the selected algorithm. The numerical receipt records `nrgf_partial_annuli`; layer normalization receipts also identify the anchored revision and per-run fallback. The settings envelope remains version 4.
+The optional Expert `combo_nrgf_partial_annuli` selector stores legacy shared-angle chaining (index 0, `chain`), EIP anchored chaining (index 1, `chain_anchored`) or AEL multi-anchor chaining (index 2, `ael_161`). New sessions and filter resets use AEL multi-anchor chaining. Older v4 recipes without this control use legacy chaining, even if the preceding image used anchoring. Hiding Expert controls retains the selected algorithm. The numerical receipt records `nrgf_partial_annuli`; layer normalization receipts also identify the anchored revision and per-run fallback. The settings envelope remains version 4.
+
+Each isotropic ACHF card defaults to Unbiased (AEL 1.6.1) for new images and resets. The saved selectors `achf_ael_controls.ael_iso_01.edges` and `achf_ael_controls.ael_iso_04.edges` store Classic (0) or Unbiased (1) independently. Missing selectors restore Classic.
 
 Exports now use the PSB presentation for TIFF/JPEG regardless of the viewport toggle. Exposure affects all display products, and GUI export includes a separate float32 working-source package. Existing recipes keep their raw controls but recalculate under this corrected output contract. The optional Larson–Sekanina log input selector defaults to linear when omitted.
 

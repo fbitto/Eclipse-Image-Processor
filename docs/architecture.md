@@ -1,6 +1,6 @@
 # Application architecture
 
-This guide describes the active 0.7.1 implementation. See the [documentation index](README.md) for algorithm and export details.
+This guide describes the active 0.7.2 implementation. See the [documentation index](README.md) for algorithm and export details.
 
 ## Entry point and responsibilities
 
@@ -16,14 +16,16 @@ This guide describes the active 0.7.1 implementation. See the [documentation ind
 | `core/background.py`, `core/colour.py` | Working-data gradient correction and optional RGB gain calibration |
 | `core/warmth.py` | Enhanced-streamer sky/noise mask and editable presentation warmth layer |
 | `core/pipeline.py`, `core/layer_engine.py` | Resolution adaptation, independent numerical branches and composition |
-| `core/filters.py`, `core/masked_filters.py` | Numerical operators, support-aware paths and persistent `FilterWorker` |
+| `core/filters.py`, `core/masked_filters.py` | Qt-independent `NumericalFilters` and support-aware operators |
+| `core/filter_worker.py` | Persistent Qt worker, cancellation token and completion signals |
+| `core/filter_settings.py` | Immutable MGN settings, preview band scaling and layer opacity defaults |
 | `core/nrgf.py`, `core/ael_nafe.py`, `core/ael_wow.py`, `core/ael_achf.py` | Bundled AEL-derived filters |
 | `core/presentation.py` | PSB tone mapping, un-stretched base and display edge treatment |
 | `core/prominences.py` | Independent exposure and editable red-limb mask from original loaded RGB |
 | `core/export.py`, `core/layer_package.py`, `core/psb_export.py` | Export orchestration, layer-package writing and PSB serialization |
 | `core/layer_export.py` | Quantization, blend/encoding helpers, JSX and package-entry alias |
-| `core/project_settings.py`, `gui/project_settings.py` | JSON envelope and validated widget snapshots/restoration |
-| `core/cancellation.py`, `core/parallelism.py` | Cooperative cancellation and bounded numerical concurrency |
+| `core/project_settings.py`, `gui/project_settings.py` | JSON envelope and v4 migration in core, widget validation and restoration in the GUI |
+| `core/cancellation.py`, `core/parallelism.py`, `core/memory.py` | Cooperative cancellation and bounded numerical concurrency |
 
 ## Data flow
 

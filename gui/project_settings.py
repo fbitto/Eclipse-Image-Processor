@@ -1,6 +1,7 @@
 """Capture raw UI ticks, including hidden/advanced controls and ACHF panels."""
 import math
-from copy import deepcopy
+from core.filter_settings import RESET_OPACITIES
+from core.project_settings import normalize_v4
 from PySide6.QtWidgets import QAbstractButton,QComboBox,QSlider
 from .components import CollapsibleSection
 
@@ -49,14 +50,12 @@ def initialize_filter_defaults(window):
     names=filter_widgets(window)
     values={name:record for name,record in settings['controls'].items() if name in names}
     for name in ORDER+('achf',):
-        values['sl_'+name+'_opacity']['value']=75 if name == 'larson_sekanina' else 10 if name in ('achf','tangential') else 20
+        values['sl_'+name+'_opacity']['value']=getattr(RESET_OPACITIES, name)
     values['sl_larson_sekanina_str']['value']=25
     for variant in window.achf_ael_controls:
-        values[f'achf_ael_controls.{variant}.opacity']['value']=10
+        values[f'achf_ael_controls.{variant}.opacity']['value']=RESET_OPACITIES.achf
         values[f'achf_ael_controls.{variant}.enabled']['value']=False
     values['chk_achf_adaptive']['value']=False
-    for name,opacity in (('nrgf',40),('wow',10),('nafe',40)):
-        values['sl_'+name+'_opacity']['value']=opacity
     values['sl_wow_scales']['value']=8
     values['sl_wow_noise_floor']['value']=30
     for name,index in (('combo_wow_bilateral',2),('combo_achf_variant',2)):
@@ -128,49 +127,12 @@ def apply_basic_starter(window):
         window.presentation_timer.stop()
 
 
-def _normalized_settings(window,settings):
-    """Import current v4 recipes without reinterpreting selector indices."""
-    if not isinstance(settings,dict):return settings
-    result=deepcopy(settings)
-    values=result.get('controls',{})
-    if not isinstance(values,dict):return result
-    for name, old_limit in (('sl_background_radius', 300), ('sl_background_grid', 40)):
-        record = values.get(name)
-        if isinstance(record, dict) and type(record.get('value')) is int:
-            limit = getattr(window, name).maximum()
-            if limit < record['value'] <= old_limit:
-                record['value'] = limit
-    for retired in ('chk_calibrate_colour', 'chk_color_correction', 'sl_warmth',
-                    'sl_general_warmth', 'chk_reduce_green_sky', 'sl_green_reduction'):
-        values.pop(retired, None)
-    old=values.get('combo_input_state')
-    if isinstance(old,dict):
-        mapping={(0,'Input: linearity unspecified'):'linear',(1,'Input: linear'):'linear',
-                 (2,'Input: already stretched / nonlinear'):'nonlinear'}
-        state=(mapping.get((old.get('value'),old.get('text')))
-               if type(old.get('value')) is int and isinstance(old.get('text'),str) else None)
-        if state is not None:
-            index=window.combo_input_state.findData(state)
-            values['combo_input_state']=dict(kind=old.get('kind'),value=index,
-                                             text=window.combo_input_state.itemText(index))
-    if 'ui_mode' not in result:
-        advanced=values.get('chk_advanced',{})
-        result['ui_mode']='expert' if isinstance(advanced,dict) and advanced.get('value') is True else 'standard'
-    sections=result.get('sections',{})
-    if isinstance(sections,dict) and isinstance(sections.get('sec_achf'),dict) and sections['sec_achf'].get('active') is False:
-        # Old include flags under a disabled parent were not active filters.
-        for name,record in values.items():
-            if name=='chk_achf_adaptive' or (name.startswith('achf_ael_controls.') and name.endswith('.enabled')):
-                if isinstance(record,dict) and record.get('kind')=='check' and type(record.get('value')) is bool:
-                    record['value']=False
-        for name,record in sections.items():
-            if name.startswith('sec_achf_') and isinstance(record,dict) and type(record.get('active')) is bool:
-                record['active']=False
-    return result
-
-
 def validate_settings(window,settings):
-    settings=_normalized_settings(window,settings)
+    """Normalize once and validate the resulting records against the active widgets."""
+    combo = window.combo_input_state
+    settings = normalize_v4(settings, background_limits={
+        name: getattr(window, name).maximum() for name in ('sl_background_radius', 'sl_background_grid')
+    }, input_options={combo.itemData(i): (i, combo.itemText(i)) for i in range(combo.count())})
     if not isinstance(settings,dict) or set(settings) != {'background_samples','controls','sections','geometry','auto_calculate','ui_mode'}:
         raise ValueError('Settings do not match the current format')
     if settings['ui_mode'] not in ('basic','standard','expert'):
@@ -218,12 +180,12 @@ def validate_settings(window,settings):
     for record in sections.values():
         if not isinstance(record,dict) or any(type(record.get(k)) is not bool for k in ('active','expanded')):
             raise ValueError('Invalid saved filter activation')
+    return settings
 
 
 def restore_settings(window,settings, *, source_shape=None):
     """Apply a recipe atomically, including ranges changed by selector callbacks."""
-    settings=_normalized_settings(window,settings)
-    validate_settings(window,settings)
+    settings = validate_settings(window, settings)
     previous=capture_settings(window)
     ranges={name:(widget.minimum(),widget.maximum()) for name,widget in controls(window).items()
             if isinstance(widget,QSlider)}
@@ -254,6 +216,11 @@ def _apply_settings(window,settings):
         reset_filter_defaults(window,ael=False)
         if 'combo_nrgf_partial_annuli' not in values:
             window.combo_nrgf_partial_annuli.setCurrentIndex(0)
+        # Projects predating the edge selector used classic Gaussian means.
+        for variant, controls_for_variant in window.achf_ael_controls.items():
+            if 'edges' in controls_for_variant and f'achf_ael_controls.{variant}.edges' not in values:
+                edges = controls_for_variant['edges']
+                edges.setCurrentIndex(edges.findData('classic'))
         window.combo_background_degree.setCurrentIndex(0)
         window.btn_psb_preview.setChecked(True)
         window.chk_statistics_separate_ael.setChecked(False)

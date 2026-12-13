@@ -31,11 +31,12 @@ from PySide6.QtWidgets import (
 )
 
 from config import APP_VERSION, CPU_CORES
-from core.filters import FilterWorker
+from core.filter_worker import FilterWorker
+from core.filter_settings import MGN
 from core.pipeline import prepare_parameters
 from core.presentation import PresentationCache, composition_settings
 from core.layer_engine import engine_for
-from gui.background_tasks import TaskThread, load_source, render_snapshot
+from gui.background_tasks import TaskThread, half_resolution, load_source, render_snapshot
 from gui.export_worker import ExportThread
 from gui.image_view import ImageView
 from gui.background_controls import BackgroundExtraction
@@ -86,6 +87,8 @@ class EclipseProcessorApp(QMainWindow):
         self._colour_revision = 0
         self._half_cache = None
         self._half_source = None
+        self._half_thread = None
+        self._half_calculate = False
         self._full_cache = None
         self._export_thread = None
         self._load_thread = None
@@ -167,7 +170,7 @@ class EclipseProcessorApp(QMainWindow):
             button.setCheckable(True)
             button.setEnabled(False)
             button.setToolTip('Fit the complete image; subsequent edits use fast processing unless Full-resolution preview is checked.' if zoom is None else
-                              ('50%: calculate filters at half the original width and height. Drag to pan.' if zoom == .5 else f'{label}: native image pixels relative to physical screen pixels. Drag to pan; native filters are calculated only when needed.'))
+                              ('Calculate filters at half the original width and height, even with Full-resolution preview on. Drag to pan.' if zoom == .5 else f'Show each original pixel at {zoom} × {zoom} physical screen pixels. Drag to pan. This view uses full-resolution filters.'))
             button.clicked.connect(lambda checked,zoom=zoom:self.set_preview_zoom(zoom))
             self.zoom_buttons.addButton(button,0 if zoom is None else int(100*zoom))
             zoom_row.addWidget(button)
@@ -208,7 +211,6 @@ class EclipseProcessorApp(QMainWindow):
         top_header_layout.setSpacing(6)
 
         self.status_label = StatusLabel()
-        self.status_label.setToolTip("Processing, pending changes and export status. Ready means the latest requested preview has completed.")
         self.status_label.setStyleSheet("color: #9cdcfe; font-weight: bold; font-size: 11px;")
         self.status_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.btn_copy_status = QPushButton("Copy")
@@ -225,7 +227,7 @@ class EclipseProcessorApp(QMainWindow):
         self.status_label.text_changed.connect(self._append_status_log)
         self.status_label.setText(f"Status: Ready ({CPU_CORES} CPU cores available)")
         self.btn_status_log = QPushButton("Log")
-        self.btn_status_log.setToolTip("Open the status message history for this session.")
+        self.btn_status_log.setToolTip("Review recent status messages from this session. The log keeps up to 1,000 lines.")
         self.btn_status_log.clicked.connect(self._show_status_log)
         status_row = QHBoxLayout()
         status_row.addWidget(self.status_label, 1)
@@ -235,7 +237,7 @@ class EclipseProcessorApp(QMainWindow):
 
         btn_row = QHBoxLayout()
         self.btn_load = QPushButton("Open Image / Settings")
-        self.btn_load.setToolTip('Open an image or a saved settings JSON. A JSON restores the original image and its adjustments and prompts you to locate the source if it moved. Supported images include TIFF, FITS, XISF, PNG, JPEG and BMP.')
+        self.btn_load.setToolTip('Open an image or a saved settings JSON. You can also drop one file onto the window. If the original image has moved, the app asks you to locate it.')
         self.btn_load.clicked.connect(self.load_image_action)
         btn_row.addWidget(self.btn_load)
 
@@ -262,7 +264,7 @@ class EclipseProcessorApp(QMainWindow):
         top_header_layout.addLayout(btn_row)
         self.chk_verify_preview = QCheckBox('Full-resolution preview')
         self.chk_verify_preview.setChecked(False)
-        self.chk_verify_preview.setToolTip('Use full-resolution filter calculations in Fit view to check fine detail before export. 50% still uses half resolution. 100% and 200% request full resolution automatically. Export can reuse matching native layers.')
+        self.chk_verify_preview.setToolTip('Calculate at full resolution in Fit view. Select 100% or 200% to inspect native detail. The 50% view always calculates at half resolution. Export can reuse matching full-resolution layers.')
         self.chk_verify_preview.toggled.connect(self.dispatch_pipeline_request_if_auto)
         view_header.insertWidget(1,self.chk_verify_preview)
         right_layout.addWidget(top_header_panel)
@@ -392,7 +394,7 @@ class EclipseProcessorApp(QMainWindow):
         self.sl_statistics_percentile, _ = create_slider_float('Bright-limb percentile', 900, 1000, 995, 10., layout,
             tooltip='Exclude samples brighter than this percentile within the limb ring. Lower values omit more bright samples. At 100, none are omitted.', on_release_callback=self.dispatch_pipeline_request_if_auto)
         self.sl_statistics_outer, _ = create_slider_float('Limb annulus outer radius', 11, 30, 15, 10., layout,
-            tooltip='Set how far from the limb to look for bright samples to exclude. The ring starts at the limb (1 disk radius).', on_release_callback=self.dispatch_pipeline_request_if_auto)
+            tooltip='Set the outer boundary for bright-sample exclusion in reference disk radii. The range starts at the limb (1 R).', on_release_callback=self.dispatch_pipeline_request_if_auto)
         for slider in (self.sl_statistics_guard, self.sl_statistics_percentile, self.sl_statistics_outer):
             slider.valueChanged.connect(self.dispatch_pipeline_request_if_auto)
         self.chk_statistics_lunar.toggled.connect(self.sl_statistics_guard.setEnabled)
@@ -409,7 +411,7 @@ class EclipseProcessorApp(QMainWindow):
         self.sec_nrgf = CollapsibleSection("NRGF", has_checkbox=True, is_expanded=False, is_active=False)
         self.sl_nrgf_rad, _ = create_slider_float(
             'Inner radius (R)', 10, 25, 10, 10., self.sec_nrgf.content_layout,
-            tooltip='Exclude samples at or inside this reference disk radius from NRGF statistics and output. The whole observed rectangle beyond it is processed.',
+            tooltip='Set the inner boundary in reference disk radii. NRGF leaves pixels at or inside this radius transparent. Outside it, only supported rings contribute.',
             on_release_callback=lambda: self.on_filter_slider_released(self.sec_nrgf))
         self.sl_nrgf_bin_px, _ = create_slider_float(
             'Ring width (native px)', 5, 320, 20, 10., self.sec_nrgf.content_layout,
@@ -431,7 +433,7 @@ class EclipseProcessorApp(QMainWindow):
         self.sl_fnrgf_seg, _ = create_dyadic_slider(
             "Angular segments", 4, 10, 4, self.sec_fnrgf.content_layout,
             on_release_callback=lambda: self.on_filter_slider_released(self.sec_fnrgf),
-            tooltip="Divide each ring into this many angular sectors. The app raises the minimum to the next power of two that can support the Fourier order. Higher values remain selected when possible."
+            tooltip="Divide each ring into this many angular sectors. The minimum is the smallest power of two that allows at least twice the Fourier order plus one sector."
         )
         self.sl_fnrgf_cut, _ = create_slider(
             "Remove coefficients", 0, 7, 0, self.sec_fnrgf.content_layout,
@@ -524,7 +526,7 @@ class EclipseProcessorApp(QMainWindow):
             "Lower-tail Upsilon", 1, 500, 35, self.sec_rhef.content_layout,
             divisor=100,
             on_release_callback=lambda: self.on_filter_slider_released(self.sec_rhef),
-            tooltip="Rank exponent from 0.01 to 5: linked mode applies it to both tails; otherwise it controls the lower tail. Values below 1 compress the tail toward mid-grey; 1 leaves the curve unchanged; values above 1 expand it. Expert exposes independent upper-tail linking."
+            tooltip="Values below 1 bring ranks closer to mid-gray. Values above 1 push them toward black or white. At 1, ranks stay unchanged. Editing in Standard links both tails. In Expert, unlink them to adjust only the lower tail here."
         )
         self.sl_rhef_bin, _ = create_slider(
             "Ring Width (native px)", 5, 100, 10, self.sec_rhef.content_layout,
@@ -546,25 +548,25 @@ class EclipseProcessorApp(QMainWindow):
         multiscale_group = create_filter_group("MULTI-SCALE / WAVELETS", layout)
         self.sec_mgn = CollapsibleSection("MGN", has_checkbox=True, is_expanded=False, is_active=False)
         self.sl_mgn_gam, _ = create_slider(
-            "Gamma", 1, 100, 32, self.sec_mgn.content_layout,
+            "Gamma", 1, 100, MGN.gamma, self.sec_mgn.content_layout,
             divisor=10,
             on_release_callback=lambda: self.on_filter_slider_released(self.sec_mgn),
             tooltip="Set the brightness curve for the global MGN component. Above 1 brightens faint tones, below 1 darkens them, and 1 keeps the response linear. Global weight controls how much of this component is used."
         )
         self.sl_mgn_k, _ = create_slider(
-            "Factor k", 0, 500, 70, self.sec_mgn.content_layout,
+            "Factor k", 0, 500, MGN.k, self.sec_mgn.content_layout,
             divisor=100,
             on_release_callback=lambda: self.on_filter_slider_released(self.sec_mgn),
             tooltip="Local MGN contrast factor, from 0 to 5. Larger values make normalized local differences more pronounced before compression; they can also emphasize noise."
         )
         self.sl_mgn_h, _ = create_slider(
-            "Global Weight h", 0, 100, 70, self.sec_mgn.content_layout,
+            "Global Weight h", 0, 100, MGN.h, self.sec_mgn.content_layout,
             divisor=100,
             on_release_callback=lambda: self.on_filter_slider_released(self.sec_mgn),
             tooltip="Global gamma-image weight, from 0 to 1. At 0, use local multiscale normalization; at 1, use the global gamma image. Layer opacity controls its contribution."
         )
         self.sl_mgn_trunc, _ = create_slider(
-            "Kernel Truncation (Sigmas)", 1, 6, 3, self.sec_mgn.content_layout,
+            "Kernel Truncation (Sigmas)", 1, 6, MGN.truncate, self.sec_mgn.content_layout,
             on_release_callback=lambda: self.on_filter_slider_released(self.sec_mgn),
             tooltip="Set how far each Gaussian blur reaches, in standard deviations. Higher values retain more of the kernel and can take longer."
         )
@@ -801,10 +803,10 @@ class EclipseProcessorApp(QMainWindow):
         self.combo_input_state.setToolTip('Choose Linear for unstretched data or Non-linear for data already stretched for display. The app starts in Linear and uses this declaration to decide whether background equalization is available.')
         self.combo_input_state.currentIndexChanged.connect(self.on_input_state_changed)
         self.btn_export = QPushButton("Export Final Image")
-        self.btn_export.setToolTip('Save a full-resolution 16-bit RGB TIFF, a JPEG preview and a settings JSON. Export also saves the float32 working image and validity mask in a companion folder. Enable Photoshop layers for an editable package. Exposure applies regardless of the viewport mode.')
+        self.btn_export.setToolTip('Save a full-resolution 16-bit RGB TIFF, a JPEG preview and a settings JSON. Export also saves the float32 working image and validity mask in a companion folder. Enable editable Photoshop layers for a PSB or TIFF layer folder. Exposure applies regardless of the viewport mode.')
         self.btn_export.clicked.connect(self.export_image_action)
         self.btn_save_settings = QPushButton("Save Settings Only")
-        self.btn_save_settings.setToolTip('Save adjustments and a reference to the original image in a JSON. Reopen it to restore your work without saving another image. If the original moved, the app asks you to locate it.')
+        self.btn_save_settings.setToolTip('Save adjustments and the source path in a JSON file. Keep the original image so you can reopen the project. If it moves, the app asks you to locate it.')
         self.btn_save_settings.clicked.connect(self.save_settings_action)
         layout.addWidget(self.btn_save_settings)
         layout.addWidget(self.btn_export)
@@ -1030,13 +1032,42 @@ class EclipseProcessorApp(QMainWindow):
         elif self.raw_image is not None:
             self.status_label.setText('Status: Settings changed — recalculate')
 
-    def _half_resolution_source(self):
-        from core.image_data import resize_observed
-        if self._half_source is None or self._half_source[0] is not self.full_raw_image:
-            h,w=self.full_raw_image.shape[:2]
-            self._half_source=(self.full_raw_image,resize_observed(self.full_raw_image,(max(1,w//2),max(1,h//2))))
-            self._half_cache=None
-        return self._half_source[1]
+    def _half_resolution_source(self, *, calculate=False):
+        """Return a ready canvas or coalesce requests until preparation finishes."""
+        if self._half_source is not None and self._half_source[0] is self.full_raw_image:
+            return self._half_source[1]
+        if calculate:
+            self._half_calculate = True
+        if self._half_thread is None and not self._closing:
+            memory = engine_for(self.filter_worker).memory
+            self._half_thread = TaskThread(half_resolution, self.full_raw_image, memory, parent=self)
+            self._half_thread.finished.connect(self._on_half_prepared)
+            self._half_thread.start()
+        return None
+
+    def _on_half_prepared(self):
+        thread = self._half_thread
+        self._half_thread = None
+        calculate, self._half_calculate = self._half_calculate, False
+        thread.deleteLater()
+        if self._closing:
+            self._finish_close()
+            return
+        current = thread.args[0] is self.full_raw_image
+        if current and thread.error is None:
+            self._half_source = (self.full_raw_image, thread.result)
+            self._half_cache = None
+        if self.image_label.zoom != .5 or self.full_raw_image is None:
+            return
+        if current and thread.error is not None:
+            self.status_label.setText(f'Status: Half-resolution preview failed — {thread.error}')
+            self.image_label.set_pending(True, 'Preview failed · see status')
+            return
+        # Re-read the current source and recipe after any intervening edits.
+        if calculate:
+            self.dispatch_pipeline_request()
+        else:
+            self.render_matrix_to_screen()
 
     def dispatch_pipeline_request(self):
         """Run the latest complete recipe; snapshot errors never lock the worker."""
@@ -1062,8 +1093,10 @@ class EclipseProcessorApp(QMainWindow):
             return
         self._running_half_job = self.image_label.zoom == .5
         self._running_full_job = not self._running_half_job and (self.chk_verify_preview.isChecked() or self.image_label.zoom is not None)
-        job_image = (self._half_resolution_source() if self._running_half_job else
+        job_image = (self._half_resolution_source(calculate=True) if self._running_half_job else
                      self.full_raw_image if self._running_full_job else self.raw_image)
+        if job_image is None:
+            return
         try:
             params = self.collect_filter_parameters(job_image.shape[:2])
             if not np.isfinite([params['sx'], params['sy'], params['sr']]).all() or params['sr'] <= 0:
@@ -1171,7 +1204,9 @@ class EclipseProcessorApp(QMainWindow):
         data = self.full_raw_image if tuple(target_shape) == self.full_raw_image.shape[:2] else self.preview_image
         if include_mask:
             if tuple(target_shape) not in (self.full_raw_image.shape[:2],self.preview_image.shape[:2]):
-                data=self._half_resolution_source()
+                if self._half_source is None or self._half_source[0] is not self.full_raw_image:
+                    raise ValueError('Half-resolution image is not ready')
+                data = self._half_source[1]
             params["valid_mask"] = np.isfinite(data)
         return params
 
@@ -1576,7 +1611,6 @@ class EclipseProcessorApp(QMainWindow):
 
     def _show_load_error(self, error):
         self.status_label.setText(f'Error loading file: {error}')
-        self.status_label.setToolTip(str(error))
         self.status_label.setStyleSheet('color: #ff3333; font-weight: bold;')
 
     def _on_source_loaded(self):
@@ -1701,7 +1735,6 @@ class EclipseProcessorApp(QMainWindow):
             message=f"Status: Settings save failed — {error}"
             self.status_label.setStyleSheet("color: #ff3333; font-weight: bold;")
         self.status_label.setText(message)
-        self.status_label.setToolTip(message)
 
     def export_image_action(self):
         """Snapshot settings on the GUI thread, calculate/write on an export thread."""
@@ -1738,11 +1771,10 @@ class EclipseProcessorApp(QMainWindow):
                 if pending_preview:
                     self.dispatch_pipeline_request_if_auto()
                 return
-            parameters = self.collect_filter_parameters(self.full_raw_image.shape[:2])
-            cached = self._full_cache
-            processed = (cached[2] if cached is not None and cached[0] is self.full_raw_image
-                         and cached[1] == parameter_signature(parameters) else None)
-            request = dict(source=self.full_raw_image.copy(), parameters=parameters,
+            # GUI edits replace the source arrays. Hold this identity and capture
+            # widget values now, then copy pixels and derive validity in the worker.
+            parameters = self.collect_filter_parameters(self.full_raw_image.shape[:2], include_mask=False)
+            request = dict(source=self.full_raw_image, parameters=parameters,
                 display=self.collect_display_parameters(), file_path=file_path,
                 original_path=self.source_path or '',
                 scale_factor=self.full_raw_image.shape[0]/float(self.preview_image.shape[0]),
@@ -1757,10 +1789,9 @@ class EclipseProcessorApp(QMainWindow):
                 export_layers=self.chk_export_layers.isChecked(), layers_format=self.combo_layers_format.currentData(),
                 psb_exposure_ev=self.sl_psb_exposure.value()/100 if hasattr(self,'sl_psb_exposure') else 0.,
                 psb_preview_jpeg=self.btn_psb_preview.isChecked() if hasattr(self,'btn_psb_preview') else False,
-                input_state=self.combo_input_state.currentData(), processed=processed,export_linear=True,
+                input_state=self.combo_input_state.currentData(), export_linear=True,
                 project_settings=capture_settings(self))
-            request["layer_cache"] = engine_for(self.filter_worker).snapshot(self.full_raw_image,request["source"])
-        except (ValueError, TypeError, OverflowError, OSError) as error:
+        except (ValueError, TypeError, OverflowError, OSError, MemoryError) as error:
             self.status_label.setText(f"Status: Export failed - {error}")
             if pending_preview:
                 self.dispatch_pipeline_request_if_auto()
@@ -1770,7 +1801,7 @@ class EclipseProcessorApp(QMainWindow):
         self.control_sidebar.setEnabled(False)
         self.zoom_toolbar.setEnabled(False)
         self.status_label.setText("Status: Exporting full resolution...")
-        self._export_thread = ExportThread(request, self)
+        self._export_thread = ExportThread(request, self, snapshot_engine=engine_for(self.filter_worker))
         self._export_thread.source_identity = self.full_raw_image
         self._export_thread.finished.connect(self._on_export_finished)
         self.export_progress.setValue(0)
@@ -1804,7 +1835,6 @@ class EclipseProcessorApp(QMainWindow):
         self.zoom_toolbar.setEnabled(True)
         if thread.error is None:
             self.status_label.setText(thread.message)
-            self.status_label.setToolTip(thread.message)
             self.status_label.setStyleSheet("color: #00ff00; font-weight: bold;")
         else:
             self.status_label.setText(f"Status: Export failed - {thread.error}")
@@ -1829,6 +1859,8 @@ class EclipseProcessorApp(QMainWindow):
         try:
             half = self.image_label.zoom == .5
             half_source = self._half_resolution_source() if half else None
+            if half and half_source is None:
+                return
             cache = self._half_cache if half else self._full_cache
             native = (cache is not None
                       and cache[0] is self.full_raw_image and cache[3] == self._preview_revision)
@@ -1948,10 +1980,8 @@ class EclipseProcessorApp(QMainWindow):
                 if grade_error:
                     message = f'Status: Neutral color grade unavailable — {grade_error}'
                     self.status_label.setText(message)
-                    self.status_label.setToolTip(message)
                 elif self.status_label.text().startswith('Status: Neutral color grade unavailable'):
                     self.status_label.setText(job.get('ready_status') or 'Status: Preview ready')
-                    self.status_label.setToolTip(self.status_label.text())
                 if native_pixels is not None:
                     self._native_display_revision=self._presentation_revision
                     self._native_filter_revision=self._preview_revision
@@ -2003,9 +2033,13 @@ class EclipseProcessorApp(QMainWindow):
             return
         self.zoom_buttons.button(0 if zoom is None else int(100*zoom)).setChecked(True)
         self.image_label.set_zoom(zoom)
+        if zoom != .5:
+            self._half_calculate = False
         if zoom is None:
             return
-        expected_shape = self._half_resolution_source().shape if zoom == .5 else self.full_raw_image.shape
+        expected_shape = self.full_raw_image.shape
+        if zoom == .5:
+            expected_shape = tuple(max(1, side // 2) for side in expected_shape)
         ready=(self.image_label._native_pixels is not None
                and self.image_label._native_pixels.shape[:2] == expected_shape[:2]
                and self._native_filter_revision == self._preview_revision
@@ -2045,7 +2079,7 @@ class EclipseProcessorApp(QMainWindow):
         if self._export_thread is not None:self._export_thread.cancel()
         self.persistent_thread.quit()
         busy = (self._export_thread is not None or self._load_thread is not None
-                or self._geometry_thread is not None or self._presentation_thread is not None
+                or self._half_thread is not None or self._geometry_thread is not None or self._presentation_thread is not None
                 or self.background.thread is not None
                 or self.persistent_thread.isRunning())
         if busy:

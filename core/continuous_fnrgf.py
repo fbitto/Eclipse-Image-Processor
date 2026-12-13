@@ -58,7 +58,10 @@ def continuous_fnrgf(image, radii, angles, edges, order=6, segments=64,
     if not ids.size:
         return output
     if np.ptp(a.ravel()[ids]) == 0:
-        output[observed] = 0.
+        # Standalone normalization returns zero contrast. Layer targets need
+        # missing support (NaN), since zero maps to gray under Multiply.
+        if target_valid is None:
+            output[observed] = 0.
         return output
     # Scale internally to avoid unit-dependent ridge and width safety floors.
     magnitude = float(np.max(np.abs(a.ravel()[ids])))
@@ -115,7 +118,12 @@ def continuous_fnrgf(image, radii, angles, edges, order=6, segments=64,
                 if np.ptp(offset)>.25:
                     coefficients,_,rank,_=np.linalg.lstsq(np.vander(offset,3,increasing=True),values,rcond=None)
                     if rank==3:means[j]=coefficients[0]
-            widths[j] = values.std() if width_function == 'std' else 1.4826*np.median(np.abs(values-np.median(values)))
+            if width_function == 'std':
+                # Mean rounding can give identical samples a nonzero std.
+                # Test equality exactly so real, faint variations survive.
+                widths[j] = 0. if np.all(values == values[0]) else values.std()
+            else:
+                widths[j] = 1.4826*np.median(np.abs(values-np.median(values)))
         if np.count_nonzero(population) < 3:
             continue
         # A single sample constrains a mean, but not a measured spread. Never
@@ -124,7 +132,10 @@ def continuous_fnrgf(image, radii, angles, edges, order=6, segments=64,
         if np.count_nonzero(width_population) < 3:
             continue
         positive = widths[(width_population > 0) & (widths > 0)]
-        typical = float(np.median(positive)) if positive.size else 0.
+        # Leave a gap between model runs when no sector measures a spread.
+        if not positive.size:
+            continue
+        typical = float(np.median(positive))
         floors[b] = max(width_floor*typical, np.finfo(float).eps)
         models[0, b] = fit(means, population)
         # Model log-width, guaranteeing a positive interpolated divisor.

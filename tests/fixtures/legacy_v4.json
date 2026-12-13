@@ -1,0 +1,37 @@
+{
+  "format": "eclipse-image-processor-settings",
+  "version": 4,
+  "source": "synthetic.tif",
+  "source_relative": "synthetic.tif",
+  "settings": {
+    "geometry": {"x": "48", "y": "32", "r": "10"},
+    "auto_calculate": false,
+    "background_samples": null,
+    "sections": {
+      "sec_geo": {"active": false, "expanded": true},
+      "sec_mgn": {"active": true, "expanded": true},
+      "sec_achf": {"active": false, "expanded": false}
+    },
+    "controls": {
+      "chk_verify_preview": {"kind": "check", "value": false},
+      "chk_background": {"kind": "check", "value": false},
+      "sl_background_radius": {"kind": "slider", "value": 85},
+      "sl_background_grid": {"kind": "slider", "value": 32},
+      "chk_statistics_lunar": {"kind": "check", "value": true},
+      "chk_statistics_bright": {"kind": "check", "value": false},
+      "sl_statistics_guard": {"kind": "slider", "value": 0},
+      "sl_statistics_percentile": {"kind": "slider", "value": 995},
+      "sl_statistics_outer": {"kind": "slider", "value": 15},
+      "sl_psb_exposure": {"kind": "slider", "value": 0},
+      "chk_export_layers": {"kind": "check", "value": true},
+      "combo_layers_format": {"kind": "combo", "value": 0, "text": "Photoshop · PSB (16-bit layers)"},
+      "combo_input_state": {"kind": "combo", "value": 1, "text": "Input: linear"},
+      "chk_advanced": {"kind": "check", "value": true},
+      "chk_achf_adaptive": {"kind": "check", "value": true},
+      "chk_calibrate_colour": {"kind": "check", "value": false},
+      "sl_mgn_gam": {"kind": "slider", "value": 37},
+      "sl_mgn_sigmas.0": {"kind": "slider", "value": 175},
+      "sl_mgn_weights.1": {"kind": "slider", "value": 0}
+    }
+  }
+}

@@ -49,7 +49,7 @@ def wait_for_idle(app, window, timeout=300):
         busy = (window.is_processing or window.recalculation_timer.isActive()
                 or window.presentation_timer.isActive() or window.background.thread is not None
                 or any(getattr(window, name) is not None for name in
-                       ('_load_thread', '_geometry_thread', '_presentation_thread', '_presentation_request', '_export_thread')))
+                       ('_load_thread', '_half_thread', '_geometry_thread', '_presentation_thread', '_presentation_request', '_export_thread')))
         if not busy:
             return
         if time.monotonic() >= deadline:
@@ -61,6 +61,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('source', type=Path)
     parser.add_argument('output', type=Path)
+    parser.add_argument('--ael-161', action='store_true',
+                        help='Exercise multi-anchor NRGF and both unbiased ISO layers through GUI export.')
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=False)
     before = digest(args.source)
@@ -74,6 +76,19 @@ def main():
         wait_for_idle(app, window)
         if window.full_raw_image is None:
             raise RuntimeError(window.status_label.text())
+        if args.ael_161:
+            window.ui_level.setCurrentIndex(window.ui_level.findData('expert'))
+            window.auto_calculate = False
+            for name in ORDER:
+                getattr(window, 'sec_' + name).chk_active.setChecked(name == 'nrgf')
+            window.combo_nrgf_partial_annuli.setCurrentIndex(window.combo_nrgf_partial_annuli.findData('ael_161'))
+            window.chk_achf_adaptive.setChecked(False)
+            for variant, controls in window.achf_ael_controls.items():
+                controls['enabled'].setChecked('edges' in controls)
+                if 'edges' in controls:
+                    controls['edges'].setCurrentIndex(1)
+                    controls['encoding'].setCurrentIndex(0)
+            window.combo_normalization_mode.setCurrentIndex(0)
         full, preview = window.full_raw_image, window.preview_image
         full_before, preview_before = full.copy(), preview.copy()
         baseline = {name: window.collect_filter_parameters(image.shape) for name, image in
@@ -84,7 +99,15 @@ def main():
         worker = FilterWorker()
         engine = engine_for(worker)
         display = window.collect_display_parameters()
-        for family in (*ORDER, 'achf', 'combined'):
+        if args.ael_161:
+            params = baseline['full']
+            assert params['nrgf_enabled'] and params['nrgf_partial_annuli'] == 'ael_161'
+            assert params['achf_enabled']
+            for key in ('ael_iso_01', 'ael_iso_04'):
+                settings = params['achf_variants'][key]
+                assert settings['enabled'] and settings['edges'] == 'unbiased'
+        families = ('combined',) if args.ael_161 else (*ORDER, 'achf', 'combined')
+        for family in families:
             results = {}
             row = dict(name=family, resolutions={})
             for resolution, image in (('preview', preview), ('full', full)):
@@ -170,7 +193,7 @@ def main():
         window.close()
         deadline = time.monotonic() + 300
         while window.persistent_thread.isRunning() or any(getattr(window, name) is not None for name in
-                ('_load_thread', '_geometry_thread', '_presentation_thread', '_export_thread')) or window.background.thread is not None:
+                ('_load_thread', '_half_thread', '_geometry_thread', '_presentation_thread', '_export_thread')) or window.background.thread is not None:
             app.processEvents()
             if time.monotonic() >= deadline:
                 raise TimeoutError('Workers did not finish closing')

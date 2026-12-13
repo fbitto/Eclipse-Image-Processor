@@ -1,24 +1,30 @@
 # Technical documentation
 
-Current implementation: Eclipse Image Processor 0.7.1. Updated 8 November 2026 from the application source. See the [v0.7.1 release notes](release-notes-0.7.1.md). The guides below describe the active pipeline; dated reports record earlier experiments and do not override these guides.
+The current release is [Eclipse Image Processor v0.7.2](release-notes-0.7.2.md), dated 13 December 2026. Dated reports document the builds they tested.
+
+## CPU handoff
+
+[Baseline and AEL review](cpu-delivery-a.md) · [Memory](cpu-delivery-b.md) · [Preview and export](cpu-delivery-c.md) · [Compatibility](cpu-delivery-d.md)
 
 ## Current guides
 
 | Guide | Scope |
 | --- | --- |
 | [Application README](../README.md) | Installation, workflow, initial settings, outputs and scientific credits |
+| [v0.7.2 release notes](release-notes-0.7.2.md) | AEL defaults, color grading, CPU and export changes, and migration advice |
 | [v0.7.1 release notes](release-notes-0.7.1.md) | Basic starter, contrast mappings, color controls and UI changes |
 | [Revised normalization](revised-filter-normalization.md) | Optional contrast policy and radial-model corrections |
 | [Bounded ACHF contrast](achf-bounded-contrast.md) | Independent contrast mapping and gain per AEL variant |
 | [Source-relative Tangential](tangential-source-relative.md) | Source-based contrast reference and empirical noise floor |
 | [WOW noise reduction](wow-noise-reduction.md) | Optional AEL guided suppression and faint-detail tradeoffs |
-| [Color controls](sky-colour-proposal.md) | General warmth, additive Corona warmth and sky green reduction |
+| [Color controls](../README.md#presentation) | Neutral color grade, sky samples and prominence controls |
 | [Architecture](architecture.md) | Modules, working data, threads, cancellation and resolution handling |
 | [Layer composition](layer-composition.md) | Independent filters, blend modes, controls and caches |
 | [Background extraction](background-extraction.md) | Sky samples, robust plane fitting and slope subtraction |
 | [Settings JSON](settings.md) | Version 4 schema, restoration and source paths |
 | [Control levels](ui-levels-20261103.md) | Layout, Basic AEL filters and project compatibility |
 | [PSB export](psb-export.md) | Presentation, layer files, verification, colour correction and limits |
+| [AEL 1.6.1 parity](ael-parity-1.6.1.md) | Matched filter outputs and differences in ACHF and NRGF |
 | [AEL NAFE](nafe-ael.md) | Fuzzy equalization, noise units, approximate preview and independent Overlay export |
 | [AEL ACHF](achf-ael.md) | ISO 01, ISO 04 and Angular implementation |
 | [Larson–Sekanina](larson-sekanina.md) | Rotational residual, Gain and Linear Light encoding |

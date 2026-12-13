@@ -1,5 +1,5 @@
 """
-FilterWorker: Native NumPy/SciPy coronal enhancement engine.
+Native NumPy/SciPy coronal enhancement engine.
 
 Numerical enhancement operators:
   - RADIAL: NRGF, FNRGF, RHEF
@@ -8,14 +8,13 @@ Numerical enhancement operators:
 """
 
 import os
-from threading import Event
-from .cancellation import ProcessingCancelled, cancellation_scope, check_cancelled, cancellation_check
+from .cancellation import check_cancelled, cancellation_check
+from .filter_settings import MGN
 from .parallelism import filter_budget, filter_cpu_budget, map_in_threads
 from concurrent.futures import ThreadPoolExecutor
 from contextvars import copy_context
 
 import numpy as np
-from PySide6.QtCore import QObject, Signal, Slot
 from scipy.ndimage import gaussian_filter, gaussian_filter1d
 from scipy.stats import rankdata
 
@@ -186,8 +185,8 @@ def larson_sekanina_residual(image, cx, cy, radius, radial_increment=0.,
     return result
 
 
-def mgn_normalize(image, sigma=None, k=0.7, gamma=3.2, h=0.7,
-                  weights=None, truncate=3, clip=True,
+def mgn_normalize(image, sigma=None, k=MGN.k/100, gamma=MGN.gamma/10, h=MGN.h/100,
+                  weights=None, truncate=MGN.truncate, clip=True,
                   gamma_min=None, gamma_max=None):
     """Array MGN matching sunkit-image 0.7.0's numerical operations.
 
@@ -197,7 +196,7 @@ def mgn_normalize(image, sigma=None, k=0.7, gamma=3.2, h=0.7,
     Unlike the reference, never mutate the caller's input or global error state.
     NaNs propagate; this is not a mask-aware implementation.
     """
-    scales = (1.25, 2.5, 5, 10, 20, 40) if sigma is None else tuple(sigma)
+    scales = MGN.sigmas if sigma is None else tuple(sigma)
     scale_weights = np.ones(len(scales)) if weights is None else tuple(weights)
     if not scales or len(scale_weights) != len(scales):
         raise ValueError("MGN needs equally sized, nonempty sigma and weights")
@@ -499,45 +498,8 @@ def adaptive_circular_highpass(image, radius, intensity_threshold, gain=2.0,
     return (background*a + gain*detail).astype(np.float32)
 
 
-class FilterWorker(QObject):
-    """Vectorized CPU filters; selected operators use bounded helper threads."""
-
-    finished = Signal(np.ndarray)
-    failed = Signal(str)
-    cancelled = Signal()
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self._cancel_event = Event()
-
-    def prepare_job(self):
-        """Called before dispatch, never reset a token from inside a running job."""
-        self._cancel_event = Event()
-
-    def cancel(self):
-        """Thread-safe direct request; a queued Qt slot cannot interrupt a busy slot."""
-        self._cancel_event.set()
-
-    @Slot(np.ndarray, dict)
-    def process_pipeline(self, raw_image: np.ndarray, params: dict):
-        """Always report completion or failure so the GUI can accept new work."""
-        try:
-            if raw_image is None:
-                raise ValueError("No image supplied")
-            with cancellation_scope(self._cancel_event):
-                result = self._process_pipeline(raw_image, params)
-            self.finished.emit(result)
-        except ProcessingCancelled:
-            print('[PREVIEW] Cancelled obsolete calculation')
-            self.cancelled.emit()
-        except Exception as error:
-            import traceback
-            traceback.print_exc()
-            self.failed.emit(str(error))
-
-    def _process_pipeline(self, raw_image: np.ndarray, params: dict):
-        from .pipeline import execute_pipeline
-        return execute_pipeline(self, raw_image, params)
+class NumericalFilters:
+    """Stateless operator methods shared by interactive and export jobs."""
 
     def run_nrgf_native(self, img, strength, sun_x, sun_y, sun_r, valid=None, **parameters):
         """AEL NRGF Multiply in input units; excluded/undefined samples retain input."""
@@ -583,7 +545,8 @@ class FilterWorker(QObject):
         app_r, outer = float(app_radius_val)/10, float(rmax_val)/10
         if not 0 < app_r < outer or int(nbins_val) < 1:
             raise ValueError("FNRGF needs 0 < application radius < outer radius")
-        yy, xx = np.indices(a.shape, dtype=float)
+        yy = np.arange(a.shape[0], dtype=np.float64)[:, None]
+        xx = np.arange(a.shape[1], dtype=np.float64)[None, :]
         r = np.hypot(xx-sun_x, yy-sun_y)/sun_r
         theta = np.arctan2(yy-sun_y, xx-sun_x)
         if radial_binning == "log":
@@ -662,7 +625,8 @@ class FilterWorker(QObject):
         else:
             from .image_data import observed_image
             a, valid = observed_image(img, valid)
-        yy, xx = np.indices(a.shape, dtype=float)
+        yy = np.arange(a.shape[0], dtype=np.float64)[:, None]
+        xx = np.arange(a.shape[1], dtype=np.float64)[None, :]
         r = np.hypot(xx-sun_x, yy-sun_y)
         edges = np.arange(int(np.floor(r.max()/bin_px))+2, dtype=float)*bin_px
         upsilon = None if upsilon_val is None else (
@@ -713,7 +677,7 @@ class FilterWorker(QObject):
 
     def run_mgn_native(
         self, img, strength, gamma_val, k_val, h_val, trunc_val,
-        sigmas=(1.25, 2.5, 5.0, 10.0, 20.0, 40.0), weights=None, observed_edges=False,
+        sigmas=MGN.sigmas, weights=None, observed_edges=False,
     ) -> np.ndarray:
         """Official MGN core, with UI units and an external Strength blend.
 
@@ -784,9 +748,9 @@ class FilterWorker(QObject):
 
     def run_tangential(self, img, strength, sun_x, sun_y, sun_r,
                        arc_sigma=3., gain=1., denoise=0., inner_radius=1.,
-                       outer_radius=0., fade_px=8., valid=None, target_valid=None):
+                       outer_radius=0., fade_px=8., valid=None, target_valid=None, *, detail_only=False):
         if strength == 0:
-            return img.copy()
+            return np.zeros_like(img) if detail_only else img.copy()
         from .tangential import tangential_detail
         if valid is None:
             original = finite_image(img)
@@ -794,7 +758,10 @@ class FilterWorker(QObject):
             from .image_data import observed_image
             original, observed = observed_image(img, valid if target_valid is None else target_valid)
         filtered = tangential_detail(original, sun_x, sun_y, sun_r, arc_sigma, gain,
-                                     denoise, inner_radius, outer_radius, fade_px, valid,target_valid=target_valid)
+                                     denoise, inner_radius, outer_radius, fade_px, valid,
+                                     target_valid=target_valid, detail_only=detail_only)
+        if detail_only:
+            return filtered if strength == 100 else filtered * (float(strength) / 100)
         selected = np.isfinite(original) & np.isfinite(filtered)
         result = original.copy()
         alpha = float(strength)/100
@@ -835,3 +802,11 @@ class FilterWorker(QObject):
         )
         alpha = float(strength)/100.0
         return ((1-alpha)*a + alpha*filtered).astype(np.float32)
+
+
+def __getattr__(name):
+    """Keep the original worker import available without loading Qt for array jobs."""
+    if name == 'FilterWorker':
+        from .filter_worker import FilterWorker
+        return FilterWorker
+    raise AttributeError(f'module {__name__!r} has no attribute {name!r}')

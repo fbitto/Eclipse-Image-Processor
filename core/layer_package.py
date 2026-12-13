@@ -13,6 +13,7 @@ from pathlib import Path
 import shutil
 import tempfile
 import time
+import zlib
 import numpy as np
 import tifffile
 
@@ -240,6 +241,29 @@ def build_layer_package(worker, source, params, display, original_path, rgb=None
     return package
 
 
+def _write_layer_tiff(path, planes, alpha, icc):
+    """Interleave and deflate bounded RGB(A) strips, in top-to-bottom order."""
+    from .parallelism import filter_cpu_budget, map_in_threads
+    channels = tuple(planes) if alpha is None else (*planes, alpha)
+    height, width = channels[0].shape
+    rows = max(1, min(height, 262144 // (width * len(channels) * 2)))
+    workers = min(8, filter_cpu_budget())
+
+    def compress(first):
+        check_cancelled()
+        strip = np.dstack([plane[first:first+rows] for plane in channels])
+        return zlib.compress(strip, level=1)
+
+    def strips():
+        for start in range(0, height, rows * workers):
+            yield from map_in_threads(compress, range(start, min(height, start + rows * workers), rows),
+                                      workers=workers)
+
+    tifffile.imwrite(path, strips(), shape=(height, width, len(channels)), dtype=np.uint16,
+                     photometric='rgb', extrasamples=None if alpha is None else ['unassalpha'],
+                     rowsperstrip=rows, compression='zlib', metadata=None, iccprofile=icc)
+
+
 def export_layered_package(worker, source, params, display, original_path, destination,
                            rgb=None, colour_report=None, prominences=None, base_colour=None,
                            warmth=0., warmth_background=None, general_warmth=0., reduce_green_sky=False, green_reduction=.75, *, composite_ready=None):
@@ -267,12 +291,7 @@ def export_layered_package(worker, source, params, display, original_path, desti
         filename=f'{order:02d}_{name}.tif'
         # Every display layer carries the sRGB profile; the scaled input preview does not.
         icc=None if fields.get('filter')=='linear_reference' else profile
-        if alpha is None:
-            tifffile.imwrite(stage/filename,np.dstack(planes),photometric='rgb',compression='zlib',metadata=None,
-                             iccprofile=icc)
-        else:
-            tifffile.imwrite(stage/filename,np.dstack([*planes,alpha]),photometric='rgb',extrasamples=['unassalpha'],
-                             compression='zlib',metadata=None,iccprofile=icc)
+        _write_layer_tiff(stage/filename, planes, alpha, icc)
         if mask is not None:
             tifffile.imwrite(stage/fields['mask_file'],mask,compression='zlib',metadata=None)
         records.append(dict(order=order,file=filename,**fields))

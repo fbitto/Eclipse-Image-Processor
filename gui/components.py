@@ -33,6 +33,7 @@ class StatusLabel(QLabel):
     def setText(self, text):
         if text != self.text():
             super().setText(text)
+            self.setToolTip(text)
             self.text_changed.emit(text)
 
 

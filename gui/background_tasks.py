@@ -100,6 +100,15 @@ def load_source(file_path, geometry, detect_limb):
                 scale=scale, circle=circle, display_bounds=observed_bounds(full), missing=np.count_nonzero(~np.isfinite(full)))
 
 
+def half_resolution(source, memory):
+    """Prepare the 50% canvas on a task thread from one stable source."""
+    h, w = source.shape
+    with memory.pin(source), memory.reserve('Half-resolution preview', source.size * 20):
+        reduced = resize_observed(source, (max(1, w // 2), max(1, h // 2)))
+        memory.track(reduced)
+        return reduced
+
+
 def display_pixels(image):
     """Convert in row tiles: avoid full-size float RGB temporaries for native views."""
     result=np.empty(image.shape,np.uint8)
@@ -113,7 +122,31 @@ def display_pixels(image):
 
 def render_snapshot(job):
     source = job['source']
-    params = dict(job['params'], valid_mask=np.isfinite(source))
+    memory = job['engine'].memory
+    rgb = job['rgb']
+    # Reserve display conversion and retained colour buffers independently
+    # of the engine's filter, composition and presentation-base reservations.
+    scratch = source.size * (72 if rgb is not None else 24)
+    if rgb is not None and job.get('calibrate') and job['colour_cache'] is None:
+        scratch += rgb.size * 12
+    if job.get('prominences_enabled') and job.get('original_rgb') is not None:
+        scratch += job['original_rgb'].size * 16
+    with memory.pin(source, job.get('source_identity'), rgb, job.get('original_rgb'),
+                    job.get('fallback')), memory.reserve('Preview', scratch):
+        from core.result_cache import mask_revisions
+        params = dict(job['params'], valid_mask=np.isfinite(source))
+        with mask_revisions(params):
+            result = _render_snapshot(job, params)
+        final, pixels, colour_cache, preview_cache, _, native_pixels, _, _ = result
+        memory.track(final, pixels, native_pixels)
+        for cache in (colour_cache, preview_cache):
+            if cache is not None:
+                memory.track(*cache)
+        return result
+
+
+def _render_snapshot(job, params):
+    source = job['source']
     display = job['display']
     engine = job['engine']
     colour_cache, preview_cache = job['colour_cache'], job['preview_cache']

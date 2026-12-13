@@ -1,23 +1,27 @@
 # Eclipse Image Processor
 
-**Version 0.7.1 · Francisco Bitto**
-[Source and issues](https://github.com/fbitto/Eclipse-Image-Processor) · [Release notes](docs/release-notes-0.7.1.md) · [MIT license](LICENSE)
+**Release v0.7.2 · Francisco Bitto**
+[Source and issues](https://github.com/fbitto/Eclipse-Image-Processor) · [What changed in v0.7.2](docs/release-notes-0.7.2.md) · [MIT license](LICENSE)
 
-A Python/PySide6 desktop application for enhancing solar-eclipse corona images. Preview, full-resolution verification and export share independent filter layers and Photoshop blend modes. These are visualization products, not calibrated brightness measurements.
+> **Upgrading from v0.7.1?** The new layer order and RGB grade can change an older project’s appearance. [Check the upgrade steps](docs/release-notes-0.7.2.md#upgrading-from-v071) before resaving.
 
-> **Preferred pipeline:** We recommend [Agentic Eclipse Library (AEL)](https://github.com/PeterWar/Agentic-Eclipse-Library), by **Pere Guerra Serra**, for eclipse calibration, stacking and coronal processing. For a desktop workflow, [CoronaHDR](https://github.com/fbitto/CoronaHDR), by Francisco Bitto, creates linear HDR masters from bracketed eclipse photographs, and Eclipse Image Processor provides further visual enhancement. This application includes adapted AEL filters, presentation and PSB export code; see [full attribution](ATTRIBUTIONS.md).
+**You turned up the contrast. What makes you think you found a streamer?**
 
-![Eclipse Image Processor in Basic mode showing a corona preview and available filters](docs/images/basic-overview.png)
+Eclipse Image Processor is a Python/PySide6 desktop app for enhancing the solar corona in eclipse images. It can make faint structure easier to see. It can also turn a bad disk center into a convincing ring, or amplify sky noise until it looks like fine detail. A dramatic TIFF proves you changed the contrast. You still have to defend your interpretation.
 
-*Earlier Basic-mode layout with a fast, approximate preview. The current Basic starter includes NRGF and Tangential; FNRGF is available but starts off.*
+[Run the app](#run-from-a-terminal) · [Process an image](#process-an-image) · [Challenge a suspicious feature](#challenge-a-suspicious-feature) · [Check the blend order](#filters-and-blending) · [Export](#settings-and-export)
 
-![Eclipse Image Processor in Expert mode showing NAFE noise and support controls](docs/images/expert-nafe.png)
+> **Start with a linear master.** If the highlights are clipped, lowering exposure cannot bring them back. For calibration and stacking we recommend [Agentic Eclipse Library (AEL)](https://github.com/PeterWar/Agentic-Eclipse-Library) by Pere Guerra Serra. [CoronaHDR](https://github.com/fbitto/CoronaHDR) by Francisco Bitto offers a desktop route from bracketed exposures to a linear HDR master. Eclipse Image Processor bundles adapted AEL code for enhancement and export. [Full attribution](ATTRIBUTIONS.md)
 
-*Expert mode with NAFE enabled and its noise and support controls expanded. Fast preview is approximate; export calculates at native resolution.*
+![Basic mode with the eclipse in Fit view and all six starter layers active](docs/images/basic-overview.png)
+
+*The six Basic layers are active. The blue sky comes from the color grade. For this example, Corona temperature is +20, Sky temperature is −75 and Sky level is 78%.*
 
 ## Run from a terminal
 
-Run the block for your operating system from the folder where you want to put the source. The commands use **uv** to select Python 3.14 and install the dependencies declared inside `main.py`. The first run may download Python and packages. If you already have the source and uv, change to your existing project folder and run only `uv run --python 3.14 main.py`. [uv script guide](https://docs.astral.sh/uv/guides/scripts/)
+To run **v0.7.2** from a local release checkout or extracted source archive, open its root folder and run `uv run --python 3.14 main.py`. The download commands below follow the public repository’s main branch, which can differ from this release.
+
+For a fresh copy, run the block for your operating system from the folder where you want to put the source. The commands use **uv** to select Python 3.14 and install the dependencies declared inside `main.py`. The first run may download Python and packages. [uv script guide](https://docs.astral.sh/uv/guides/scripts/)
 
 ### Windows (PowerShell)
 
@@ -131,23 +135,27 @@ The menu-bar/notification-area icon appears when the desktop supports a system t
 
 1. **Open Image / Settings:** use the button or drag a single TIFF, FITS, XISF, PNG, JPEG, BMP or settings JSON onto the app. Dropping a file when an image is open asks for confirmation before replacing it; **No** is the default. TIFF input must be a single-page mono or RGB(A) image; multi-page/volume layouts are rejected. Images must be at least 4 × 4 pixels. Under **Preparation**, declare **Input type** as **Linear** or **Non-linear (stretched)**. Linear is the default; there is no automatic detection. Prefer original linear data. This declaration does not undo stretching.
 2. **Check disk geometry:** inspect the red circle and adjust Center X, Center Y and Radius in original-image pixels. Use **Auto-detect Lunar Disk** or Ctrl-click / Command-click to move the center. A missing-data boundary can be larger than the physical Moon. The adjacent **Disk overlay** button shows or hides the red circle and cross without recalculating the image; both are visible when opening an image.
-3. **Choose Controls and Appearance:** the selector near the status area offers Basic (the default), Standard and Expert. Basic limits filters and controls; entering it disables excluded filters without clearing their numeric settings. Start with **Exposure (EV)**, then use **Neutral color grade** directly below it for RGB. Corona and sky temperatures start centered. Double-click Exposure to restore 0 EV.
+3. **Choose your control level before you edit.** Basic starts with six layers. Standard exposes all filters. Expert adds detailed settings. Switching back to Basic forces AEL edge-aware WOW and median/MAD NRGF and disables RHEF, Larson–Sekanina, Adaptive ACHF and ISO 01. Switching back to Expert won’t undo those changes. Save your settings first. For RGB, start in **Appearance** with **Exposure (EV)** and **Neutral color grade**. Double-click Exposure to restore 0 EV.
 4. **Activate and adjust layers:** expand a filter section to edit its controls, and check **Active** to include it. Expanding the section alone does not activate it. Use **Opacity** to mix its layer with the composition; changes recompose cached layers after a short pause. Larson–Sekanina additionally exposes **Gain**, which scales its signed detail before Linear Light clipping.
 5. **Choose ACHF variants:** each variant has a separate card with its own **Active** checkbox and opacity. Several can be active together. Basic offers ISO 04 and Angular; Standard and Expert also offer Adaptive and ISO 01.
 6. **Inspect detail:** use **Fit**, **50%**, **100%** or **200%** above the image. See the viewing instructions below.
 7. **Save:** choose **Save Settings Only** for a JSON, or **Export Final Image** for the full-resolution presented RGB16 TIFF, JPEG, settings JSON and float32 working-source package. Enable **Also export editable Photoshop layers** to add a layered PSB or TIFF package.
 
+![Expert mode at 100% zoom with the upper left limb and NAFE controls for automatic noise estimation and a 129 × 129 pixel window](docs/images/expert-nafe.png)
+
+*Expert mode at 100%. The NAFE panel shows the settings behind the 40% layer. Check the fine rays against the grain in the outer sky before increasing opacity.*
+
 ### Inspecting the image
 
 Beside the status box, **Copy** puts the full current message on the clipboard, even when it is clipped on screen. **Log** opens a separate window with timestamped status messages that update as you work. It keeps the last 1,000 lines for the current app session.
 
-**Fit** uses the fast preview, at most 1500 pixels on its longest side. **50%** calculates filters at half the original width and height (one quarter of the pixels), with a separate preview cache. **100%** and **200%** request native filter calculations in the background when needed; subsequent zooming and panning reuse the rendered pixels. Percentages refer to physical screen pixels, including Retina displays. At 200%, pixels are enlarged without smoothing. The 50% cache is never used as a full-resolution export result. The first native calculation can take time; pending views are labelled until ready.
+**Fit** normally calculates on a preview up to 1,500 pixels on its longest side. Check **Full-resolution preview** to calculate at native resolution while fitting the result to the window. **50%** always calculates at half the original width and height, even with that box checked. **100%** and **200%** request native calculations. Wait for the view to be ready. At 100%, one image pixel occupies one physical screen pixel. At 200%, the same pixel occupies a 2 × 2 block. Zooming in adds no new evidence.
 
 At 50%, 100% or 200%, drag, scroll or use arrow keys to pan. While editing sky samples, use middle-drag for panning. Ctrl-click / Command-click moves the disk center. Returning to Fit restores fast numerical editing unless **Full-resolution preview** is checked.
 
 Fast preview, native verification and export share normalization levels measured on the native working image, including background correction. Fast filters remain approximate, but resizing does not independently choose a different brightness window. RGB color and the neutral grade appear in both preview modes.
 
-**View Original** bypasses enhancement filters, Neutral color grade, and the separate original-prominence layer. Enabled background equalization and the selected presentation still apply. Turn **Preview PSB presentation** off to inspect the un-stretched view. Exposure controls presented TIFF/JPEG and layer-export presentation; this toggle changes only the viewport.
+**View Original** bypasses the filters, Dark Structure Enhancement, Neutral color grade and the separate prominence layer. Background equalization and the selected presentation can still affect what you see. Switch off **Preview PSB presentation** to inspect the working composition without that stretch. Export still uses the presentation and exposure.
 
 **Background Gradient** is optional and off by default. On linear inputs, enable **Equalize background gradient**, choose a coronal exclusion radius and review **Show / edit sky samples**. The radius defaults to 3 disk radii and goes up to 6. The candidate grid defaults to 5 samples per row and goes up to 25. Green squares are sky samples, and the dashed yellow circle excludes the corona and lunar disk. Left-click adds a sample, right-click removes a nearby one, and middle-drag pans while editing. Changing radius or grid density regenerates samples. In manual mode, press Calculate to apply changes.
 
@@ -165,26 +173,28 @@ AEL ACHF cards offer optional **Bounded signed contrast** and a Detail contrast 
 
 AEL edge-aware WOW also offers **Noise reduction** (0–5, default 0; Basic starter 3). Start at 1 and compare native detail: stronger suppression reduces sky grain but can remove faint corona. This control is available in Basic mode; other WOW backends retain their existing denoise thresholds. See [method and validation](docs/wow-noise-reduction.md).
 
-The first direct image load in Standard or Expert enables FNRGF, MGN, AEL guided edge-aware WOW, ACHF ISO 04 and ACHF Angular. Other filters start disabled/excluded. Later direct image loads preserve all filter edits and activation states; a JSON load restores its own settings and leaves omitted filters disabled. See the [complete defaults table](docs/layer-composition.md#layer-order-and-initial-controls).
+On the first direct load in Standard or Expert, FNRGF, MGN, AEL guided WOW, ACHF ISO 04 and ACHF Angular start enabled. Loading another image directly keeps your filter choices. Opening a settings JSON restores its saved choices. See the [complete defaults table](docs/layer-composition.md#layer-order-and-initial-controls).
 
 ### Basic starting preset
 
-The first direct image load in Basic enables these six independent layers:
+On the first direct image load, Basic enables these six layers. Here they are in blend order, from bottom to top.
 
 | Layer | Starting settings | Opacity |
 | --- | --- | ---: |
-| NAFE | AEL original; automatic sigma, window 129 | 40% |
-| NRGF | AEL radial normalization; prepared default parameters | 40% |
-| WOW | AEL guided edge-aware; eight scales, Noise reduction 3 | 10% |
-| Tangential | Source-relative; gain 1, angular sigma 3° | 10% |
-| ACHF ISO 04 | Bounded signed; Detail contrast 3 | 10% |
-| ACHF Angular | Bounded signed; Detail contrast 3 | 10% |
+| NRGF | AEL 1.6.1 multi-anchor chain, median/MAD | 40% |
+| ACHF ISO 04 | AEL 1.6.1 Unbiased edges, Bounded signed contrast 3 | 10% |
+| ACHF Angular | Bounded signed, Detail contrast 3 | 10% |
+| WOW | AEL guided edge-aware, eight scales, Noise reduction 3 | 10% |
+| NAFE | AEL original, automatic sigma, window 129 | 40% |
+| Tangential | Source-relative, gain 1, angular sigma 3° | 10% |
 
 Experimental AEL support separation is enabled. FNRGF and MGN remain available but off. RHEF, ISO01, adaptive ACHF and Larson–Sekanina are excluded in Basic. Basic retains simple opacity controls plus the available NAFE method, WOW noise reduction and bounded ACHF contrast controls; use Standard/Expert for further numerical adjustments.
 
 The starter applies once after first-image initialization. Later direct loads preserve filter edits; changing control levels does not reapply it. Saved recipes restore their own settings, with omitted filters disabled. Disk geometry is detected for each image; Full-resolution preview remains a separate viewing choice.
 
-This preset was visually selected on one master, accepting slight background noise and a visible but acceptable limb ring. Inspect native detail and boundaries on other images. Small images may lack support for eight-scale WOW noise reduction: reduce scales in Expert or set Noise reduction to 0 if its support error appears.
+**Don’t defend a setting just because it shipped.** The original visual review used one master and accepted some sky noise and a visible limb ring. The radial and edge algorithms have since changed. Judge the result on your image.
+
+If WOW reports too few samples, each scale needs 64 fully supported pixels for noise reduction. Reduce the number of scales in Expert or set **Noise reduction** to 0. A 550 × 417 reduction of our test image triggered this error. The 2750 × 2084 source exported with the Basic settings unchanged.
 
 ### Dark Structure Enhancement (DSE)
 
@@ -200,37 +210,50 @@ The implementation is inspired by **DarkStructureEnhance v1.1 (2009)** for PixIn
 
 Settings JSON version 4 records the current controls. Only schema version 4 is accepted. Earlier v4 control layouts are supported: the old Advanced flag maps to Standard or Expert, and unspecified input defaults to Linear. Larson–Sekanina Gain is stored separately from opacity.
 
-New projects and filter resets use anchored NRGF. Older v4 recipes without the partial-annulus selector reopen with legacy chaining. Both modes are available in Expert.
+**New projects and resets use AEL 1.6.1 multi-anchor NRGF and Unbiased edges for ACHF ISO 01 and ISO 04.** Older v4 projects retain explicit selections. Missing selectors restore Legacy NRGF and Classic ACHF edges. To compare the algorithms, open Expert and change one selector at a time.
+
+| NRGF · Multi-anchor | ACHF ISO 04 · Unbiased |
+| --- | --- |
+| ![Expert NRGF panel with Median / MAD and the AEL 1.6.1 multi-anchor chain selected](docs/images/nrgf-multi-anchor.png) | ![Expert ACHF ISO 04 panel with Bounded signed contrast at 3 and AEL 1.6.1 Unbiased edges](docs/images/achf-unbiased.png) |
+
+**Expect a CPU cost.** On one 2750 × 2084 eclipse image under concurrent load on an Apple silicon Mac, NRGF took about 2.5 seconds, ISO 04 about 25 seconds and ISO 01 about 100 seconds. ISO 01 starts off. If you need quicker edits, try Classic edges and check the limb again. [Measurements and test conditions](docs/ael-parity-1.6.1.md)
 
 **Auto Calculate** waits 650 ms after numerical edits. Turn it off to edit several parameters, then use the manual calculation button. Disabling and re-enabling an unchanged filter reuses its cached layer. Native verification layers are reused for export while the source and filter settings match. Independent filters run in parallel within CPU and memory limits.
 
 The numeric fields are editable. Double-click a slider to restore its default. The mouse wheel scrolls the panel without changing values. Hover for an English tooltip; **Controls** near the top selects Basic, Standard or Expert. The app opens in Basic mode. Basic offers NRGF, NAFE, FNRGF, MGN, AEL edge-aware WOW, Tangential, ACHF ISO 04 and ACHF Angular with opacity controls. It disables other filters while retaining numeric settings; returning to Standard or Expert does not enable them again. Standard offers all filters with common controls; Expert reveals all parameters.
 
+### Challenge a suspicious feature
+
+1. **Can you see it at 100%?** Wait for native processing. If the feature appears only in Fit or 50%, check what resampling did to the noise and fine detail.
+2. **Which layer put it there?** Save a JSON, then turn off one active layer at a time. Keep exposure fixed. If a band appears only with one layer, inspect that layer’s mask and settings before calling it solar structure.
+3. **Does it follow the geometry?** For a suspicious arc, move the reference center a few pixels and recalculate. An arc that moves with the fitted circle deserves skepticism. Restore the saved geometry afterward.
+4. **Can you reproduce it independently?** Check another exposure or a separately processed stack when available. Running two filters on the same pixels gives you two views of the same evidence.
+
 ### Before and after
 
-| Before enhancement | With filter layers |
+| View Original | Six filters and color grade |
 | --- | --- |
-| <img src="docs/images/before.png" alt="Corona before filter enhancement" width="400" height="400"> | <img src="docs/images/after.png" alt="Corona enhanced with independent filter layers" width="400" height="400"> |
+| <img src="docs/images/before.png" alt="The working input with a bright halo around the lunar disk" width="400" height="400"> | <img src="docs/images/after.png" alt="The same view with radial streamers and fine detail visible against a blue sky" width="400" height="400"> |
 
-*The red circle is the application's disk-geometry overlay; it is not included in exported images.*
+*Same native-resolution crop, same 0 EV exposure and same Asinh presentation. View Original bypasses both the filters and the neutral color grade. The separate prominence layer and disk overlay are off in both views.*
 
 ## Filters and blending
 
-Every filter starts from the **shared working mono input**, including optional background correction, rather than the output of another filter. Layers are blended in the following order over the AEL-style presentation base by default. The viewport can also inspect the un-stretched composition using the same filter layers.
+Every filter reads the same working mono input, including any background correction. **Blend order matters.** A layer that finishes first on the CPU gets no special priority. The application composites active layers from bottom to top in this order, starting over the presentation base.
 
 | Layer | Blend mode | Main use |
 | --- | --- | --- |
-| NRGF | Multiply | Continuous annular normalization adapted from AEL; median/MAD or mean/STD statistics. |
-| NAFE (AEL) | Overlay | Noise-adaptive fuzzy equalization of linear HDR; AEL original or optional limb-aware experimental response. Enabled in the Basic starter; disabled in Standard/Expert first-load defaults. Expert exposes noise/window controls. |
+| NRGF | Multiply | Normalize radial brightness and spread. Multi-anchor uses every complete ring and interpolates corrections across gaps. |
 | FNRGF | Multiply | Fourier radial normalization; check radial bounds, angular order and reference geometry. |
 | RHEF | Overlay | Radial histogram equalization; compatible or continuous mode, with Upsilon redistribution. |
 | MGN | Overlay | Local contrast at six Gaussian scales plus a global gamma component. |
+| ACHF | Overlay | Active variants blend in order from Adaptive to ISO 01, ISO 04 and Angular. The two ISO variants default to Unbiased edges. |
 | WOW | Overlay | Wavelet contrast with optional noise suppression and edge-aware processing. |
+| NAFE (AEL) | Overlay | Noise-adaptive fuzzy equalization of linear HDR; AEL original or optional limb-aware experimental response. Enabled in the Basic starter; disabled in Standard/Expert first-load defaults. Expert exposes noise/window controls. |
 | Tangential Detail | Overlay | Angular-blur residuals around the reference center. |
 | Larson–Sekanina | Linear Light | Signed rotational detail; radial increment fixed at zero. |
-| ACHF | Overlay | Adaptive, ISO 01, ISO 04 and Angular detail layers. |
 
-MGN defaults to sigmas **1.25, 2.5, 5, 10, 20 and 40 original-image pixels**, weights 1, gamma 3.2, k 0.7, h 0.7 and truncation 3. The sliders always show original-image units; only the internal preview sigmas are reduced; unresolved bands below 0.5 target pixels are omitted. Other controls labelled **preview px** scale up for native processing; angular values remain in degrees.
+MGN uses six Gaussian scales of **1.25, 2.5, 5, 10, 20 and 40 original-image pixels**. Each weight starts at 1, with gamma 3.2, k 0.7, h 0.7 and truncation 3. A preview scale below 0.5 target pixels contributes zero but still counts in the divisor. With one of six equally weighted bands skipped, the local component is 5/6 as strong as it would be if you removed that band. [Numerical checks](docs/cpu-delivery-d.md)
 
 ACHF cards independently enable any combination of variants. Each retains its own settings and opacity. All active ACHF variants are automatically included in layer export; inactive ones are omitted. Angular's default angular sigma is a parameter, not part of its name.
 
@@ -244,7 +267,7 @@ Current guides: [technical documentation index](docs/README.md), [layer composit
 
 **Appearance** starts with Exposure and Neutral color grade, followed by Dark structures (DSE) where available and the original-prominence controls. The prominence preview selector sits below its adjustments. **Preview PSB presentation** and its scale readout are together at the bottom of Appearance, above Export.
 
-**Preview PSB presentation** starts enabled and remains usable when layer export is off. The presentation uses per-channel Asinh strength 10 and a shared 0.9 highlight shoulder, following AEL 1.3.3. EIP estimates the automatic scale from P99.5 of positive native luminance outside 1.2 lunar radii.
+**Preview PSB presentation** starts enabled and works even when layer export is off. The presentation uses per-channel Asinh strength 10 and a shared 0.9 highlight shoulder, following AEL 1.3.3. EIP sets the automatic scale from the 99.5th percentile of positive samples outside 1.2 reference disk radii at native resolution. For RGB, this step weights the channels as `0.25 R + 0.50 G + 0.25 B`. The filter input uses different weights, listed under [Input, color and limitations](#input-color-and-limitations).
 
 **Exposure (EV)** adjusts the presentation from −6 to +6 stops. Double-click the slider to restore 0 EV. The value is saved in JSON and affects presented TIFF/JPEG and layer export. Switch presentation off to inspect the un-stretched working composition in the viewport; exports remain presented. Native verification is authoritative; reduced preview is approximate.
 
@@ -254,9 +277,9 @@ The PSB contains a hidden **Scaled input preview (16-bit)**, storing the working
 
 **Original prominences and chromosphere** optionally creates a dark image from the originally loaded RGB, before background extraction, filters or color grading. Its independent **Prominences (EV)** exposure runs from 0 to +5 in Basic and Standard modes and −3 to +5 in Expert mode (new-session default 0), relative to the original red limb highlights. Negative values in older recipes remain active, with a notice in Basic or Standard mode until you edit them. Expert **Prominence contrast** runs from 0.5 to 2.0 (default 1.0), adjusting the separate soft highlight curve without changing the mask. Preview the image on black or its mask with the selector below it. In composition view it appears whether PSB presentation is on or off; presented TIFF/JPEG include the selected prominence layer.
 
-![Expert mode showing original prominences and chromosphere blended with the enhanced corona, alongside prominence controls](docs/images/prominence-support.png)
+![A red prominence on the left lunar limb at 200% zoom beside the Expert prominence controls](docs/images/prominence-support.png)
 
-*Original prominences and chromosphere blended into the corona at 50% preview, with independent exposure, contrast, saturation and edge-softness controls.*
+*At 200%, inspect the red prominence against the dark limb. This example uses 0 EV, contrast 1.2, saturation 95% and 3 px of inward feathering.*
 
 The automatic mask selects red excess with soft transitions and an outer fade from 1.3 to 1.5 lunar radii. Its colour score discounts yellow/orange continuum so a warm corona does not become a dark ring when the low-exposure layer is blended. It does not exclude the lunar disk geometrically: observed pixels inside the fitted circle remain available, and original dark lunar signal stays faint. Review it for noise, colour casts and correct geometry; this is an editable presentation selection, not a physical separation of emissions. Monochrome input cannot supply original red prominences. Saturated colour or pixels already removed from the loaded HDR cannot be recovered by lowering exposure.
 
@@ -273,17 +296,17 @@ For image export, choose a TIFF destination. The application writes:
 - `<name>.json`: reloadable processing settings.
 - `<name>_sources/`: float32 working mono/RGB in source units, validity mask and preprocessing receipt. No presentation curve, normalization or display ICC is applied.
 - Optionally, `<name>_PS_layers.psb`, or a TIFF layer directory with `Load_layers_Photoshop.jsx`, reference composite and recipe.
-- With prominences enabled, `<name>_prominences/PROMINENCES.tif` (RGB16 on black) and `PROMINENCES_MASK.tif` (16-bit). Photoshop export also includes an unmasked original-colour layer with an editable mask, above the corona and its color grade. If a requested product already exists, the whole bundle uses a new numbered stem.
+- With prominences enabled, `<name>_prominences/PROMINENCES.tif` (RGB16 on black) and `PROMINENCES_MASK.tif` (16-bit). Photoshop export also includes an unmasked original-colour layer with an editable mask, above the corona and its color grade.
 
 The default Photoshop format is **PSB, 16-bit layers**. Open it directly in Photoshop; layer names, modes, opacities and transparency are retained. The bottom **00_BACKGROUND_Black** layer fills missing regions visually; hide it to reveal transparency. Original layer masks remain intact. The TIFF alternative includes a Photoshop import script.
 
-![Exported 16-bit PSB open in Photoshop with the background, base, Multiply, Overlay and Color layers visible](docs/images/Photoshop_Layers.png)
+![Diagram of a 14-layer RGB16 PSB with its composite, six enhancement filters, blend modes, opacities and hidden input preview](docs/images/Photoshop_Layers.png)
 
-*Editable PSB layers in Photoshop, with separate blend modes and a black background.*
+*This diagram shows the composite and layer records from an actual PSB export. Read the stack from the bottom up. The six highlighted filter layers sit between the display base and RGB color. Layer names are shortened and opacities rounded.*
 
-The progress bar advances by export stages, not estimated time. Long filters or PSB verification may remain at one stage for a while. The console reports calculation times and, after completion, whether processing is idle or another update is pending. Layered exports use one available numbered stem for every companion, preserving previous bundles. GUI exports always include working sources and choose one unused stem for the full bundle.
+The progress bar counts stages. A slow filter or PSB verification can hold it at one percentage for a while. Check **Log** for recent status messages and the terminal for timings. You can cancel until publication begins. If a requested companion already exists, the GUI chooses a free stem such as `eclipse_2` for the whole bundle. It refuses to overwrite the loaded source.
 
-The PSB is verified before publication. Its cached composition matches the main presented TIFF; Photoshop can round 16-bit blending slightly when recomputing layers. Display exports include an sRGB profile. See [PSB validation and limits](docs/psb-export.md).
+**Don’t promise a pixel-perfect Photoshop recomposition.** The app checks the PSB before publication and stores a composite matching the presented TIFF. Photoshop can produce a different result when it blends the layers again. In a 16-bit Linear Light test at full opacity, midgray 32768 left Photoshop’s control ramp unchanged. The CPU renderer added one code at every level below white. [Ramp test](docs/cpu-delivery-d.md) · [PSB validation](docs/psb-export.md)
 
 ## Input, color and limitations
 
@@ -295,7 +318,9 @@ The PSB is verified before publication. Its cached composition matches the main 
 
 ## Development
 
-Historical Windows 11 validation on 2 November 2026 passed **429 tests**, packaged full-resolution export and recipe reopening, cross-drive source loading, and cancellation/close during export. Native Photoshop 2026 recomposition closely matched the application TIFF for the tested layer stack. See the [Windows validation report](docs/windows-validation-20261102.md) for measurements and limits; this predates the current Basic starter and recent layout changes and is not a public-release acceptance claim.
+The v0.7.2 macOS run on 13 December 2026 passed **601 tests** using offscreen Qt. It covered the AEL defaults, project compatibility, cancellation, export and tooltip behavior. The [Windows 11 report](docs/windows-validation-20261102.md) covers an earlier build with 429 tests. Don’t use that report to claim Windows acceptance for these changes.
+
+Run the suite from the repository root in an environment with `requirements.txt` installed.
 
 ```bash
 python -m unittest discover -s tests -v
@@ -307,18 +332,18 @@ python -m unittest discover -s tests -v
 
 Eclipse Image Processor is developed by Francisco Bitto. Its enhancement tools build on the scientific work and software projects credited below. Credit for an algorithm belongs to its original authors; the application adds its own interface, parameter handling, masking, blending and export workflow. Please cite the relevant methods as well as this application when publishing processed images. Copied/adapted third-party code retains its original authorship; see [third-party attributions](ATTRIBUTIONS.md).
 
-NRGF, guided WOW, all three AEL ACHF variants and global continuous RHEF are verified against current AEL 1.4.1 (17029c9, checked 2 November 2026), with matched parameters. Application recipes and optional support extensions remain distinct from AEL defaults; see [current acceptance evidence](docs/p0-p1-acceptance-20261102.md). Presentation and PSB source origins remain as credited below.
+**What actually matched AEL?** With identical masks, geometry, scales and display settings, multi-anchor NRGF and Unbiased ISO 01 and ISO 04 matched [AEL 1.6.1](https://github.com/PeterWar/Agentic-Eclipse-Library/tree/13d946a4) pixel for pixel on one native eclipse TIFF. The Basic starter uses Bounded signed contrast for ISO 04. To compare AEL’s ring display, select Compatible normalization and Follow filter normalization. The application’s masks, display choices and layer stack can change the final image. [Reproducible comparison](docs/ael-parity-1.6.1.md) · [Earlier 1.4.1 checks](docs/p0-p1-acceptance-20261102.md)
 
-**AEL credit:** Pere Guerra Serra (2026), *Agentic Eclipse Library*, versions 1.3.3–1.4.2, with component-specific origins recorded in the attribution; the most recent addition is NAFE from 1.4.2. This application includes code copied and adapted for NRGF, NAFE, AEL guided edge-aware WOW, ACHF ISO 01/ISO 04/Angular, the presentation tone curve and the low-level 16-bit PSB writer, under the MIT license. See [full attribution](ATTRIBUTIONS.md).
+**AEL credit** goes to Pere Guerra Serra (2026), *Agentic Eclipse Library*. The application includes copied and adapted MIT-licensed code from versions 1.3.3 through 1.6.1. See [component origins and local changes](ATTRIBUTIONS.md).
 
 ### Software and implementation sources
 
 | Project / authors | Contribution to this application |
 | --- | --- |
-| [sunkit-image](https://github.com/sunpy/sunkit-image), the SunPy community and contributors | Numerical implementation reference for MGN, FNRGF, RHEF and Upsilon, particularly version 0.6.0. The array implementations here follow the documented conventions with application-specific masks, mappings and layer encoding. SunPy and sunkit-image are reference projects, not application runtime dependencies. See their [documentation](https://docs.sunpy.org/projects/sunkit-image/en/stable/) and [license](https://github.com/sunpy/sunkit-image/blob/main/LICENSE). |
+| [sunkit-image](https://github.com/sunpy/sunkit-image), the SunPy community and contributors | Numerical implementation reference for MGN, FNRGF, RHEF and Upsilon, including the 0.7.0 numerical reference for MGN. The array implementations here follow the documented conventions with application-specific masks, mappings and layer encoding. SunPy and sunkit-image are reference projects, not application runtime dependencies. See their [documentation](https://docs.sunpy.org/projects/sunkit-image/en/stable/) and [license](https://github.com/sunpy/sunkit-image/blob/main/LICENSE). |
 | [watroo / wavelets](https://github.com/frederic-auchere/wavelets), Frédéric Auchère and contributors | Direct runtime backend for standard and bilateral WOW, B3-spline à trous decomposition and wavelet noise tools; pinned to `watroo==0.0.4`. The explicit-mask path is an application-specific normalized-starlet variant, not an identical implementation. See the upstream [MIT license](https://github.com/frederic-auchere/wavelets/blob/master/LICENSE.rst). |
 | [tse-tools / eclipsetools](https://github.com/naavis/eclipsetools), Samuli Vuorinen (`naavis`) | The optional RGB gain-only neutralization derives its P1/P99 span estimates from `color_calibrate` at [revision `14ae3f7`](https://github.com/naavis/eclipsetools/blob/14ae3f7d823d0ac66688a32bf27d0c4b9b8a0391/src/eclipsetools/commands/utils.py), adding explicit nonfinite-data handling and application integration. The current version applies gains only, omitting upstream background subtraction and pedestal shifts. Copyright © 2025 Samuli Vuorinen; the [MIT notice is retained locally](docs/third-party/eclipsetools-MIT.txt). The upstream package is not required at runtime. |
-| [Agentic Eclipse Library (AEL)](https://github.com/PeterWar/Agentic-Eclipse-Library), **Pere Guerra Serra** (`PeterWar` / Peter War) | **Source code copied and adapted from AEL 1.3.3** for ACHF **ISO 01, ISO 04 and Angular** in `core/ael_achf.py`: radial log-profile fitting, Gaussian/support routines, angular/polar processing and MAD/tanh layer encoding. NAFE (`core/ael_nafe.py`) copies and adapts the AEL 1.4.2 operator and residual-noise estimator. NRGF (`core/nrgf.py`) adapts AEL through 1.4.1; guided edge-aware WOW (`core/ael_wow.py`) and ACHF are verified through current 1.4.1. Global continuous RHEF (`core/radial_continuous.py`) now adapts current AEL reference arithmetic; its numerical API retains the independent float64 path. The presentation tone curve (`core/presentation.py`) follows 1.3.3. The production PSB writer in `core/psb_export.py` copies and adapts AEL’s low-level 16-bit document/layer routines. The research probe directly imports the installed AEL writer. Copyright © 2026 Pere Guerra Serra, MIT; [full attribution](ATTRIBUTIONS.md) and [retained license](docs/third-party/AEL-MIT.txt). Earlier research on continuous RHEF used AEL 1.3.2 as a reference; see [historical comparison](docs/ael-filter-review.md). The adapted ACHF and PSB code is bundled; the upstream package is not required for the application, but is required by the opt-in PSB probe. |
+| [Agentic Eclipse Library (AEL)](https://github.com/PeterWar/Agentic-Eclipse-Library), **Pere Guerra Serra** (`PeterWar` / Peter War) | **Source code copied and adapted from AEL 1.3.3** for ACHF **ISO 01, ISO 04 and Angular** in `core/ael_achf.py`: radial log-profile fitting, Gaussian/support routines, angular/polar processing and MAD/tanh layer encoding. NAFE (`core/ael_nafe.py`) copies and adapts the AEL 1.4.2 operator and residual-noise estimator. AEL 1.6.1 supplies the multi-anchor NRGF correction in `core/nrgf.py` and the chained radial fit and quadratic edge means in `core/ael_achf.py` and `core/ael_edges.py`. Guided edge-aware WOW lives in `core/ael_wow.py`. Global continuous RHEF (`core/radial_continuous.py`) adapts AEL 1.4.1 reference arithmetic. its numerical API retains the independent float64 path. The presentation tone curve (`core/presentation.py`) follows 1.3.3. The production PSB writer in `core/psb_export.py` copies and adapts AEL’s low-level 16-bit document/layer routines. The research probe directly imports the installed AEL writer. Copyright © 2026 Pere Guerra Serra, MIT; [full attribution](ATTRIBUTIONS.md) and [retained license](docs/third-party/AEL-MIT.txt). Earlier research on continuous RHEF used AEL 1.3.2 as a reference; see [historical comparison](docs/ael-filter-review.md). The adapted ACHF and PSB code is bundled; the upstream package is not required for the application, but is required by the opt-in PSB probe. |
 | [EclipseForgeHDR](https://github.com/naugustin77/EclipseForgeHDR), `naugustin77` and contributors | Source-available research reference, reviewed at [revision `8d68626`](https://github.com/naugustin77/EclipseForgeHDR/tree/8d68626077bff056c8b8773a210b0226325b8699). Comparative reference for support-aware radial models and native-layer preview architecture. The new continuous FNRGF and verification workflow are independently implemented; no upstream source is bundled. See the [research notes](docs/external-filter-ideas-20261019.md) and [implementation checks](docs/filter-controls-20261019.md). |
 | [Eclipse_HDR](https://github.com/LaurentVoillot/Eclipse_HDR), Laurent Voillot | Reviewed at [revision `1d5b9b1`](https://github.com/LaurentVoillot/Eclipse_HDR/tree/1d5b9b10ce0320ad7a331fab65763d50fd3827c0). Comparative reference for radial-model continuity, tangential angular detail, processing masks and optional RHEF noise confidence. The application implements these ideas independently and does not bundle the upstream GPL scripts; see the [research notes](docs/external-filter-ideas-20261019.md). |
 
@@ -351,6 +376,6 @@ Each upstream project retains its own copyright and license. Scientific citation
 
 Report reproducible problems through [GitHub Issues](https://github.com/fbitto/Eclipse-Image-Processor/issues), including Python and dependency versions, operating system, filter settings and terminal errors.
 
-When citing the software, identify Francisco Bitto, *Eclipse Image Processor*, **v0.7.1** (or the exact release/commit used) and the repository URL. Include the relevant scientific-method citations above for the filters used.
+When citing the software, identify Francisco Bitto, *Eclipse Image Processor*, **v0.7.2** (or the exact release/commit used) and the repository URL. Include the relevant scientific-method citations above for the filters used.
 
 Licensed under the [MIT License](LICENSE).

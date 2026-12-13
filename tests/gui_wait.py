@@ -7,6 +7,7 @@ def wait_for_gui(window, timeout=10000):
     deadline = time.monotonic() + timeout/1000
     while (getattr(window, '_load_thread', None) is not None or
            getattr(window, '_geometry_thread', None) is not None or
+           getattr(window, '_half_thread', None) is not None or
            getattr(getattr(window,'background',None),'thread',None) is not None or
            getattr(window, '_presentation_thread', None) is not None or
            getattr(window, '_presentation_request', None) is not None):

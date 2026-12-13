@@ -152,7 +152,7 @@ class BackgroundExtraction(QObject):
             w.status_label.setText('Status: Fitting background model…')
             self.thread.start()
         except Exception as error:
-            self.thread=None;self.export_pending=False;w.lbl_background_fit.setText(str(error));w.status_label.setText(f'Status: Background failed — {error}');w.status_label.setToolTip(str(error))
+            self.thread=None;self.export_pending=False;w.lbl_background_fit.setText(str(error));w.status_label.setText(f'Status: Background failed — {error}')
 
     def fit_parameters(self):
         w=self.w
@@ -190,6 +190,6 @@ class BackgroundExtraction(QObject):
             else:w.dispatch_pipeline_request()
         except Exception as error:
             self.export_pending=False
-            w.lbl_background_fit.setText(str(error));w.status_label.setText(f'Status: Background failed — {error}');w.status_label.setToolTip(str(error))
+            w.lbl_background_fit.setText(str(error));w.status_label.setText(f'Status: Background failed — {error}')
         finally:
             thread.deleteLater();w._finish_close()

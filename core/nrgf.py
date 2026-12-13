@@ -1,6 +1,6 @@
 """AEL continuous NRGF. Copyright (c) 2026 Pere Guerra Serra.
 
-Adapted from AEL radial.py through 1.4.1 (17029c9) (MIT; docs/third-party/AEL-MIT.txt).
+Adapted from AEL radial.py 1.4.1 (17029c9) and 1.6.1 (13d946a4) (MIT; docs/third-party/AEL-MIT.txt).
 Annular statistics are evaluated at each pixel's radius, without image blur.
 Undefined/sparse/constant annuli remain NaN, so their layer alpha is zero.
 """
@@ -110,6 +110,31 @@ def _covered_cells(geometry, center, m, bin_px, nb=360):
     return (whole & ((seen > 0) | (inside == 0))) | sparse[:, None], cell
 
 
+# AEL radial.py 1.6.1 (13d946a4), same MIT attribution as above.
+def _anchored_chain(terms, whole):
+    """The chain terms summed along a run, **anchored on its whole annuli** (since 1.5.0).
+
+    A plain cumulative sum starts at the first annulus of the run. When that end is the cut one — the annuli next to
+    an off-centre Moon — whatever the bridging adds there is carried to every annulus beyond, the whole ones
+    included: on the author's 2026 canvas (Moon 14 px off the Sun, data up to the limb) the profile drifted until the
+    layer read −18 spreads from 1.5 R☉ outwards. Whole annuli need no bridging, so they are the reference: zero on
+    them, the sum counted from the nearest whole annulus on either side of a cut stretch (blended linearly across a
+    stretch that has whole annuli on both sides). A run with no whole annulus keeps the plain sum."""
+    c = np.cumsum(terms)
+    idx = np.flatnonzero(whole)
+    if not len(idx):
+        return c
+    out = np.zeros_like(c)
+    first, last = idx[0], idx[-1]
+    out[:first] = c[:first] - c[first]
+    out[last + 1:] = c[last + 1:] - c[last]
+    for g in np.flatnonzero(np.diff(idx) > 1):
+        a, b = idx[g], idx[g + 1]
+        w = (np.arange(a + 1, b) - a) / (b - a)
+        out[a + 1:b] = (1 - w) * (c[a + 1:b] - c[a]) + w * (c[a + 1:b] - c[b])
+    return out
+
+
 def _chain_anchor(sets, covered):
     """First genuinely sampled whole annulus; sparse coverage flags alone are insufficient."""
     for i, (_, cells) in enumerate(sets):
@@ -161,8 +186,8 @@ def _continuous_nrgf(img, valid, geometry, *, bin_px=2., robust=True, min_count=
     clipping, integers coarser than the noise); an annulus whose residuals vary with radius only (no angular spread
     above a float32 step of its own values). Nodes are smoothed only if ``smooth_bins`` > 0.
     """
-    if partial_annuli not in ('observed', 'chain', 'chain_anchored'):
-        raise ValueError("partial_annuli must be 'observed', 'chain' or 'chain_anchored'")
+    if partial_annuli not in ('observed', 'chain', 'chain_anchored', 'ael_161'):
+        raise ValueError("partial_annuli must be 'observed', 'chain', 'chain_anchored' or 'ael_161'")
     if diagnostics is not None:
         diagnostics['anchor_runs'] = []
     a = np.asarray(img, np.float32)
@@ -186,7 +211,7 @@ def _continuous_nrgf(img, valid, geometry, *, bin_px=2., robust=True, min_count=
     extra_r=r.ravel()[extra];extra_bins=bins.ravel()[extra]
     extra_residual=np.full(len(extra),np.nan)
     covered = cellof = None
-    if partial_annuli in ('chain', 'chain_anchored'):
+    if partial_annuli in ('chain', 'chain_anchored', 'ael_161'):
         covered, cell = _covered_cells(geometry, 'sun', m, bin_px)
         cellof = cell.ravel()[pos]
     # 1.3.2. Each annulus gives a node at the mean radius of its own pixels (a node placed at the annulus' centre would
@@ -333,12 +358,17 @@ def _continuous_nrgf(img, valid, geometry, *, bin_px=2., robust=True, min_count=
         if covered is not None:
             here = cellof[lo:hi]
             pieces = [slice(cuts[k]-lo, cuts[k+1]-lo) for k in run]
+            def correction(steps):
+                if partial_annuli == 'ael_161':
+                    return _anchored_chain(steps, covered[run].all(axis=1))
+                return np.cumsum(steps)
+
             sets = [(au[s], here[s]) for s in pieces]
             anchor = _chain_anchor(sets, covered[run]) if partial_annuli == 'chain_anchored' else None
             terms = _chain_terms(sets, covered[run], np.median if robust else np.mean, anchor)
             profile_defined = terms is not None
             if terms is not None and terms.any():
-                nd = fwd(tr, inv(tr, nd)*np.exp(np.cumsum(terms)))
+                nd = fwd(tr, inv(tr, nd)*np.exp(correction(terms)))
                 s1 = _node_derivatives(nd, anchors[run])[0]
                 y = smooth(nd, run)
                 res = au-along(y, run, ru, tr, s1 if smooth_bins == 0 else _node_derivatives(y, anchors[run])[0])
@@ -350,7 +380,7 @@ def _continuous_nrgf(img, valid, geometry, *, bin_px=2., robust=True, min_count=
                     anchor_bin=None if anchor is None else int(run[anchor]),
                     profile_defined=profile_defined, spread_defined=terms is not None))
             if terms is not None and terms.any():
-                sp = sp*np.exp(np.cumsum(terms))
+                sp = sp*np.exp(correction(terms))
         evaluate=np.flatnonzero((extra_bins>=run[0]) & (extra_bins<=run[-1]))
         if evaluate.size:
             profile=smooth(nd,run)
@@ -383,6 +413,7 @@ def nrgf_normalize(image, cx, cy, radius, valid=None, *, bin_px=2., min_count=12
     Negative/zero sky-subtracted radiance is allowed. No missing data is filled.
     The numerical API retains observed-annulus statistics by default; GUI layers
     use AEL 1.4.1 shared-angle chaining to stabilize partial annuli.
+    Mode ael_161 anchors every whole annulus and interpolates across gaps.
     Opt-in chain_anchored references each run to its first genuinely complete
     annulus, falling back to chain when absent. Optional diagnostics receives
     per-run anchor bins (target-pixel radius divided by bin_px) and term validity.
@@ -435,6 +466,9 @@ def nrgf_layer(image, params, valid=None, targets=None):
                 min_count=params.get('nrgf_min_count', 12), robust=params.get('nrgf_robust', True),
                 smooth_bins=params.get('nrgf_smooth_bins', 0.),
                 profile_evaluation='local cubic Hermite; spread about continuous profile')
+    if mode == 'ael_161':
+        info.update(operator_revision='ael-multi-anchor', upstream_version='1.6.1',
+                    upstream_commit='13d946a4bdc28e4944c6a3ed5fc36fefcc5f7153')
     if mode == 'chain_anchored':
         info.update(operator_revision='eip-chain-anchor-1', anchor_fallback='legacy chain', **diagnostics)
     if not good.any():

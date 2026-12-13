@@ -1,6 +1,7 @@
 """Independent layer composition and a numerical dispatcher limited to one filter."""
 import time
 from .cancellation import check_cancelled
+from .filter_settings import MGNSettings
 from copy import deepcopy
 import numpy as np
 
@@ -61,14 +62,7 @@ def prepare_parameters(parameters, full_shape, preview_shape, target_shape):
             # fine bands inherit the finest threshold instead of disabling noise control.
             levels = [levels[0]] * offset + levels if offset >= 0 else levels[-offset:]
             p["wow_denoise"] = levels[:p["wow_scales"]]
-    p["mgn_sigmas"] = tuple(s * p["achf_ael_scale"] for s in p.get("mgn_sigmas", (1.25, 2.5, 5, 10, 20, 40)))
-    if p['achf_ael_scale'] < 1:
-        unresolved=np.asarray(p['mgn_sigmas']) < .5
-        if unresolved.any():
-            weights=tuple(p.get('mgn_weights',(1.,)*len(unresolved)))
-            if len(weights) != len(unresolved):raise ValueError('MGN weights must match scales')
-            p['mgn_weights']=tuple(0. if skip else weight for skip,weight in zip(unresolved,weights))
-            p['mgn_omitted_sigmas_px']=[float(s) for s,skip in zip(p['mgn_sigmas'],unresolved) if skip]
+    p.update(MGNSettings.from_parameters(p).scaled_bands(p['achf_ael_scale']))
     return p
 
 
@@ -78,7 +72,7 @@ def execute_pipeline(worker, raw_image, params):
     return engine_for(worker).render(worker,raw_image,params,params.get('layer_display',{}))
 
 
-def apply_filter(worker, raw_image, params, *, process_label='FILTER', verbose=True):
+def apply_filter(worker, raw_image, params, *, process_label='FILTER', verbose=True, prepared_input=False):
     """Run at most one numerical operator, retaining masks and source intensity units.
 
     This is called by LayerEngine when building a layer, never a chain of filters.
@@ -104,11 +98,16 @@ def apply_filter(worker, raw_image, params, *, process_label='FILTER', verbose=T
     valid = p.get("valid_mask")
     if valid is not None:
         from .image_data import observed_image
-        observed, valid = observed_image(raw_image, valid)
+        if prepared_input:
+            # LayerEngine validated the shared float32 canvas. Operators can
+            # write to their transport buffer, never to the shared samples.
+            img = raw_image.copy()
+        else:
+            img, valid = observed_image(raw_image, valid, dtype=np.float32)
         # Zero is only a finite transport buffer. MaskedWorker excludes these
         # positions from statistics/support; restore NaN before returning data.
-        img = np.where(valid, observed, 0).astype(np.float32)
         if not valid.all():
+            img[~valid] = 0
             from .masked_filters import MaskedWorker
             worker = MaskedWorker(worker, valid)
     else:
@@ -183,15 +182,10 @@ def apply_filter(worker, raw_image, params, *, process_label='FILTER', verbose=T
     # MGN: multiscale Gaussian normalization
     if name == 'mgn':
         step_start = time.time()
+        mgn = MGNSettings.from_parameters(p)
         img = worker.run_mgn_native(
-            img,
-            p["mgn_str"],
-            p["mgn_gam"],
-            p.get("mgn_k", 70),
-            p.get("mgn_h", 70),
-            p.get("mgn_trunc", 3),
-            sigmas=p.get("mgn_sigmas", (1.25, 2.5, 5, 10, 20, 40)),
-            weights=p.get('mgn_weights'),
+            img, p["mgn_str"], mgn.gamma, mgn.k, mgn.h, mgn.truncate,
+            sigmas=mgn.sigmas, weights=mgn.weights,
             observed_edges=True,
         )
         if verbose:
@@ -234,7 +228,8 @@ def apply_filter(worker, raw_image, params, *, process_label='FILTER', verbose=T
             img, p['tangential_str'], p['sx'], p['sy'], p['sr'],
             arc_sigma=p.get('tangential_arc', 3.), gain=p.get('tangential_gain', 1.),
             denoise=p.get('tangential_denoise', 0.), inner_radius=p.get('tangential_inner', 1.),
-            outer_radius=p.get('tangential_outer', 0.), fade_px=p.get('tangential_fade', 8.))
+            outer_radius=p.get('tangential_outer', 0.), fade_px=p.get('tangential_fade', 8.),
+            detail_only=p.get('tangential_detail_only', False))
         if verbose:
             print(f"[{process_label}: TANGENTIAL DETAIL] Done in {time.time() - step_start:.3f}s")
 

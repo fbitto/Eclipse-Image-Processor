@@ -1,4 +1,5 @@
 """Versioned JSON processing settings; source pixels remain in the original file."""
+from copy import deepcopy
 import json
 import os
 from pathlib import Path
@@ -70,3 +71,44 @@ def read_settings(path, *, source_override=None):
     if source.suffix.lower()=='.json':
         raise ValueError('Settings source must be an image, not another JSON file')
     return source,data['settings']
+
+
+def normalize_v4(settings, *, background_limits, input_options):
+    """Import current v4 recipes without reinterpreting selector indices."""
+    if not isinstance(settings,dict):return settings
+    result=deepcopy(settings)
+    values=result.get('controls',{})
+    if not isinstance(values,dict):return result
+    for name, old_limit in (('sl_background_radius', 300), ('sl_background_grid', 40)):
+        record = values.get(name)
+        if isinstance(record, dict) and type(record.get('value')) is int:
+            limit = background_limits[name]
+            if limit < record['value'] <= old_limit:
+                record['value'] = limit
+    for retired in ('chk_calibrate_colour', 'chk_color_correction', 'sl_warmth',
+                    'sl_general_warmth', 'chk_reduce_green_sky', 'sl_green_reduction'):
+        values.pop(retired, None)
+    old=values.get('combo_input_state')
+    if isinstance(old,dict):
+        mapping={(0,'Input: linearity unspecified'):'linear',(1,'Input: linear'):'linear',
+                 (2,'Input: already stretched / nonlinear'):'nonlinear'}
+        state=(mapping.get((old.get('value'),old.get('text')))
+               if type(old.get('value')) is int and isinstance(old.get('text'),str) else None)
+        if state is not None:
+            index, label = input_options[state]
+            values['combo_input_state']=dict(kind=old.get('kind'),value=index,
+                                             text=label)
+    if 'ui_mode' not in result:
+        advanced=values.get('chk_advanced',{})
+        result['ui_mode']='expert' if isinstance(advanced,dict) and advanced.get('value') is True else 'standard'
+    sections=result.get('sections',{})
+    if isinstance(sections,dict) and isinstance(sections.get('sec_achf'),dict) and sections['sec_achf'].get('active') is False:
+        # Old include flags under a disabled parent were not active filters.
+        for name,record in values.items():
+            if name=='chk_achf_adaptive' or (name.startswith('achf_ael_controls.') and name.endswith('.enabled')):
+                if isinstance(record,dict) and record.get('kind')=='check' and type(record.get('value')) is bool:
+                    record['value']=False
+        for name,record in sections.items():
+            if name.startswith('sec_achf_') and isinstance(record,dict) and type(record.get('active')) is bool:
+                record['active']=False
+    return result

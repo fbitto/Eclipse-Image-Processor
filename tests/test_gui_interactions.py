@@ -358,7 +358,7 @@ class GuiInteractionTests(unittest.TestCase):
     def test_version_and_layer_model_tooltips_match_current_behavior(self):
         from config import APP_VERSION
         w=self.window
-        self.assertEqual(APP_VERSION,'0.7.1')
+        self.assertEqual(APP_VERSION,'0.7.2')
         self.assertIn('v'+APP_VERSION,w.windowTitle())
         self.assertFalse(hasattr(w,'combo_stretch_mode'))
         self.assertTrue(w.btn_psb_preview.isChecked())
@@ -380,6 +380,39 @@ class GuiInteractionTests(unittest.TestCase):
                 self.assertTrue(help_text, "User control has no tooltip")
                 self.assertIsNone(re.search(r"[áéíóúñ¿¡]|\b(entrada|imagen|calibrar|exportar|guardar|filtro|seleccionar)\b", help_text, re.I))
                 self.assertNotIn("tse-tools", help_text)
+
+    def test_tooltips_follow_status_and_filter_modes(self):
+        w = self.window
+        w.status_label.setText('Status: Processing failed')
+        w.status_label.setToolTip('Failure details')
+        w.status_label.setText('Status: Preview ready')
+        self.assertEqual(w.status_label.toolTip(), w.status_label.text())
+        self.assertIn('Multi-anchor', w.combo_nrgf_partial_annuli.toolTip())
+        for key in ('ael_iso_01', 'ael_iso_04'):
+            self.assertIn('Unbiased', w.achf_ael_controls[key]['edges'].toolTip())
+        self.assertNotIn('radial fit', w.achf_ael_controls['ael_angular_4']['encoding'].toolTip())
+
+    def test_tooltip_layout_across_control_levels(self):
+        from PySide6.QtWidgets import QWidget, QAbstractButton, QSlider, QComboBox, QLineEdit
+        w = self.window
+        w.show()
+        tips = w.in_window_tooltips
+        checked = set()
+        for level in range(w.ui_level.count()):
+            w.ui_level.setCurrentIndex(level)
+            self.application.processEvents()
+            for widget in w.findChildren(QWidget):
+                text = widget.toolTip()
+                if isinstance(widget, (QAbstractButton, QSlider, QComboBox, QLineEdit)):
+                    self.assertTrue(text.strip(), widget.objectName())
+                if not text or text in checked or widget.window() is not w:
+                    continue
+                checked.add(text)
+                tips.show_text(widget, widget.rect().bottomRight())
+                self.assertEqual(tips.label.text(), text)
+                self.assertTrue(w.rect().contains(tips.panel.geometry()), text)
+                self.assertGreaterEqual(tips.label.height(), tips.label.heightForWidth(tips.label.width()), text)
+        self.assertGreater(len(checked), 100)
 
     def test_tooltip_is_opaque_wrapped_and_contained_in_main_window(self):
         from PySide6.QtCore import QEvent

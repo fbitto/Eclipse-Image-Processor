@@ -8,7 +8,7 @@ import cv2
 import numpy as np
 import tifffile
 
-from core.filters import FilterWorker
+from core.filters import NumericalFilters
 from core.pipeline import prepare_parameters
 from core.export import export_images
 
@@ -85,11 +85,11 @@ class FilterExportTests(unittest.TestCase):
                     rhef_mode='continuous',rhef_bin_px=1.)
         parameters=prepare_parameters(recipe,image.shape,(64,80),image.shape)
         display={}
-        methods={name:getattr(FilterWorker,name) for name in ('run_mgn_native','run_fnrgf_native')}
+        methods={name:getattr(NumericalFilters,name) for name in ('run_mgn_native','run_fnrgf_native')}
         with tempfile.TemporaryDirectory() as directory:
             path=Path(directory)/'export.tiff'
-            with patch.object(FilterWorker,'run_mgn_native',autospec=True,side_effect=methods['run_mgn_native']) as mgn, \
-                 patch.object(FilterWorker,'run_fnrgf_native',autospec=True,side_effect=methods['run_fnrgf_native']) as fnrgf:
+            with patch.object(NumericalFilters,'run_mgn_native',autospec=True,side_effect=methods['run_mgn_native']) as mgn, \
+                 patch.object(NumericalFilters,'run_fnrgf_native',autospec=True,side_effect=methods['run_fnrgf_native']) as fnrgf:
                 export_images(image,parameters,display,str(path),'original.tif',scale_factor=2.,export_layers=True)
             self.assertEqual(mgn.call_args.kwargs['sigmas'],(1.25,2.5,5,10,20,40))
             self.assertEqual(fnrgf.call_args.args[8],40)

@@ -121,6 +121,42 @@ class ExportWorkerTests(unittest.TestCase):
             w._export_thread=None
             close_window(w)
 
+    def test_snapshot_copy_is_off_thread_and_keeps_the_captured_source(self):
+        from core.layer_engine import LayerEngine
+        from gui.export_worker import ExportThread
+        from threading import get_ident
+        source = np.ones((32, 48), np.float32)
+        source[0, 0] = np.nan
+        engine = LayerEngine()
+        original = engine.copy_for_export
+        entered, release = Event(), Event()
+        callers = []
+        def delayed(image):
+            callers.append(get_ident())
+            entered.set()
+            if not release.wait(3):
+                raise TimeoutError('snapshot timed out')
+            return original(image)
+        thread = ExportThread(dict(source=source, parameters=dict(sx=20)), snapshot_engine=engine)
+        with patch.object(engine, 'copy_for_export', side_effect=delayed), \
+             patch('gui.export_worker.export_images') as export:
+            try:
+                thread.start()
+                self.assertTrue(entered.wait(2))
+                ticks = []
+                QTimer.singleShot(0, lambda: ticks.append(True))
+                QTest.qWait(20)
+                self.assertEqual(ticks, [True])
+            finally:
+                release.set()
+                self.assertTrue(thread.wait(3000))
+            self.assertIsNone(thread.error)
+            self.assertNotEqual(callers, [get_ident()])
+            saved = export.call_args.kwargs
+            self.assertFalse(np.shares_memory(saved['source'], source))
+            np.testing.assert_array_equal(saved['source'], source)
+            np.testing.assert_array_equal(saved['parameters']['valid_mask'], np.isfinite(source))
+
     def test_snapshot_worker_keeps_event_loop_running_and_handles_failure(self):
         for fail in (False, True):
             w = EclipseProcessorApp()

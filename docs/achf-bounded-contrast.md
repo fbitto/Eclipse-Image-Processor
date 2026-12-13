@@ -2,7 +2,7 @@
 
 Each AEL ACHF card offers **Contrast: Bounded signed (experimental)** below Opacity, followed by **Detail contrast**. The default remains **Follow filter normalization**, preserving existing recipes and Compatible/Revised behavior. ISO04 and Angular expose these controls in Basic too; ISO01 remains in Standard/Expert. Adaptive ACHF is unchanged.
 
-This local EIP extension changes display encoding, not the signed spatial detail or missing-data alpha. Isotropic variants use the revised radial profile in this mode, independently of the global normalization selector. Angular does not use that profile.
+This local EIP extension changes display encoding, not the signed spatial detail or missing-data alpha. Classic isotropic variants use the revised radial profile in this mode. The default Unbiased edge treatment keeps its own AEL 1.6.1 chained profile. Angular does not use that profile.
 
 ```
 scale = 0.05  # natural-log intensity contrast

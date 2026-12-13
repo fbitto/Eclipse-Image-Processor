@@ -1,4 +1,6 @@
 """Native TIFF/JPEG and optional packages from an immutable GUI snapshot."""
+from functools import wraps
+from inspect import signature
 import time
 import tempfile
 from contextlib import nullcontext
@@ -7,7 +9,7 @@ from threading import Lock
 import numpy as np
 import tifffile
 from PIL import Image
-from .filters import FilterWorker, CPU_CORES
+from .filters import NumericalFilters, CPU_CORES
 from .presentation import psb_presentation_settings
 from .colour import neutralize_tse, set_luminosity
 from .warmth import colour_layers, blend_warmth
@@ -19,6 +21,35 @@ from .cancellation import check_cancelled
 from .progress import progress_scope
 
 
+def _budget_export(function):
+    """Cover the complete export, including retained PSB planes and rollback."""
+    from .layer_engine import LayerEngine, requests
+    from .memory import IMAGE_MEMORY
+    from .result_cache import mask_revisions
+
+    arguments = signature(function)
+
+    @wraps(function)
+    def run(*args, **kwargs):
+        bound = arguments.bind(*args, **kwargs)
+        bound.apply_defaults()
+        job = bound.arguments
+        source, params = job['source'], job['parameters']
+        engine = job['layer_cache']
+        memory = engine.memory if isinstance(engine, LayerEngine) else IMAGE_MEMORY
+        # Presentation, linear copies and TIFF assembly. PSB also retains
+        # uint16 channels, alpha and compressed planes for each layer.
+        bpp = 128 if job['source_rgb'] is None else 208
+        if job['export_layers'] and job['layers_format'] == 'psb':
+            bpp += 20 * (len(requests(params)) + 5)
+        with memory.pin(source, job['source_rgb'], job['original_rgb'], job['processed'],
+                        params.get('valid_mask'), params.get('statistics_mask')), \
+             memory.reserve('Export', np.size(source) * bpp), mask_revisions(params):
+            return function(*args, **kwargs)
+    return run
+
+
+@_budget_export
 def export_images(source, parameters, display, file_path, original_path,
                   scale_factor=1., source_rgb=None, calibrate_colour=False, white=1.,
                   export_layers=False, export_linear=False, input_state='unknown', processed=None,
@@ -98,7 +129,7 @@ def export_images(source, parameters, display, file_path, original_path,
 
     stage('Preparing export')
     export_start = time.time()
-    worker = FilterWorker()
+    worker = NumericalFilters()
     if layer_cache is not None:
         from .layer_engine import LayerEngine
         if not isinstance(layer_cache,LayerEngine):

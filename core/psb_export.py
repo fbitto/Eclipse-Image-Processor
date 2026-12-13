@@ -304,7 +304,8 @@ def encode_layers(doc, specs):
             cd.data = compressed[keys[id(plane)]]
             channels.append((cid, cd))
         layers.append(channels)
-    return layers, dict(planes=4*len(planned), distinct=len(distinct), compressed=len(unique), threads=workers)
+    return layers, dict(planes=4*len(planned), distinct=len(distinct), compressed=len(unique), threads=workers,
+                        retained_bytes=sum(map(len, compressed.values())))
 
 
 def _to_lr16(doc) -> None:
@@ -567,7 +568,7 @@ def _write_psb(package, destination, *, color_correction=False):
     specs = _layer_specs(package)
     encoded, counts = encode_layers(doc,specs)
     print(f"[PSB: ENCODE] {len(specs)} layers, {counts['planes']} planes, {counts['compressed']} compressed "
-          f"({counts['threads']} threads); done in {time.perf_counter()-encode_start:.3f}s")
+          f"({counts['threads']} threads, {counts['retained_bytes']/2**20:.2f} MiB retained); done in {time.perf_counter()-encode_start:.3f}s")
     check_cancelled()
     correction=None
     for spec,channels,package_layer in zip(specs,encoded,(None,*package.layers)):

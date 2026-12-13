@@ -3,14 +3,23 @@ import cv2
 import numpy as np
 
 
-def observed_image(image, valid=None):
-    a = np.asarray(image, dtype=np.float64)
+def observed_image(image, valid=None, *, dtype=np.float64):
+    """Return a private floating H×W canvas, NaN outside its boolean support."""
+    a = np.asarray(image)
     if a.ndim != 2 or not a.size:
         raise ValueError('Image must be a nonempty 2D array')
-    mask = np.isfinite(a) if valid is None else np.asarray(valid, dtype=bool)
-    if mask.shape != a.shape or not mask.any() or not np.isfinite(a[mask]).all():
+    finite = np.isfinite(a)
+    mask = finite if valid is None else np.asarray(valid, dtype=bool)
+    if mask.shape != a.shape or not mask.any() or (valid is not None and not np.all(finite, where=mask)):
         raise ValueError('Image needs finite observed pixels and a matching validity mask')
-    return np.where(mask, a, np.nan), mask
+    result = np.empty(a.shape, dtype=dtype)
+    # Avoid downcasting excluded sentinel values (they can exceed float32).
+    if a.dtype.itemsize > result.itemsize:
+        np.copyto(result, a, where=mask)
+    else:
+        np.copyto(result, a)
+    result[~mask] = np.nan
+    return result, mask
 
 
 def observed_bounds(image):
@@ -46,9 +55,10 @@ def resize_observed(image, size):
     Partially missing preview pixels remain missing rather than mixing the lunar
     boundary with a zero fill. No reconstructed pixels are added to the source.
     """
-    a, valid = observed_image(image)
+    a, valid = observed_image(image, dtype=np.float32)
+    a[~valid] = 0
     weights = cv2.resize(valid.astype(np.float32), size, interpolation=cv2.INTER_AREA)
-    values = cv2.resize(np.where(valid, a, 0).astype(np.float32), size, interpolation=cv2.INTER_AREA)
+    values = cv2.resize(a, size, interpolation=cv2.INTER_AREA)
     # Fractional OpenCV area footprints can sum below one even with complete data.
     missing = cv2.resize((~valid).astype(np.float32), size, interpolation=cv2.INTER_AREA)
     mask = missing <= 1e-6

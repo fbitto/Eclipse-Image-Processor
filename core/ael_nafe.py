@@ -128,7 +128,9 @@ def nafe(image, valid, sigma, *, n=129, level_step=.005, target_valid=None, kern
         check_cancelled()
         spectrum = sfft.rfft2(x, s=(ph,pw), workers=filter_cpu_budget())
         check_cancelled()
-        y = sfft.irfft2(spectrum*kf, s=(ph,pw), workers=filter_cpu_budget())
+        # Only this convolution owns spectrum. The shared kernel stays immutable.
+        spectrum *= kf
+        y = sfft.irfft2(spectrum, s=(ph,pw), workers=filter_cpu_budget())
         return y[half:half+h, half:half+w]
 
     norm = np.maximum(conv(mf), 1e-12)
