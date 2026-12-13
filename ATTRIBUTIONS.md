@@ -6,7 +6,7 @@ Eclipse Image Processor 0.7.2 is developed by Francisco Bitto. Third-party imple
 
 - **Author:** Pere Guerra Serra (`PeterWar` / Peter War).
 - **Project:** [Agentic Eclipse Library](https://github.com/PeterWar/Agentic-Eclipse-Library).
-- **Most recent AEL source used:** AEL **1.4.2**, for the bundled NAFE operator and residual-noise estimator. Component-specific origins are retained below.
+- **Most recent AEL source used:** AEL **1.6.1**, for multi-anchor NRGF and unbiased ACHF ISO 01 and ISO 04. Component-specific origins are retained below.
 - **Original source version used for the bundled filter ports, tone curve and PSB writer:** AEL 1.3.3, confirmed from the installed runtime metadata (`pyproject.toml`). This identifies the source used, not a claim about the latest upstream release.
 - **Updated WOW operator and ACHF display:** AEL 1.3.5, commit `9a391b6ab5ec325efb98ea8d9e18d14ff54de9b6` (2026-10-28); other ports retain their stated source versions.
 - **Optional bounded ACHF contrast:** local EIP algebraic display extension over the attributed AEL operators; not an upstream AEL release or a new spatial filter. See [method and qualification](docs/achf-bounded-contrast.md).
@@ -18,9 +18,9 @@ Eclipse Image Processor 0.7.2 is developed by Francisco Bitto. Third-party imple
 
 ### Citation
 
-**Pere Guerra Serra (2026). Agentic Eclipse Library, versions 1.3.3–1.4.2 (component-specific sources listed above).**
+**Pere Guerra Serra (2026). Agentic Eclipse Library, versions 1.3.3–1.6.1 (component-specific sources listed above).**
 
-The NRGF, NAFE, AEL bilateral WOW, ACHF ISO 01/ISO 04/Angular implementations, presentation tone curve and low-level 16-bit PSB writer in this application contain code copied and adapted from this work. Original authorship and copyright remain with Pere Guerra Serra. The code is used under the MIT license, whose full notice is retained in this repository.
+The NRGF, global continuous RHEF, NAFE, AEL guided WOW, ACHF ISO 01/ISO 04/Angular implementations, presentation tone curve and low-level 16-bit PSB writer in this application contain code copied and adapted from this work. Original authorship and copyright remain with Pere Guerra Serra. The code is used under the MIT license, whose full notice is retained in this repository.
 
 ### Copied and adapted ACHF implementation
 
@@ -40,7 +40,7 @@ The AEL-derived ACHF code is included in the application. The upstream Python pa
 
 - [core/ael_nafe.py](core/ael_nafe.py) copies and adapts AEL 1.4.2 `filters.py` fuzzy neighbourhood equalization and `filterbank.py` residual-noise estimation. Local adaptations provide validation, stable input-unit scaling, cooperative cancellation, bounded parallel levels and independent-layer integration. The optional EIP limb-aware response reuses the AEL-derived radial log-profile helper from `core/ael_achf.py`; it is a local experimental extension, not upstream NAFE. Frozen upstream fixtures and their provenance are documented in [the NAFE oracle notes](tests/fixtures/ael_nafe_142.md).
 
-- [core/radial_continuous.py](core/radial_continuous.py) adapts current AEL 1.4.1 (17029c9) global radial quantile interpolation/inversion for the application reference-precision path. The independent float64 numerical path and custom support/quantile controls remain local extensions. Synthetic current-runtime fixtures retain upstream attribution. ACHF ISO/angular operators are also verified through that current revision.
+- [core/radial_continuous.py](core/radial_continuous.py) adapts AEL 1.4.1 (17029c9) global radial quantile interpolation/inversion for the application reference-precision path. The independent float64 numerical path and custom support/quantile controls remain local extensions. Synthetic reference fixtures retain upstream attribution. ACHF ISO/angular operators are also verified against that revision.
 
 - [core/nrgf.py](core/nrgf.py) adapts AEL `radial.py` continuous annular statistics/interpolation through 1.4.1, including shared-angle chaining for partial annuli, and uses AEL-derived MAD/tanh display encoding. The numerical API retains the historical observed-annulus default; application layers select chaining.
 - [core/ael_wow.py](core/ael_wow.py) adapts AEL `filters.py` / `filterbank.py`, verified through 1.4.1 (17029c9): radial log-luminance residuals, observed symmetric starlet pairs, noise regularization and detail encoding.
@@ -66,7 +66,7 @@ The earlier study of continuous radial statistics and RHEF used AEL 1.3.2, revis
 
 See the [README software and scientific credits](README.md#algorithm-credits-scientific-references-and-acknowledgments), including sunkit-image, watroo, tse-tools/eclipsetools, EclipseForgeHDR, Eclipse_HDR. The tse-tools/eclipsetools MIT notice is retained in [docs/third-party/eclipsetools-MIT.txt](docs/third-party/eclipsetools-MIT.txt).
 
-The optional colour neutralization derives P1/P99 channel-span sampling from Samuli Vuorinen’s tse-tools/eclipsetools `color_calibrate` (revision `14ae3f7d823d0ac66688a32bf27d0c4b9b8a0391`). The current local adaptation applies multiplicative gains and one shared highlight scale; it deliberately omits the upstream per-channel background subtraction and additive pedestal shift to avoid brightness-dependent colour changes. Nonpositive samples are clipped only in the display copy; original input is preserved.
+The export API’s [neutralize_tse helper](core/colour.py) derives P1/P99 channel-span sampling from Samuli Vuorinen’s tse-tools/eclipsetools `color_calibrate` (revision `14ae3f7d823d0ac66688a32bf27d0c4b9b8a0391`). The current local adaptation applies multiplicative gains and one shared highlight scale; it deliberately omits the upstream per-channel background subtraction and additive pedestal shift to avoid brightness-dependent colour changes. Nonpositive samples are clipped only in the display copy; original input is preserved.
 
 The optional noise-reduction gate in `core/ael_wow.py` is an EIP extension to the attributed AEL guided WOW port. Its empirical per-band MAD estimates, coefficient significance weighting and original-response display anchor are local additions, not an upstream AEL feature. Existing AEL authorship and license notices remain unchanged.
 
