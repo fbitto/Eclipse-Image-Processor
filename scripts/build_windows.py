@@ -20,7 +20,7 @@ def write_version_file(destination, version):
         'FileDescription':'Eclipse Image Processor',
         'FileVersion':version,
         'InternalName':'Eclipse Image Processor',
-        'OriginalFilename':'Eclipse Image Processor.exe',
+        'OriginalFilename':'Eclipse_Image_Processor.exe',
         'ProductName':'Eclipse Image Processor',
         'ProductVersion':version,
     }
@@ -58,7 +58,7 @@ def main():
     environment['PYINSTALLER_CONFIG_DIR']=str(build/'cache')
     subprocess.run([
         sys.executable,'-m','PyInstaller',
-        '--noconfirm','--windowed','--onedir','--name','Eclipse Image Processor',
+        '--noconfirm','--windowed','--onefile','--name','Eclipse_Image_Processor',
         '--icon',str(icon),'--version-file',str(version_file),
         '--specpath',str(build),'--workpath',str(build/'work'),
         '--distpath',str(root/'dist'),
@@ -69,8 +69,8 @@ def main():
         '--collect-all','watroo','--collect-all','psd_tools',
         '--hidden-import','PIL.TiffImagePlugin',str(root/'main.py'),
     ],cwd=root,env=environment,check=True)
-    print(f'Application ready: {root / "dist" / "Eclipse Image Processor" / "Eclipse Image Processor.exe"}')
-    print('Distribute the entire application folder, including _internal; the executable alone is insufficient.')
+    print(f'Application ready: {root / "dist" / "Eclipse_Image_Processor.exe"}')
+    print('Distribute this single executable; dependencies are bundled inside it.')
 
 
 if __name__=='__main__':

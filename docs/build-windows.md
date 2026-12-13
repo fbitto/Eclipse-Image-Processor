@@ -8,7 +8,7 @@ python -m venv .venv
 .venv\Scripts\python.exe scripts/build_windows.py
 ```
 
-The output is `dist\Eclipse Image Processor\Eclipse Image Processor.exe`. Run the executable there. To distribute the app, copy or ZIP the entire `Eclipse Image Processor` folder, including `_internal`; copying the executable alone will not work. No installer or Start-menu shortcut is generated.
+The output is `dist\Eclipse_Image_Processor.exe`. Distribute this single executable; Python and runtime dependencies are bundled inside it. It extracts dependencies to a temporary folder at launch, which adds startup time. No installer or Start-menu shortcut is generated.
 
 The build embeds `assets/Eclipse_Image_Processor.ico` in the executable for Explorer and shortcuts. Qt loads the bundled ICO for the window and taskbar, with a matching PNG fallback. The notification-area icon uses `assets/Eclipse_Image_Processor.png` when a system tray is available. The stable Windows AppUserModelID is set before QApplication starts.
 
