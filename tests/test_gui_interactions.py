@@ -280,6 +280,17 @@ class GuiInteractionTests(unittest.TestCase):
                     self.assertNotIn('neutral_grade', w.collect_display_parameters())
         self.assertFalse(hasattr(w, 'chk_calibrate_colour'))
 
+    def test_filter_spinner_tracks_worker_outcomes(self):
+        w = self.window
+        timer = w.image_label._spinner_timer
+        self.assertFalse(timer.isActive())
+        for finish in (w.on_processing_cancelled, lambda: w.on_processing_failed('test'),
+                       lambda: w.on_processing_finished(w.raw_image.copy())):
+            w.dispatch_pipeline_request()
+            self.assertTrue(timer.isActive())
+            finish()
+            self.assertFalse(timer.isActive())
+
     def test_invalid_recipe_does_not_leave_pipeline_busy(self):
         from unittest.mock import patch
         with patch.object(self.window, "collect_filter_parameters", side_effect=ValueError("invalid control")):

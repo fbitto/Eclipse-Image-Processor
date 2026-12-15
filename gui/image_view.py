@@ -1,6 +1,6 @@
 """Fit/native image viewport; zoom and pan only repaint the visible source ROI."""
 import math
-from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, Signal
+from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QImage, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import QApplication, QSizePolicy, QWidget
 
@@ -13,6 +13,10 @@ class ImageView(QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
+        self._spinner_angle = 0
+        self._spinner_timer = QTimer(self)
+        self._spinner_timer.setInterval(40)
+        self._spinner_timer.timeout.connect(self._advance_spinner)
         self.zoom = None
         self.native_w = self.native_h = 0
         self.circle_x = self.circle_y = self.circle_r = None
@@ -186,6 +190,43 @@ class ImageView(QWidget):
             painter.drawEllipse(QPointF(), a, b)
         painter.restore()
 
+    def _spinner_rect(self):
+        # Anchor to the visible image even when Fit leaves margins or zoom crops it.
+        _, visible, _ = self.visible_image()
+        if visible.width() < 48 or visible.height() < 48:
+            visible = QRectF(self.rect())
+        return QRectF(visible.right()-44, visible.bottom()-44, 34, 34)
+
+    def set_filter_busy(self, busy):
+        if self._spinner_timer.isActive() == busy:
+            return
+        if busy:
+            self._spinner_timer.start()
+        else:
+            self._spinner_timer.stop()
+        self.update(self._spinner_rect().toAlignedRect())
+
+    def _advance_spinner(self):
+        self._spinner_angle = (self._spinner_angle - 15) % 360
+        self.update(self._spinner_rect().toAlignedRect())
+
+    def _draw_spinner(self, painter):
+        box = self._spinner_rect()
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(18, 18, 18, 215))
+        painter.drawEllipse(box)
+        ring = box.adjusted(7, 7, -7, -7)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.setPen(QPen(QColor(255, 255, 255, 65), 3))
+        painter.drawEllipse(ring)
+        pen = QPen(QColor('#ffbf40'), 3)
+        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        painter.setPen(pen)
+        painter.drawArc(ring, self._spinner_angle * 16, 110 * 16)
+        painter.restore()
+
     def paintEvent(self,event):
         painter=QPainter(self)
         painter.fillRect(self.rect(),QColor('#1c1c1c'))
@@ -212,6 +253,8 @@ class ImageView(QWidget):
             painter.fillRect(box,QColor(20,20,20,230))
             painter.setPen(QColor('#eeeeee'))
             painter.drawText(box,Qt.AlignmentFlag.AlignCenter,message)
+        if self._spinner_timer.isActive():
+            self._draw_spinner(painter)
         painter.setPen(QColor('#333333'))
         painter.drawRect(self.rect().adjusted(0,0,-1,-1))
 

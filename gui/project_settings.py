@@ -30,7 +30,7 @@ def capture_settings(window):
     sections={name:dict(active=widget.is_filter_active(),expanded=widget.is_expanded)
         for name,widget in vars(window).items() if isinstance(widget,CollapsibleSection)}
     return dict(limb=window.limb.snapshot(), background_samples=([list(p) for p in window.background.points] if window.background.points is not None else None),controls=values,sections=sections,
-                geometry={key:getattr(window,'txt_'+key).text() for key in ('x','y','r')},
+                geometry={key:getattr(window,'txt_'+key).value_text() for key in ('x','y','r')},
                 auto_calculate=window.auto_calculate,ui_mode=window.ui_level.currentData())
 
 

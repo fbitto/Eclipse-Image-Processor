@@ -146,6 +146,8 @@ The menu-bar/notification-area icon appears when the desktop supports a system t
 
 ### Inspecting the image
 
+An amber ring spins in the lower-right corner while preview filters run. At 50%, 100%, 200% and in **Full-resolution preview**, it also spins while EIP renders the calculated layers. It stays out of exports.
+
 Beside the status box, **Copy** puts the full current message on the clipboard, even when it is clipped on screen. **Log** opens a separate window with timestamped status messages that update as you work. It keeps the last 1,000 lines for the current app session.
 
 **Fit** normally calculates on a preview up to 1,500 pixels on its longest side. Check **Full-resolution preview** to calculate at native resolution while fitting the result to the window. **50%** always calculates at half the original width and height, even with that box checked. **100%** and **200%** request native calculations. Wait for the view to be ready. At 100%, one image pixel occupies one physical screen pixel. At 200%, the same pixel occupies a 2 × 2 block. Zooming in adds no new evidence.

@@ -97,3 +97,5 @@
 - Reset Filter Settings sits beside Controls and defaults its confirmation to No. Reuse reset_filter_defaults, current-image heuristics and the Basic starter under _restoring_settings, then invalidate once. Preserve geometry/background/Appearance/export; reset shared filter normalization/statistics explicitly.
 
 - The geometry panel keeps solar fields and lunar filter support independent. Block the panel's signals while installing measurements, then redraw once. Overlay checkboxes signal only a viewport update. Inspect coordinates with the application's LIGHTROOM_QSS and native image scale. Long decimals in the solar steppers scroll their leading digits out of view.
+
+- Solar geometry fields use GeometryEdit.value_text() for calculations and project settings. The visible text rounds to two decimals after editing. Keep local padding at zero on the narrow stepper buttons because the global horizontal padding clips the plus sign on macOS.

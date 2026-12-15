@@ -5,7 +5,7 @@ import math
 
 from gui.components import ScrollSafeSlider
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QSignalBlocker
 from PySide6.QtGui import QFontDatabase
 from PySide6.QtWidgets import (
     QFrame,
@@ -166,13 +166,45 @@ def update_slider_display(slider, *, divisor=None, formatter=None, title=None):
     slider.value_label.setFixedWidth(max(58, slider.value_label.fontMetrics().horizontalAdvance(text) + 12))
 
 
+class GeometryEdit(QLineEdit):
+    """Show at most two decimals without rounding the numerical recipe."""
+
+    def __init__(self, value):
+        super().__init__()
+        self.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.setText(value)
+        self.textEdited.connect(self._remember_edit)
+        self.editingFinished.connect(self._finish_edit)
+
+    def _remember_edit(self, text):
+        self._source_text = text
+
+    def value_text(self):
+        return self._source_text
+
+    def setText(self, text):
+        self._source_text = text
+        try:
+            number = float(text)
+        except ValueError:
+            return super().setText(text)
+        if math.isfinite(number):
+            text = f'{number:.2f}'.rstrip('0').rstrip('.')
+        super().setText(text)
+
+    def _finish_edit(self):
+        # The edit already triggered recalculation at the original precision.
+        with QSignalBlocker(self):
+            self.setText(self._source_text)
+
+
 def create_stepper_input(
     label_text: str,
     default_value: str,
     target_layout: QHBoxLayout,
     tooltip: Optional[str] = None,
     on_change_callback=None,
-) -> QLineEdit:
+) -> GeometryEdit:
     """Create a stepper input with +/- buttons."""
     vbox = QVBoxLayout()
     vbox.setSpacing(3)
@@ -183,16 +215,17 @@ def create_stepper_input(
     vbox.addWidget(lbl)
 
     row = QHBoxLayout()
-    row.setSpacing(3)
+    row.setSpacing(2)
 
     btn_minus = QPushButton("−")
     btn_minus.setToolTip(f"Decrease {label_text.rstrip(':')} by 1. {tooltip or ''}".strip())
-    btn_minus.setFixedSize(24, 24)
+    btn_minus.setFixedSize(20, 24)
+    btn_minus.setStyleSheet("padding: 0;")
     btn_minus.setAutoRepeat(True)
     btn_minus.setAutoRepeatInterval(40)
     btn_minus.setAutoRepeatDelay(280)
 
-    txt = QLineEdit(default_value)
+    txt = GeometryEdit(default_value)
     txt.setStyleSheet("""
         QLineEdit { background: #303030; color: #dddddd; border: 1px solid #505050;
                     border-radius: 2px; padding: 3px 2px; font-size: 11px; }
@@ -203,14 +236,15 @@ def create_stepper_input(
 
     btn_plus = QPushButton("+")
     btn_plus.setToolTip(f"Increase {label_text.rstrip(':')} by 1. {tooltip or ''}".strip())
-    btn_plus.setFixedSize(24, 24)
+    btn_plus.setFixedSize(20, 24)
+    btn_plus.setStyleSheet("padding: 0;")
     btn_plus.setAutoRepeat(True)
     btn_plus.setAutoRepeatInterval(40)
     btn_plus.setAutoRepeatDelay(280)
 
     def step_val(delta: int):
         try:
-            curr = float(txt.text())
+            curr = float(txt.value_text())
         except ValueError:
             curr = 0.
         if not math.isfinite(curr):

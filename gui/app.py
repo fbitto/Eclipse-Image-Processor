@@ -927,7 +927,7 @@ class EclipseProcessorApp(QMainWindow):
     def reset_filter_settings(self):
         if self.full_raw_image is not None:
             try:
-                geometry = [float(field.text()) for field in (self.txt_x, self.txt_y, self.txt_r)]
+                geometry = [float(field.value_text()) for field in (self.txt_x, self.txt_y, self.txt_r)]
                 if not np.isfinite(geometry).all() or geometry[2] <= 0:
                     raise ValueError
             except ValueError:
@@ -960,7 +960,7 @@ class EclipseProcessorApp(QMainWindow):
             self.sl_statistics_outer.setValue(15)
             if self.full_raw_image is not None:
                 h, w = self.full_raw_image.shape[:2]
-                self.apply_recommended_parameters_to_gui(float(self.txt_r.text()), w, h)
+                self.apply_recommended_parameters_to_gui(float(self.txt_r.value_text()), w, h)
             if self.ui_level.currentData() == 'basic':
                 apply_basic_starter(self)
             self.apply_ui_level(recalculate=False)
@@ -1000,7 +1000,7 @@ class EclipseProcessorApp(QMainWindow):
     def _on_geometry_changed(self, *_):
         if self.full_raw_image is not None and not getattr(self,'_restoring_settings',False):
             try:
-                cx, cy, radius = (float(getattr(self,'txt_'+key).text()) for key in ('x','y','r'))
+                cx, cy, radius = (float(getattr(self,'txt_'+key).value_text()) for key in ('x','y','r'))
                 h, w = self.full_raw_image.shape[:2]
                 if radius > 0 and all(np.isfinite(v) for v in (cx,cy,radius)):
                     maximum = int(np.ceil(10*max(np.hypot(x-cx,y-cy) for x in (0,w-1) for y in (0,h-1))/radius))
@@ -1046,9 +1046,9 @@ class EclipseProcessorApp(QMainWindow):
         if self.raw_image is None or self.full_raw_image is None:
             return
         try:
-            cx_full = float(self.txt_x.text())
-            cy_full = float(self.txt_y.text())
-            r_full = float(self.txt_r.text())
+            cx_full = float(self.txt_x.value_text())
+            cy_full = float(self.txt_y.value_text())
+            r_full = float(self.txt_r.value_text())
             if not np.isfinite([cx_full,cy_full,r_full]).all() or r_full <= 0:
                 return
             h_full, w_full = self.full_raw_image.shape[:2]
@@ -1207,8 +1207,7 @@ class EclipseProcessorApp(QMainWindow):
         self._running_image = self.raw_image
         self._running_full_source = self.full_raw_image
         self._running_signature = parameter_signature(params)
-        self.is_processing = True
-        self.btn_export.setEnabled(False)
+        self._set_filter_busy(True)
         self.status_label.setText("Status: Processing Filters...")
         self.status_label.setStyleSheet("color: #e5a00d; font-weight: bold;")
         self.filter_worker.prepare_job()
@@ -1266,9 +1265,9 @@ class EclipseProcessorApp(QMainWindow):
             "achf_threshold": self.sl_achf_threshold.value(),
             "achf_threshold_mode": "relative",
             "achf_background": 100,
-            "sx": float(self.txt_x.text()),
-            "sy": float(self.txt_y.text()),
-            "sr": float(self.txt_r.text()),
+            "sx": float(self.txt_x.value_text()),
+            "sy": float(self.txt_y.value_text()),
+            "sr": float(self.txt_r.value_text()),
         }
         variants = collect_achf_variants(self)
         params['layer_display'] = composition_settings(self.collect_display_parameters())
@@ -1307,7 +1306,7 @@ class EclipseProcessorApp(QMainWindow):
             raw = self.original_source_rgb
             if raw is None:
                 raw = self.background.base['full'] if self.background.base else self.full_raw_image
-            candidate = InnerLimit(raw, self.limb.boundary(), float(self.txt_r.text()))
+            candidate = InnerLimit(raw, self.limb.boundary(), float(self.txt_r.value_text()))
             current = self.limb.protection
             if current is None or current.source is not raw or current.signature != candidate.signature:
                 self.limb.protection = candidate
@@ -1333,10 +1332,19 @@ class EclipseProcessorApp(QMainWindow):
             state="Idle — no processing running or queued"
         print(f"[{process}] {outcome}. {state}.",flush=True)
 
+    def _set_filter_busy(self, busy):
+        self.is_processing = busy
+        self.btn_export.setEnabled(not busy)
+        self._update_preview_spinner()
+
+    def _update_preview_spinner(self):
+        thread = self._presentation_thread
+        rendering = thread is not None and thread.args[0]['native']
+        self.image_label.set_filter_busy(self.is_processing or rendering)
+
     def on_processing_cancelled(self):
         """Keep the last accepted preview and start only the latest paused edit."""
-        self.is_processing = False
-        self.btn_export.setEnabled(True)
+        self._set_filter_busy(False)
         self._running_revision = None
         self._running_image = None
         self.status_label.setText('Status: Waiting for slider adjustments...' if self.auto_calculate
@@ -1346,8 +1354,7 @@ class EclipseProcessorApp(QMainWindow):
         self._log_processing_end("PIPELINE", "Cancelled")
 
     def on_processing_failed(self, message: str):
-        self.is_processing = False
-        self.btn_export.setEnabled(True)
+        self._set_filter_busy(False)
         self._running_revision = None
         self._running_image = None
         self.status_label.setText(f"Status: Processing failed — {message}")
@@ -1364,8 +1371,7 @@ class EclipseProcessorApp(QMainWindow):
                     and self._running_image is self.raw_image
                     and self._running_full_source is self.full_raw_image
                     and self._running_half_job == (self.image_label.zoom == .5)))
-        self.is_processing = False
-        self.btn_export.setEnabled(True)
+        self._set_filter_busy(False)
         self._running_revision = None
         self._running_image = None
         if current and not self.recalculation_timer.isActive():
@@ -1425,7 +1431,7 @@ class EclipseProcessorApp(QMainWindow):
         rec_fnrgf_ord = int(np.clip(r_full * 0.015 + 4, 6, 24))
         # Half-diagonal reaches the corners for a disk at the frame center.
         # Round upwards to the slider's 0.1 R_sun step to include corner pixels.
-        cx_full, cy_full = float(self.txt_x.text()), float(self.txt_y.text())
+        cx_full, cy_full = float(self.txt_x.value_text()), float(self.txt_y.value_text())
         rmax_slider = int(np.ceil(10 * max(np.hypot(x-cx_full, y-cy_full) for x in (0, w_full-1) for y in (0, h_full-1)) / r_full))
         self.sl_fnrgf_rmax.setMaximum(max(self.sl_fnrgf_rmax.minimum(), rmax_slider))
         rec_fnrgf_rmax = self.sl_fnrgf_rmax.maximum() / 10.0
@@ -1816,7 +1822,7 @@ class EclipseProcessorApp(QMainWindow):
                 if self.ui_level.currentData() == 'basic':
                     apply_basic_starter(self)
             if project is not None:
-                cx_full,cy_full,r_full=(float(getattr(self,"txt_"+key).text()) for key in ("x","y","r"))
+                cx_full,cy_full,r_full=(float(getattr(self,"txt_"+key).value_text()) for key in ("x","y","r"))
             if project is not None:
                 self.background.points=([tuple(p) for p in project.get('background_samples',[])] if project.get('background_samples') is not None else None)
             self.background.overlay()
@@ -2074,6 +2080,7 @@ class EclipseProcessorApp(QMainWindow):
         self._presentation_request = None
         self._presentation_thread = TaskThread(render_snapshot, job, parent=self)
         self._presentation_thread.finished.connect(self._on_presentation_finished)
+        self._update_preview_spinner()
         self._presentation_thread.start()
 
     def _on_presentation_finished(self):
@@ -2120,6 +2127,7 @@ class EclipseProcessorApp(QMainWindow):
         thread.args = ()
         thread.deleteLater()
         self._start_presentation()
+        self._update_preview_spinner()
         self._finish_close()
 
     def _install_display_pixels(self, display_img, native_pixels=None):

@@ -57,7 +57,7 @@ class BackgroundExtraction(QObject):
         layout.addWidget(w.sec_background)
 
     def geometry(self):
-        return tuple(float(getattr(self.w,'txt_'+key).text()) for key in ('x','y','r'))
+        return tuple(float(getattr(self.w,'txt_'+key).value_text()) for key in ('x','y','r'))
 
     def warmth_parameters(self):
         """Copy native sky sampling settings for preview/export worker snapshots."""

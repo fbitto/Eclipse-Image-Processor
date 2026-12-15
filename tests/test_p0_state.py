@@ -36,6 +36,22 @@ class ReliableStateTests(unittest.TestCase):
         self.w.is_processing=False
         close_window(self.w)
 
+    def test_geometry_display_rounds_without_changing_recipe(self):
+        from PySide6.QtTest import QTest
+        from PySide6.QtCore import Qt
+        w = self.w
+        fields = (w.txt_x, w.txt_y, w.txt_r)
+        values = ('2981.488', '1661.85', '273.638')
+        for field, value in zip(fields, values):
+            field.setText(value)
+        self.assertEqual([f.text() for f in fields], ['2981.49', '1661.85', '273.64'])
+        self.assertEqual(capture_settings(w)['geometry'], dict(zip('xyr', values)))
+        w.txt_x.selectAll()
+        QTest.keyClicks(w.txt_x, '12345.6789')
+        QTest.keyClick(w.txt_x, Qt.Key.Key_Return)
+        self.assertEqual(w.txt_x.text(), '12345.68')
+        self.assertEqual(w.collect_filter_parameters(w.raw_image.shape)['sx'], 12345.6789)
+
     def test_decimal_geometry_overlay_stepper_and_recipe(self):
         w=self.w
         self.assertEqual((w.image_label.circle_x,w.image_label.circle_y,w.image_label.circle_r),(24.25,16.5,5.75))
@@ -47,7 +63,8 @@ class ReliableStateTests(unittest.TestCase):
         row.itemAt(0).widget().click()
         self.assertEqual(float(field.text()),24.25)
         field.setText('10000.1234567');row.itemAt(2).widget().click()
-        self.assertAlmostEqual(float(field.text()),10001.1234567,places=9)
+        self.assertEqual(field.text(), '10001.12')
+        self.assertAlmostEqual(float(field.value_text()),10001.1234567,places=9)
         host.close()
         w.txt_x.setText('nan')
         self.assertEqual(w.image_label.circle_x,24.25)

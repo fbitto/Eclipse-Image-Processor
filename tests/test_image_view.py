@@ -44,6 +44,30 @@ class ImageViewTests(unittest.TestCase):
         v.clear()
         self.assertTrue(v.disk_overlay_visible)
 
+    def test_filter_spinner_animates_only_in_corner_and_clears(self):
+        v = self.view
+        original = v.grab().toImage()
+        v.set_filter_busy(True)
+        first = v.grab().toImage()
+        self.assertNotEqual(first, original)
+        self.assertTrue(QSignalSpy(v._spinner_timer.timeout).wait(500))
+        self.assertNotEqual(first, v.grab().toImage())
+        self.assertEqual(first.copy(0, 0, 100, 100), original.copy(0, 0, 100, 100))
+        v.set_filter_busy(False)
+        self.assertEqual(v.grab().toImage(), original)
+
+    def test_half_zoom_spinner_stays_fixed_when_panned_to_edge(self):
+        v = self.view
+        half = self.native[::2, ::2].copy()
+        v.set_images(self.preview, half, 600, 399)
+        v.set_zoom(.5)
+        v.set_filter_busy(True)
+        corner = v._spinner_rect()
+        v._pan(QPointF(-4000, -4000))
+        self.assertEqual(v._spinner_rect(), corner)
+        self.assertTrue(v.visible_image()[1].contains(corner))
+        v.set_filter_busy(False)
+
     def test_physical_zoom_and_visible_roi_at_each_device_scale(self):
         v=self.view
         for dpr in (1.,1.5,2.):
@@ -348,6 +372,23 @@ class NativeZoomTests(unittest.TestCase):
         w.on_processing_finished(w.filter_worker._process_pipeline(source,params));wait_for_gui(w)
         np.testing.assert_allclose(w.last_preview_presentation[-100:,-100:],before,atol=1e-6)
 
+
+    def test_full_preview_spinner_covers_filters_and_cached_render(self):
+        w = self.w
+        timer = w.image_label._spinner_timer
+        w.chk_verify_preview.setChecked(True)
+        w.dispatch_pipeline_request()
+        self.assertTrue(timer.isActive())
+        source, params = self.requests[-1]
+        w.on_processing_finished(w.filter_worker._process_pipeline(source, params))
+        self.assertFalse(w.is_processing)
+        self.assertTrue(timer.isActive())
+        wait_for_gui(w)
+        self.assertFalse(timer.isActive())
+        w.render_matrix_to_screen()
+        self.assertTrue(timer.isActive())
+        wait_for_gui(w)
+        self.assertFalse(timer.isActive())
 
     def test_manual_recipe_change_cannot_publish_old_native_result(self):
         w=self.w;w.set_preview_zoom(1)
