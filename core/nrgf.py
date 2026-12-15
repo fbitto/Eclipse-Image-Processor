@@ -409,7 +409,7 @@ def nrgf_normalize(image, cx, cy, radius, valid=None, *, bin_px=2., min_count=12
                    robust=True, smooth_bins=0., inner_radius=1., partial_annuli='observed', target_valid=None, diagnostics=None):
     """Return signed dimensionless NRGF on a 2D linear image; widths are target px.
 
-    Uses finite observed samples outside max(1, inner_radius) disk radii.
+    Uses finite observed samples outside inner_radius solar radii.
     Negative/zero sky-subtracted radiance is allowed. No missing data is filled.
     The numerical API retains observed-annulus statistics by default; GUI layers
     use AEL 1.4.1 shared-angle chaining to stabilize partial annuli.
@@ -436,13 +436,23 @@ def nrgf_normalize(image, cx, cy, radius, valid=None, *, bin_px=2., min_count=12
         mask &= np.asarray(valid, bool)
     y, x = np.ogrid[:a.shape[0], :a.shape[1]]
     r = np.hypot(x-cx, y-cy)
-    mask &= r > max(1., inner_radius)*radius
+    targets = None if target_valid is None else np.asarray(target_valid, bool) & np.isfinite(a)
+    if inner_radius > 0:
+        outside = r > inner_radius*radius
+        mask &= outside
+        if targets is not None:
+            targets &= outside
     check_cancelled()
     geometry = SimpleNamespace(shape=a.shape, center=lambda _: (cx, cy), radius_map=lambda: r)
     return _continuous_nrgf(a, mask, geometry, bin_px=bin_px, min_count=min_count,
                             robust=robust, smooth_bins=smooth_bins, partial_annuli=partial_annuli,
-                            targets=None if target_valid is None else np.asarray(target_valid,bool) & np.isfinite(a) & (r>max(1.,inner_radius)*radius),
+                            targets=targets,
                             diagnostics=diagnostics)
+
+
+def solar_cutoff(params):
+    """Optional solar cutoff in R. With a lunar boundary, default to its support alone."""
+    return float(params.get('nrgf_rad', 0 if params.get('limb') else 10)) / 10
 
 
 def nrgf_layer(image, params, valid=None, targets=None):
@@ -457,10 +467,10 @@ def nrgf_layer(image, params, valid=None, targets=None):
                        min_count=params.get('nrgf_min_count', 12),
                        robust=params.get('nrgf_robust', True),
                        smooth_bins=params.get('nrgf_smooth_bins', 0.),
-                       inner_radius=params.get('nrgf_rad', 10)/10., partial_annuli=mode,target_valid=targets,
+                       inner_radius=solar_cutoff(params), partial_annuli=mode,target_valid=targets,
                        diagnostics=diagnostics)
     good = np.isfinite(q)
-    info = dict(input='linear luminance', partial_annuli=mode, upstream_version='1.4.1',
+    info = dict(input='linear luminance', inner_radius=solar_cutoff(params), partial_annuli=mode, upstream_version='1.4.1',
                 upstream_commit='17029c9284748c087adcd0d40241f7e3faf8d778',
                 bin_px=params.get('nrgf_bin_px', 2.), target_scale=scale,
                 min_count=params.get('nrgf_min_count', 12), robust=params.get('nrgf_robust', True),

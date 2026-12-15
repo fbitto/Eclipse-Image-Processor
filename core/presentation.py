@@ -57,7 +57,9 @@ def psb_presentation_settings(source, valid=None, *, rgb=None, params=None, expo
     radius=float(params.get('sr', 0.))
     if radius > 0:
         yy,xx=np.ogrid[:sample.shape[0], :sample.shape[1]]
-        good &= np.hypot(xx*stride-params['sx'], yy*stride-params['sy']) > 1.2*radius
+        from .eclipse_geometry import limb_reference, limb_fraction
+        cx, cy, radius = limb_reference(params)
+        good &= limb_fraction(xx*stride-cx, yy*stride-cy, params) > 1.2
     values=sample[good]
     automatic_scale=float(np.percentile(values,99.5)) if values.size else 1.
     scale=automatic_scale * 2.**(-exposure_ev)

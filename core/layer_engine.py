@@ -175,7 +175,7 @@ class LayerEngine:
         from .presentation_edges import black_edge_alpha
         scale=params.get('nrgf_scale',1.)
         signature=parameter_signature(dict(valid=params.get('valid_mask'),scale=scale,
-                                            geometry={k:params.get(k) for k in ('sx','sy','sr')}))
+                                            geometry={k:params.get(k) for k in ('sx','sy','sr','limb')}))
         entries=self._entries(source)
         slot=('display_edge',None)
         with self._lock:
@@ -193,7 +193,7 @@ class LayerEngine:
 
     def layer(self, worker, source, params, name, variant=None, calculate=True):
         # A key contains only this filter's controls and shared spatial/support data.
-        shared=('sx','sy','sr','spatial_scale','valid_mask','statistics_mask')
+        shared=('sx','sy','sr','limb','inner_limit','spatial_scale','valid_mask','statistics_mask')
         controls={k:v for k,v in params.items() if
                   k in shared or k.startswith('statistics_') or
                   (k.startswith(name+'_') and not k.endswith(('_enabled','_opacity')))}
@@ -254,7 +254,7 @@ class LayerEngine:
         """One immutable float32 canvas and masks per source/support revision."""
         from .statistics_support import statistics_support
         controls = {k: v for k, v in params.items()
-                    if k in ('sx', 'sy', 'sr', 'valid_mask') or k.startswith('statistics_')}
+                    if k in ('sx', 'sy', 'sr', 'limb', 'inner_limit', 'valid_mask') or k.startswith('statistics_')}
         signature = parameter_signature(controls)
         entries = self._entries(source)
         slot = ('observations', None)
@@ -265,6 +265,14 @@ class LayerEngine:
         prepared, valid = observed_image(source, params.get('valid_mask'), dtype=np.float32)
         if params.get('valid_mask') is not None:
             valid = valid.copy()
+        if params.get('limb'):
+            from .eclipse_geometry import lunar_support
+            valid = lunar_support(valid, params)
+            if not valid.any():
+                raise ValueError('Lunar boundary excludes all observations')
+            prepared[~valid] = np.nan
+        if params.get('inner_limit'):
+            params['_inner_limit'].apply(prepared, valid)
         statistics = statistics_support(prepared, params, valid)
         if np.array_equal(statistics, valid):
             statistics = valid
@@ -321,13 +329,14 @@ class LayerEngine:
             from .ael_achf import ael_achf_layer
             values,mapping=ael_achf_layer(prepared,p['sx'],p['sy'],p['sr'],ael_support,
                 p.get('achf_ael_scale',1.),variant,p.get('achf_ael_parameters'),
-                statistics=statistics if separate_ael else None,revised=revised)
+                statistics=statistics if separate_ael else None,revised=revised,
+                shared_profile=p.get("_shared_iso_profile"))
         elif name == 'larson_sekanina':
             from .filters import larson_sekanina_residual
             values=larson_sekanina_residual(prepared,p['sx'],p['sy'],p['sr'],
                 p.get('larson_sekanina_radial',0.),p.get('larson_sekanina_angular',3.),valid & statistics,
                 nearby_delta=p.get('larson_sekanina_nearby_delta',0.),target_valid=valid,
-                input_mode=p.get('larson_sekanina_mode','linear'))
+                input_mode=p.get('larson_sekanina_mode','linear'), independent_limb=bool(p.get('limb')))
         else:
             filtered=apply_filter(worker,prepared,p,process_label='INDEPENDENT '+name.upper(),
                                   verbose=False, prepared_input=True)
@@ -437,6 +446,9 @@ class LayerEngine:
             mapping=dict(mapping,normalization_revision='EIP revised 2026-11-08',compatibility='original implementation remains available')
         from .presentation import quantize_u16
         result=dict(image=quantize_u16(image),alpha=quantize_u16(alpha),mode=mode,mapping=mapping)
+        protection = params.get('_inner_limit')
+        if protection is not None and source.shape == protection.source.shape[:2]:
+            mapping['inner_limit'] = protection.check(result)
         result['image'].setflags(write=False)
         result['alpha'].setflags(write=False)
         result["timings"]=dict(filter=filter_seconds,encoding=time.perf_counter()-encoding_start)
@@ -453,6 +465,23 @@ class LayerEngine:
                  if self.layer(worker,source,p,name,variant,calculate=False) is None]
         if not pending:
             return 0
+        # Both ISO requests in this batch have the same source, geometry and
+        # masks. Only the spline mode can differ. Never retain it across jobs.
+        iso = [p for name, variant, p in pending
+               if name == 'achf' and variant in ('ael_iso_01', 'ael_iso_04')]
+        if len(iso) == 2:
+            profiles = {}
+            lock = RLock()
+
+            def shared_profile(key, calculate):
+                with lock:
+                    check_cancelled()
+                    if key not in profiles:
+                        profiles[key] = calculate()
+                    return profiles[key]
+
+            for p in iso:
+                p['_shared_iso_profile'] = shared_profile
         # Longest first: the slowest layer never starts last behind short ones.
         pending.sort(key=lambda item: -COSTS.get(item[1] or item[0], 1))
         scratch = max(_scratch_bytes(name, source, p) for name, _, p in pending)

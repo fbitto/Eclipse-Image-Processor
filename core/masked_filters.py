@@ -78,11 +78,12 @@ class MaskedWorker:
     def run_tangential(self, a, *args, **kwargs):
         return np.where(self.targets, self.worker.run_tangential(a, *args, valid=self.valid,target_valid=self.targets, **kwargs), 0)
 
-    def run_achf(self, a, strength, kernel, boost, sx, sy, sr, intensity_threshold=10, background=10, spatial_scale=1.0, threshold_mode="absolute"):
+    def run_achf(self, a, strength, kernel, boost, sx, sy, sr, intensity_threshold=10, background=10, spatial_scale=1.0, threshold_mode="absolute", independent_limb=False):
         if strength == 0:
             return a.copy()
         yy, xx = np.ogrid[:a.shape[0], :a.shape[1]]
-        regions = ((xx-sx)**2+(yy-sy)**2 <= sr**2).astype(np.uint8)
+        regions = (np.zeros(a.shape, np.uint8) if independent_limb else
+                   ((xx-sx)**2+(yy-sy)**2 <= sr**2).astype(np.uint8))
         regions[~self.targets] = 2
         threshold=intensity_threshold/100.
         if threshold_mode == "absolute":threshold *= self.span(a)

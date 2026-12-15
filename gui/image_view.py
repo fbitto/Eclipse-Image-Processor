@@ -1,7 +1,7 @@
 """Fit/native image viewport; zoom and pan only repaint the visible source ROI."""
 import math
 from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QImage, QPainter, QPen
+from PySide6.QtGui import QColor, QImage, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import QApplication, QSizePolicy, QWidget
 
 
@@ -16,6 +16,7 @@ class ImageView(QWidget):
         self.zoom = None
         self.native_w = self.native_h = 0
         self.circle_x = self.circle_y = self.circle_r = None
+        self.limb_overlay = None
         self.disk_overlay_visible = True
         self._preview = self._native = None
         self._preview_pixels = self._native_pixels = None
@@ -39,6 +40,7 @@ class ImageView(QWidget):
         return QImage(pixels.data,w,h,pixels.strides[0],fmt)
 
     def clear(self):
+        self.limb_overlay = None
         self.disk_overlay_visible = True
         self._preview = self._native = None
         self._preview_pixels = self._native_pixels = None
@@ -136,6 +138,54 @@ class ImageView(QWidget):
                       visible.height()*image.height()/rect.height())
         return image,visible,source
 
+    def set_limb_overlay(self, controls):
+        contour = controls.contour
+        if not self.limb_overlay or self.limb_overlay['source'] is not contour:
+            points = QPolygonF()
+            if contour is not None:
+                for x, y in contour:
+                    points.append(QPointF(float(x), float(y)))
+            self.limb_overlay = dict(source=contour, points=points)
+        boundary = controls.boundary()
+        self.limb_overlay.update(visible={key for key, check in controls.overlays.items() if check.isChecked()},
+                                 reference=controls.model['reference'], axes=boundary['axes'],
+                                 mode=boundary['mode'])
+        self.update()
+
+    def _draw_geometry(self, painter, rect, sx, sy):
+        overlay = self.limb_overlay
+        visible = overlay['visible'] if overlay else {'Sun'}
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+
+        def pen(color):
+            line = QPen(QColor(color), 1.5)
+            line.setCosmetic(True)
+            painter.setPen(line)
+
+        if 'Sun' in visible:
+            center = QPointF(rect.x()+(self.circle_x+.5)*sx, rect.y()+(self.circle_y+.5)*sy)
+            pen('#ffcf42')
+            painter.drawEllipse(center, self.circle_r*sx, self.circle_r*sy)
+            painter.drawLine(center+QPointF(-6, 0), center+QPointF(6, 0))
+            painter.drawLine(center+QPointF(0, -6), center+QPointF(0, 6))
+        painter.translate(rect.x()+.5*sx, rect.y()+.5*sy)
+        painter.scale(sx, sy)
+        if 'Moon' in visible:
+            x, y, radius = overlay['reference']
+            pen('#408aff')
+            painter.drawEllipse(QPointF(x, y), radius, radius)
+        if 'Contour' in visible and not overlay['points'].isEmpty():
+            pen('#ffffff')
+            painter.drawPolygon(overlay['points'])
+        if 'Ellipse' in visible:
+            x, y, a, b, angle = overlay['axes']
+            pen('#27e5ee')
+            painter.translate(x, y)
+            painter.rotate(angle)
+            painter.drawEllipse(QPointF(), a, b)
+        painter.restore()
+
     def paintEvent(self,event):
         painter=QPainter(self)
         painter.fillRect(self.rect(),QColor('#1c1c1c'))
@@ -146,12 +196,7 @@ class ImageView(QWidget):
             if self.disk_overlay_visible and self.circle_r is not None:
                 rect=self.image_rect()
                 sx,sy=rect.width()/self.native_w,rect.height()/self.native_h
-                center=QPointF(rect.x()+(self.circle_x+.5)*sx,rect.y()+(self.circle_y+.5)*sy)
-                painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-                painter.setPen(QPen(QColor(255,50,50,220),2))
-                painter.drawEllipse(center,self.circle_r*sx,self.circle_r*sy)
-                painter.drawLine(center+QPointF(-6,0),center+QPointF(6,0))
-                painter.drawLine(center+QPointF(0,-6),center+QPointF(0,6))
+                self._draw_geometry(painter, rect, sx, sy)
             if self._background_edit and self.circle_x is not None:
                 rect=self.image_rect();sx=rect.width()/self.native_w;sy=rect.height()/self.native_h
                 center=QPointF(rect.x()+(self.circle_x+.5)*sx,rect.y()+(self.circle_y+.5)*sy)

@@ -54,37 +54,10 @@ class ProjectSettingsTests(unittest.TestCase):
         finally:
             close_window(w)
 
-    def test_legacy_v4_fixture_restores_and_resaves_without_changing_parameters(self):
-        from core.result_cache import parameter_signature
+    def test_reject_v4_before_loading_source(self):
         fixture = Path(__file__).parent / 'fixtures' / 'legacy_v4.json'
-        image = np.arange(64 * 96, dtype=np.float32).reshape(64, 96)
-        w = EclipseProcessorApp()
-        try:
-            with tempfile.TemporaryDirectory() as tmp:
-                source = Path(tmp) / 'synthetic.tif'
-                tifffile.imwrite(source, image)
-                _, saved = read_settings(fixture, source_override=source)
-                w.full_raw_image = w.raw_image = w.preview_image = image
-                restore_settings(w, saved)
-                params = w.collect_filter_parameters(image.shape)
-                self.assertEqual(w.ui_level.currentData(), 'expert')
-                self.assertEqual(w.combo_input_state.currentData(), 'linear')
-                self.assertEqual(w.combo_nrgf_partial_annuli.currentIndex(), 0)
-                self.assertEqual(params['normalization_mode'], 'compatible')
-                self.assertTrue(params['mgn_enabled'])
-                self.assertEqual(params['mgn_gam'], 37)
-                self.assertEqual(params['mgn_sigmas'][0], 1.75)
-                self.assertEqual(params['mgn_weights'][1], 0.)
-                self.assertFalse(w.chk_achf_adaptive.isChecked())
-                self.assertEqual(saved, json.loads(fixture.read_text())['settings'])
-                new = write_settings(Path(tmp)/'copy.tif', source, capture_settings(w), params, {})
-                w.sl_mgn_gam.setValue(20)
-                _, settings = read_settings(new)
-                restore_settings(w, settings)
-                self.assertEqual(parameter_signature(params),
-                                 parameter_signature(w.collect_filter_parameters(image.shape)))
-        finally:
-            close_window(w)
+        with self.assertRaisesRegex(ValueError, 'version'):
+            read_settings(fixture)
 
     def test_neutral_grade_restores_values_and_ignores_retired_controls(self):
         w = EclipseProcessorApp()
@@ -283,8 +256,8 @@ class ProjectSettingsTests(unittest.TestCase):
             path=write_settings(root/'output.tif',source,{}, {}, {})
             data=json.loads(path.read_text())
             self.assertEqual(data['version'],VERSION)
-            self.assertEqual(VERSION,4)
-            for version in (1,2,3,VERSION+1,None,True,'4',4.0):
+            self.assertEqual(VERSION,5)
+            for version in (1,2,3,4,VERSION+1,None,True,'4',4.0):
                 data['version']=version;path.write_text(json.dumps(data))
                 with self.subTest(version=version),self.assertRaisesRegex(ValueError,'version'):
                     read_settings(path)

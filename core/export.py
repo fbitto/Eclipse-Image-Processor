@@ -253,7 +253,7 @@ def export_images(source, parameters, display, file_path, original_path,
 
         stage('Writing JPEG')
         t0 = time.time()
-        Image.fromarray(jpeg_pixels).save(staged_paths[1],format='JPEG',quality=95,icc_profile=profile)
+        Image.fromarray(jpeg_pixels).save(staged_paths[1],format='JPEG',quality=95,subsampling=0,icc_profile=profile)
         print(f"[EXPORT: JPEG PREVIEW] Done in {time.time() - t0:.3f}s")
 
         if project_settings is not None:

@@ -24,7 +24,8 @@ This guide describes the active 0.7.2 implementation. See the [documentation ind
 | `core/prominences.py` | Independent exposure and editable red-limb mask from original loaded RGB |
 | `core/export.py`, `core/layer_package.py`, `core/psb_export.py` | Export orchestration, layer-package writing and PSB serialization |
 | `core/layer_export.py` | Quantization, blend/encoding helpers, JSX and package-entry alias |
-| `core/project_settings.py`, `gui/project_settings.py` | JSON envelope and v4 migration in core, widget validation and restoration in the GUI |
+| `core/eclipse_geometry.py`, `gui/limb_controls.py` | Verified CoronaHDR references, native contour and ellipse fitting, lunar support and independent solar coordinates |
+| `core/project_settings.py`, `gui/project_settings.py` | Version 5 JSON envelope, widget validation and restoration |
 | `core/cancellation.py`, `core/parallelism.py`, `core/memory.py` | Cooperative cancellation and bounded numerical concurrency |
 
 ## Data flow

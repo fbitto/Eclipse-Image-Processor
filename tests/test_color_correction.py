@@ -66,6 +66,18 @@ class ColorCorrectionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'balance mismatch'):
             verify_psb_package(out,self.package,color_correction=True)
 
+    def test_correction_masks_follow_offset_lunar_gap_and_manual_ellipse(self):
+        y, x = np.indices(self.shape)
+        gap = ((x-27)/6)**2 + ((y-24)/4)**2 <= 1
+        rgb = np.zeros_like(self.rgb)
+        rgb[18:31, 19:42] = 50000
+        for mode in ('contour', 'manual'):
+            geometry = dict(self.geometry, limb=dict(mode=mode, axes=[27, 24, 6, 4, 0]))
+            valid = ~gap if mode == 'contour' else np.ones_like(gap)
+            (corona, sky), _ = correction_masks(rgb, valid, geometry)
+            self.assertFalse(corona[gap].any() or sky[gap].any())
+            self.assertGreater(corona[24, 35], 0)  # inside the solar reference
+
     def test_masks_exclude_missing_and_disk_and_remain_soft(self):
         y,x=np.indices(self.shape);radius=np.hypot(x-32,y-24);disk=radius<=7
         field=np.clip(500+60000*np.exp(-(radius-7)/7),0,65535).astype(np.uint16)

@@ -29,7 +29,7 @@ def capture_settings(window):
         else:values[name]=dict(kind='combo',value=widget.currentIndex(),text=widget.currentText())
     sections={name:dict(active=widget.is_filter_active(),expanded=widget.is_expanded)
         for name,widget in vars(window).items() if isinstance(widget,CollapsibleSection)}
-    return dict(background_samples=([list(p) for p in window.background.points] if window.background.points is not None else None),controls=values,sections=sections,
+    return dict(limb=window.limb.snapshot(), background_samples=([list(p) for p in window.background.points] if window.background.points is not None else None),controls=values,sections=sections,
                 geometry={key:getattr(window,'txt_'+key).text() for key in ('x','y','r')},
                 auto_calculate=window.auto_calculate,ui_mode=window.ui_level.currentData())
 
@@ -133,7 +133,7 @@ def validate_settings(window,settings):
     settings = normalize_v4(settings, background_limits={
         name: getattr(window, name).maximum() for name in ('sl_background_radius', 'sl_background_grid')
     }, input_options={combo.itemData(i): (i, combo.itemText(i)) for i in range(combo.count())})
-    if not isinstance(settings,dict) or set(settings) != {'background_samples','controls','sections','geometry','auto_calculate','ui_mode'}:
+    if not isinstance(settings,dict) or set(settings) != {'limb','background_samples','controls','sections','geometry','auto_calculate','ui_mode'}:
         raise ValueError('Settings do not match the current format')
     if settings['ui_mode'] not in ('basic','standard','expert'):
         raise ValueError('Unknown interface level')
@@ -143,6 +143,8 @@ def validate_settings(window,settings):
         values={k:v for k,v in values.items() if k != 'sl_achf_background'}
     optional={'sl_dark_structure_amount','sl_dark_structure_layers','sl_dark_structure_iterations'} | set(filter_widgets(window)) | {'combo_normalization_mode','chk_statistics_separate_ael','btn_psb_preview','chk_prominences','sl_prominence_exposure','combo_background_degree','sl_prominence_saturation','sl_prominence_contrast','sl_prominence_edge_softness'}
     optional.update(('chk_neutral_grade', 'sl_corona_temperature', 'sl_sky_temperature', 'sl_sky_level'))
+    optional.update(('chk_rgb_alignment', 'chk_atmospheric_gradient', 'sl_gradient_strength', 'sl_gradient_angle'))
+    optional.update(f'sl_rgb_offsets.{i}' for i in range(4))
     if (not isinstance(values,dict) or set(values)-set(widgets) or
             set(widgets)-set(values)-optional):
         raise ValueError('Settings controls do not match this application version')
@@ -160,6 +162,16 @@ def validate_settings(window,settings):
             raise ValueError(f'Unknown selector value: {name}')
         if kind=='slider' and not -10**9<=value<=10**9:
             raise ValueError(f'Invalid slider value: {name}')
+    limb = settings['limb']
+    if (not isinstance(limb, dict) or set(limb) != {'mode', 'axes', 'coverage', 'model', 'protect'}
+            or limb['mode'] not in ('auto', 'manual', 'ellipse', 'circle', 'contour', 'conservative')
+            or (limb['model'] is None and (limb['coverage'] or limb['mode'] != 'auto'))):
+        raise ValueError('Invalid lunar boundary mode')
+    axes = limb.get('axes')
+    if (type(limb.get('protect')) is not bool or type(limb.get('coverage')) is not bool or not isinstance(axes, list) or len(axes) != 5
+            or any(type(v) not in (int, float) or not math.isfinite(v) or abs(v) > 1e6 for v in axes)
+            or min(axes[2:4]) < .001):
+        raise ValueError('Invalid lunar ellipse')
     geometry=settings.get('geometry',{})
     try:
         coords=[float(geometry[key]) for key in ('x','y','r')]
@@ -238,8 +250,10 @@ def _apply_settings(window,settings):
         window.sl_corona_temperature.setValue(0)
         window.sl_sky_temperature.setValue(0)
         window.sl_sky_level.setValue(100)
+        window.reset_corona_colour()
         window.background.points=([tuple(p) for p in settings['background_samples']] if settings.get('background_samples') is not None else None)
         window.background.dirty=window.background.base is not None
+        window.limb.restore(settings['limb'])
         for key,value in settings['geometry'].items():getattr(window,'txt_'+key).setText(value)
         # Selector callbacks establish slider ranges and variant-panel visibility.
         for name,record in values.items():

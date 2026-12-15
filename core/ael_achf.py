@@ -129,25 +129,34 @@ def radial_log_residual(luminance, valid, geometry, statistics=None, *, revised=
                     revised=revised,**chain,annuli=len(bins),fit_rms=float(np.sqrt(np.mean((med-fit(lr))**2))))
 
 
-def achf_isotropic(luminance, valid, geometry, *, sigmas=(1,2,4,8,16), outer_sigma=1.5, statistics=None, revised=False, edges='classic'):
+def achf_isotropic(luminance, valid, geometry, *, sigmas=(1,2,4,8,16), outer_sigma=1.5, statistics=None, revised=False, edges='classic', shared_profile=None):
     """Mean over the bands of (residual - normalised Gaussian).
 
-    Up to two classic means or one unbiased fit are in flight at a time and
-    are added in band order, so the result is the same, bit for bit, as one at
-    a time.
+    Up to two means run concurrently. Accumulate in band order to keep
+    the serial floating-point result.
     """
     check_cancelled()
-    residual, info=radial_log_residual(luminance,valid,geometry,statistics=statistics,revised=revised,edges=edges)
+    def profile():
+        return radial_log_residual(luminance, valid, geometry, statistics=statistics,
+                                   revised=revised, edges=edges)
+
+    residual, info = profile() if shared_profile is None else shared_profile((edges, revised), profile)
     gaussian_mean = normalized_gaussian_fit if edges == 'unbiased' else normalized_gaussian
     m=np.isfinite(residual)
     detail=np.zeros(residual.shape,np.float32)
-    in_flight=2 if edges == 'classic' and filter_cpu_budget()>=2 else 1
+    # Two independent moment/solve buffers fit the per-layer reservation
+    # only when the full-frame allowance covers the second tile as well.
+    sigmas = list(sigmas)
+    parallel = edges == 'classic' or (residual.size >= 2_000_000 and max(sigmas, default=0) <= 32)
+    in_flight = 2 if parallel and filter_cpu_budget() >= 2 else 1
     def smooth(s):
         check_cancelled()
         return gaussian_mean(residual,m,s,min_support=.01)
-    sigmas=list(sigmas)
-    for first in range(0,len(sigmas),in_flight):
-        group=sigmas[first:first+in_flight]
+    # Pair the two largest preset scales without changing the reduction order.
+    pending = sigmas
+    while pending:
+        count = 1 if edges == 'unbiased' and len(pending) % 2 else in_flight
+        group, pending = pending[:count], pending[count:]
         for mean in map_in_threads(smooth,group,workers=in_flight):
             detail += (residual-mean)/len(sigmas)
             del mean
@@ -245,7 +254,7 @@ AEL_PRESETS = {
 
 
 def ael_achf_layer(image, cx, cy, radius, valid=None, scale=1.,
-                   variant='ael_iso_04', parameters=None, statistics=None, revised=False):
+                   variant='ael_iso_04', parameters=None, statistics=None, revised=False, *, shared_profile=None):
     """AEL encoded Overlay layer; scales are native pixels times target/full scale."""
     a = np.asarray(image, dtype=np.float32)
     if a.ndim != 2 or not a.size:
@@ -294,7 +303,8 @@ def ael_achf_layer(image, cx, cy, radius, valid=None, scale=1.,
         target_sigmas=scale*sigmas
         resolved=np.ones(len(sigmas),bool) if scale >= 1 else target_sigmas >= .5
         detail, info = achf_isotropic(a, mask, geometry,
-                                     sigmas=tuple(target_sigmas[resolved]), outer_sigma=outer*scale,statistics=statistics,revised=profile_revised,edges=edges)
+                                     sigmas=tuple(target_sigmas[resolved]), outer_sigma=outer*scale,statistics=statistics,revised=profile_revised,edges=edges,
+                                     shared_profile=shared_profile)
         info['omitted_sigmas_px']=target_sigmas[~resolved].tolist()
         info.update(native_sigmas=sigmas.tolist(), native_outer_sigma=outer)
     if encoding=='bounded':

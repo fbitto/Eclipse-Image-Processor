@@ -2,6 +2,7 @@
 import numpy as np
 from scipy.ndimage import distance_transform_edt, maximum_filter
 from .cancellation import check_cancelled
+from .eclipse_geometry import limb_fraction, limb_reference
 
 
 def _smooth(value):
@@ -24,7 +25,7 @@ def prominence_settings(rgb, geometry, exposure_ev=-2., saturation=1., contrast=
     a = np.asarray(rgb)
     if a.ndim != 3 or a.shape[-1] != 3 or not a.size:
         raise ValueError('Prominences require the original RGB image')
-    cx, cy, radius = (float(geometry[k]) for k in ('sx', 'sy', 'sr'))
+    cx, cy, radius = limb_reference(geometry)
     if not np.isfinite([cx, cy, radius, exposure_ev]).all() or radius <= 0 or not -3 <= exposure_ev <= 5:
         raise ValueError('Prominences need finite geometry, positive radius and exposure from -3 to +5 EV')
     if not np.isfinite(saturation) or not 0 <= saturation <= 1:
@@ -36,7 +37,7 @@ def prominence_settings(rgb, geometry, exposure_ev=-2., saturation=1., contrast=
     stride = max(1, int(np.ceil(max(a.shape[:2])/2048)))
     sample = np.asarray(a[::stride, ::stride], dtype=np.float64)
     y, x = np.ogrid[:sample.shape[0], :sample.shape[1]]
-    r = np.hypot(x*stride-cx, y*stride-cy)/radius
+    r = limb_fraction(x*stride-cx, y*stride-cy, geometry)
     peak = np.max(sample, axis=-1)
     red = _red_excess(sample)
     good = np.isfinite(sample).all(axis=-1) & (peak > 0) & (r >= .9) & (r < 1.5)
@@ -63,7 +64,7 @@ def prominence_layer(rgb, geometry, settings):
     a = np.asarray(rgb)
     if a.ndim != 3 or a.shape[-1] != 3 or not a.size:
         raise ValueError('Prominences require the original RGB image')
-    cx, cy, radius = (float(geometry[k]) for k in ('sx', 'sy', 'sr'))
+    cx, cy, radius = limb_reference(geometry)
     reference, ev = float(settings['reference']), float(settings['exposure_ev'])
     if not np.isfinite([cx, cy, radius, reference, ev]).all() or min(radius, reference) <= 0 or not -3 <= ev <= 5:
         raise ValueError('Invalid prominence geometry, reference scale or exposure')
@@ -88,9 +89,9 @@ def prominence_layer(rgb, geometry, settings):
         red = _red_excess(block)
         fraction = np.divide(red, peak, out=np.zeros_like(peak), where=peak > 0)
         y = np.arange(first, first+len(block), dtype=float)[:, None]-cy
-        r = np.hypot(x, y)
+        r = limb_fraction(x, y, geometry)
         # shortcut: exclude beyond 1.5 lunar radii; widen only if real prominences require it.
-        coverage = 1.-_smooth((r/radius-1.3)/.2)
+        coverage = 1.-_smooth((r-1.3)/.2)
         coverage *= _smooth((fraction-.05)/.20)*_smooth((peak/reference-.005)/.025)*valid
         mask[first:first+len(block)] = np.rint(coverage*65535).astype(np.uint16)
         exposed = block/reference*2.**ev
@@ -106,6 +107,8 @@ def prominence_layer(rgb, geometry, settings):
             exposed *= factor[..., None]
         image[first:first+len(block)] = np.rint(np.clip(exposed, 0., 1.)*65535).astype(np.uint16)
     # Work only near the existing selection; no image blur or expansion of mask support.
+    if geometry.get('limb'):
+        radius = max(geometry['limb']['axes'][2:4])
     y0, y1 = max(0,int(np.floor(cy-1.5*radius))-1), min(a.shape[0],int(np.ceil(cy+1.5*radius))+2)
     x0, x1 = max(0,int(np.floor(cx-1.5*radius))-1), min(a.shape[1],int(np.ceil(cx+1.5*radius))+2)
     if y1 > y0 and x1 > x0:

@@ -31,6 +31,8 @@ def mask_revisions(params):
 def parameter_signature(parameters):
     digest = hashlib.sha256(b'pipeline-v3')
     for key, value in sorted(parameters.items()):
+        if key == '_inner_limit':
+            continue  # runtime object, identified by the public inner_limit signature
         digest.update(key.encode())
         if isinstance(value, np.ndarray):
             digest.update(str((value.shape, value.dtype.str)).encode())

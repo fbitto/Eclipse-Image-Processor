@@ -11,16 +11,19 @@ def statistics_support(image, parameters, valid=None):
         if np.shape(p['statistics_mask']) != a.shape:
             raise ValueError('Statistics mask must match image')
         support &= np.asarray(p['statistics_mask'], bool)
-    if p.get('statistics_exclude_lunar', False) or p.get('statistics_exclude_bright', False):
-        y, x = np.ogrid[:a.shape[0], :a.shape[1]]
-        r = np.hypot(x-p['sx'], y-p['sy'])
-        if p.get('statistics_exclude_lunar', False):
-            support &= r > p['sr']+p.get('statistics_guard_px', 0.)
-        if p.get('statistics_exclude_bright', False):
+    if p.get('statistics_exclude_lunar') or p.get('statistics_exclude_bright'):
+        from .eclipse_geometry import lunar_support, limb_reference, limb_fraction
+        guard = p.get('statistics_guard_px', 0.) if p.get('statistics_exclude_lunar') else 0.
+        exterior = lunar_support(observed, p, guard)
+        if p.get('statistics_exclude_lunar'):
+            support &= exterior
+        if p.get('statistics_exclude_bright'):
             percentile = p.get('statistics_bright_percentile', 99.5)
             if not 90 <= percentile <= 100:
                 raise ValueError('Bright-limb percentile must lie in [90, 100]')
-            annulus = observed & (r > p['sr']) & (r < p.get('statistics_limb_outer', 1.5)*p['sr'])
+            cx, cy, _ = limb_reference(p)
+            y, x = np.ogrid[:a.shape[0], :a.shape[1]]
+            annulus = exterior & support & (limb_fraction(x-cx, y-cy, p) < p.get('statistics_limb_outer', 1.5))
             if annulus.any():
                 limit = np.percentile(a[annulus], percentile)
                 support &= ~(annulus & (a > limit))

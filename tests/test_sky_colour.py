@@ -326,16 +326,52 @@ class ColourUIAcceptance(unittest.TestCase):
                 finally:
                     w._presentation_request=None
 
+    def test_alignment_and_gradient_are_independent_linear_grade_options(self):
+        w = self.w
+        w.full_source_rgb, _ = scene()
+        w.on_input_state_changed()
+        def grade():
+            return w.collect_display_parameters()['neutral_grade']
+        self.assertNotIn('rgb_offsets', grade())
+        self.assertNotIn('atmospheric_gradient', grade())
+        w.chk_rgb_alignment.setChecked(True)
+        w.sl_rgb_offsets[3].setValue(92)
+        w.original_source_rgb = w.full_source_rgb
+        w._on_neutral_grade_changed()
+        with patch.object(w.limb, 'model', {'fit': None}), patch.object(
+                w.limb, 'boundary', return_value={'axes': [180, 120, 400, 400, 0]}):
+            w.btn_estimate_rgb.click()
+            self.assertIn('unchanged', w.status_label.text())
+        snapshot = grade()
+        self.assertEqual(snapshot['rgb_offsets'], [0, 0, 0, .92])
+        w.chk_rgb_alignment.setChecked(False)
+        w.chk_atmospheric_gradient.setChecked(True)
+        w.sl_gradient_strength.setValue(60)
+        w.sl_gradient_angle.setValue(-25)
+        self.assertNotIn('rgb_offsets', grade())
+        self.assertEqual(grade()['atmospheric_gradient'], dict(strength=.6, angle=-25))
+        w.combo_input_state.setCurrentIndex(w.combo_input_state.findData('nonlinear'))
+        self.assertNotIn('atmospheric_gradient', grade())
+        self.assertFalse(w.chk_rgb_alignment.isEnabled())
+        w.reset_corona_colour()
+        self.assertEqual(snapshot['rgb_offsets'][3], .92)
+
     def test_direct_image_load_resets_new_controls(self):
         import tifffile
         w=self.w;rgb,_=scene()
         with tempfile.TemporaryDirectory() as tmp:
             source=Path(tmp)/'new.tif'
             tifffile.imwrite(source,rgb.astype(np.float32),photometric='rgb')
+            w.chk_rgb_alignment.setChecked(True)
+            w.sl_rgb_offsets[2].setValue(-30)
+            w.chk_atmospheric_gradient.setChecked(True)
             w.sl_corona_temperature.setValue(71);w.chk_neutral_grade.setChecked(False)
             with patch.object(w,'detect_lunar_limb',return_value=(180,120,12)):
                 w.open_file(str(source));wait_for_gui(w)
             self.assertEqual(w.sl_corona_temperature.value(),0)
+            self.assertFalse(w.chk_rgb_alignment.isChecked())
+            self.assertEqual(w.sl_rgb_offsets[2].value(), 0)
+            self.assertFalse(w.chk_atmospheric_gradient.isChecked())
             self.assertTrue(w.chk_neutral_grade.isChecked())
 
     def test_export_snapshot_copies_controls_without_starting_export(self):

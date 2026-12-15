@@ -95,6 +95,7 @@ def apply_ui_level(window, *, recalculate=True):
     from .project_settings import filter_widgets
     mode=window.ui_level.currentData()
     basic=mode=='basic';expert=mode=='expert'
+    window.limb.expert.setVisible(expert)
     update_dse_visibility(window)
     window.filter_settings_layout.parentWidget().parentWidget().setVisible(not basic)
     window.combo_normalization_mode.setVisible(not basic)

@@ -117,7 +117,7 @@ def strip_gaussian(values, sigma, truncate=4.0, mode='nearest', workers=None):
 
 
 def larson_sekanina_residual(image, cx, cy, radius, radial_increment=0.,
-                             angular_increment=3., valid=None, nearby_delta=0., target_valid=None, input_mode="linear"):
+                             angular_increment=3., valid=None, nearby_delta=0., target_valid=None, input_mode="linear", independent_limb=False):
     """Classic 2I-I(r-dr, theta-da)-I(r-dr, theta+da), in input units.
 
     2D samples use bilinear interpolation, dr in image pixels, da in degrees.
@@ -153,11 +153,13 @@ def larson_sekanina_residual(image, cx, cy, radius, radial_increment=0.,
     if radial_increment == 0 and angular_increment == 0:
         return result
     y, x = np.ogrid[:a.shape[0], :a.shape[1]]
-    support = observed & (np.hypot(x-cx, y-cy) > radius)
+    # With an explicit lunar mask the Sun is only the rotation centre.
+    outside = True if independent_limb else np.hypot(x-cx, y-cy) > radius
+    support = observed & outside
     targets=support
     if target_valid is not None:
         if np.shape(target_valid) != a.shape:raise ValueError('Larson-Sekanina target validity must match image')
-        targets=np.asarray(target_valid,bool) & available & (np.hypot(x-cx,y-cy)>radius)
+        targets=np.asarray(target_valid,bool) & available & outside
     signal = np.where(support, a, 0)
     weights = support.astype(float)
     half_width = min(nearby_delta, angular_increment, 180-angular_increment)
@@ -169,7 +171,7 @@ def larson_sekanina_residual(image, cx, cy, radius, radial_increment=0.,
         r = np.hypot(xx-cx, yy-cy)
         dx, dy = xx-cx, yy-cy
         shifted_r = r-radial_increment
-        usable = targets[first:stop].copy() & (shifted_r > radius)
+        usable = targets[first:stop].copy() & (shifted_r > (0 if independent_limb else radius))
         detail = 2*np.where(usable, a[first:stop], 0)
         factor = np.divide(shifted_r, r, out=np.zeros_like(r), where=r > 0)
         for angle in angles:
@@ -781,7 +783,7 @@ class NumericalFilters:
 
     def run_achf(
         self, img, strength, base_kernel_param, boost_param,
-        sun_x, sun_y, sun_r, intensity_threshold=10.0, background=10.0, spatial_scale=1.0, threshold_mode="absolute",
+        sun_x, sun_y, sun_r, intensity_threshold=10.0, background=10.0, spatial_scale=1.0, threshold_mode="absolute", independent_limb=False,
     ) -> np.ndarray:
         """Adaptive symmetric circular filter; UI threshold/background are percent.
 
@@ -792,7 +794,8 @@ class NumericalFilters:
             return img.copy()
         a = finite_image(img)
         yy, xx = np.ogrid[:a.shape[0], :a.shape[1]]
-        regions = ((xx-float(sun_x))**2 + (yy-float(sun_y))**2 <= float(sun_r)**2)
+        regions = (np.zeros(a.shape, bool) if independent_limb else
+                   ((xx-float(sun_x))**2 + (yy-float(sun_y))**2 <= float(sun_r)**2))
         threshold = float(intensity_threshold)/100.0
         if threshold_mode == "absolute":threshold *= float(np.ptp(a))
         filtered = adaptive_circular_highpass(

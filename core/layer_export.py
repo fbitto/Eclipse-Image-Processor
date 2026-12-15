@@ -197,14 +197,21 @@ def linear_detail_layer(values, valid, input_span, statistics=None):
 
 
 def branch_domain(shape, params, name):
-    yy, xx = np.ogrid[:shape[0], :shape[1]]
-    radius = np.hypot(xx - params['sx'], yy - params['sy'])
     sr = float(params['sr'])
     if not np.isfinite(sr) or sr <= 0:
         raise ValueError('Layer export needs a positive disk radius')
-    domain = radius > sr
     if name == 'nrgf':
-        domain &= radius > float(params.get('nrgf_rad', 10)) / 10 * sr
+        from .nrgf import solar_cutoff
+        cutoff = solar_cutoff(params)
+        if params.get('limb') and cutoff == 0:
+            return np.ones(shape, bool)
+    yy, xx = np.ogrid[:shape[0], :shape[1]]
+    radius = np.hypot(xx - params['sx'], yy - params['sy'])
+    # LayerEngine already intersected the selected lunar support. Only
+    # explicit solar-radius controls can further limit a new geometry layer.
+    domain = np.ones(shape, bool) if params.get('limb') else radius > sr
+    if name == 'nrgf':
+        domain &= radius > cutoff * sr
     if name in ('fnrgf', 'rhef'):
         domain &= radius >= float(params[name + '_rad']) / 10 * sr
     if name == 'tangential':

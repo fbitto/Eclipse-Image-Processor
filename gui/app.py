@@ -243,7 +243,7 @@ class EclipseProcessorApp(QMainWindow):
 
         self.btn_compare = QPushButton("View Original")
         self.btn_compare.setCheckable(True)
-        self.btn_compare.setToolTip('Compare the enhanced view with the working input. The comparison bypasses filters, dark structure enhancement, Neutral color grade and the separate prominence layer. It keeps background equalization, exposure and the selected presentation.')
+        self.btn_compare.setToolTip('Compare with the working input. This bypasses filters, dark structure enhancement, Neutral color grade including RGB alignment and gradient correction, and the prominence layer. Background equalization, exposure and presentation stay active. Toggle a single correction to isolate its effect.')
         self.btn_compare.toggled.connect(self.toggle_compare_mode)
         btn_row.addWidget(self.btn_compare)
 
@@ -303,7 +303,7 @@ class EclipseProcessorApp(QMainWindow):
         build_achf_cards(self)
         self._build_presentation_section(control_layout)
         input_label=QLabel('Input type')
-        input_label.setToolTip('Choose Linear for an unstretched image, or Non-linear for an image that already has a display stretch.')
+        input_label.setToolTip(self.combo_input_state.toolTip())
         self.preparation_layout.insertWidget(0,input_label)
         self.preparation_layout.insertWidget(1,self.combo_input_state)
         self.preparation_layout.insertWidget(2,self.lbl_input_linearity)
@@ -337,15 +337,15 @@ class EclipseProcessorApp(QMainWindow):
         self.sec_geo = CollapsibleSection("SOLAR DISK GEOMETRY", has_checkbox=False, is_expanded=True)
         coord_layout = QHBoxLayout()
         self.txt_x = create_stepper_input(
-            "Center X:", "0", coord_layout, "Horizontal position of the reference disk center in native image pixels, measured from the left edge.",
+            "Center X:", "0", coord_layout, "Solar center in native pixels from the left edge. Centers radial filters and atmospheric color sampling. RGB alignment uses the lunar boundary.",
             on_change_callback=self.dispatch_pipeline_request_if_auto
         )
         self.txt_y = create_stepper_input(
-            "Center Y:", "0", coord_layout, "Vertical position of the reference disk center in native image pixels, measured from the top edge.",
+            "Center Y:", "0", coord_layout, "Solar center in native pixels from the top edge. Centers radial filters and atmospheric color sampling. RGB alignment uses the lunar boundary.",
             on_change_callback=self.dispatch_pipeline_request_if_auto
         )
         self.txt_r = create_stepper_input(
-            "Radius R:", "300", coord_layout, "Reference disk radius in native image pixels. Sets radial filter distances and the disk overlay; it is not an independent measurement of the physical solar radius.",
+            "Radius R:", "300", coord_layout, "Solar reference radius in native pixels. Sets radial filter distances, the disk overlay and the atmospheric color sampling region. A stacked lunar gap can differ from the solar disk.",
             on_change_callback=self.dispatch_pipeline_request_if_auto
         )
         self.sec_geo.content_layout.addLayout(coord_layout)
@@ -362,24 +362,30 @@ class EclipseProcessorApp(QMainWindow):
             field.textChanged.connect(self._on_geometry_changed)
 
         self.btn_auto_moon = QPushButton("Auto-detect Lunar Disk")
-        self.btn_auto_moon.setToolTip('Estimate the lunar disk center and radius from the limb or a nearly circular missing-data region. If the estimate encloses a data gap, review the red circle before relying on its radius for filtering.')
+        self.btn_auto_moon.setToolTip('Re-estimate the reference disk and reset the lunar boundary to automatic. A missing-data gap is only an estimate of the solar disk.')
         self.btn_auto_moon.clicked.connect(self.auto_detect_moon_action)
         detection_row = QHBoxLayout()
         detection_row.addWidget(self.btn_auto_moon, 1)
         self.btn_disk_overlay = QPushButton('Disk overlay')
         self.btn_disk_overlay.setCheckable(True)
         self.btn_disk_overlay.setChecked(True)
-        self.btn_disk_overlay.setToolTip('Show the reference disk circle and center cross so you can check the geometry against the limb. This overlay is for the viewport.')
+        self.btn_disk_overlay.setToolTip('Show solar reference (yellow), lunar reference (blue), missing-data contour (white) and ellipse (cyan). Viewport only.')
         self.btn_disk_overlay.toggled.connect(self.image_label.set_disk_overlay_visible)
         detection_row.addWidget(self.btn_disk_overlay)
         self.sec_geo.content_layout.addLayout(detection_row)
+        from .limb_controls import LimbControls
+        self.limb = LimbControls()
+        self.limb.inspect.clicked.connect(self._inspect_inner_limit)
+        self.limb.overlays_changed.connect(self.trigger_circle_redraw)
+        self.limb.changed.connect(self._on_limb_changed)
+        self.sec_geo.content_layout.addWidget(self.limb)
         layout.addWidget(self.sec_geo)
 
     def _build_filter_statistics(self, layout: QVBoxLayout):
         """Build shared statistical support controls outside disk geometry."""
-        self.chk_statistics_lunar = QCheckBox('Exclude lunar disk from filter statistics')
+        self.chk_statistics_lunar = QCheckBox('Exclude lunar guard from statistics')
         self.chk_statistics_lunar.setChecked(True)
-        self.chk_statistics_lunar.setToolTip('Omit lunar and guard-band pixels when estimating filter models. A supported model can still produce output at observed pixels. AEL ACHF and guided WOW follow their original support rules unless Experimental AEL support separation is enabled.')
+        self.chk_statistics_lunar.setToolTip('The selected lunar boundary always limits the filter layers. Enable this to add a statistics-only guard. A supported model can still produce output at observed pixels. AEL ACHF and guided WOW follow their original support rules unless Experimental AEL support separation is enabled.')
         self.chk_statistics_separate_ael=QCheckBox('Experimental AEL support separation')
         self.chk_statistics_separate_ael.setToolTip('For AEL ACHF and guided WOW, use positive observed pixels for local filter responses and apply statistical exclusions to model fitting and display statistics. NAFE uses its own support rules. Basic enables this for newly opened images.')
         self.chk_statistics_separate_ael.toggled.connect(self.on_ael_support_changed)
@@ -389,8 +395,8 @@ class EclipseProcessorApp(QMainWindow):
         for checkbox in (self.chk_statistics_lunar, self.chk_statistics_bright):
             checkbox.toggled.connect(self.dispatch_pipeline_request_if_auto)
             layout.addWidget(checkbox)
-        self.sl_statistics_guard, _ = create_slider_float('Lunar guard (preview px)', 0, 640, 0, 10., layout,
-            tooltip='Widen the area skipped in filter statistics beyond the reference disk. Enter the width in preview pixels. Zero adds no extra margin.', on_release_callback=self.dispatch_pipeline_request_if_auto)
+        self.sl_statistics_guard, _ = create_slider_float('Lunar guard (native px)', 0, 640, 0, 10., layout,
+            tooltip='Widen the area skipped in filter statistics beyond the lunar boundary. Enter the width in native pixels. Zero adds no extra margin.', on_release_callback=self.dispatch_pipeline_request_if_auto)
         self.sl_statistics_percentile, _ = create_slider_float('Bright-limb percentile', 900, 1000, 995, 10., layout,
             tooltip='Exclude samples brighter than this percentile within the limb ring. Lower values omit more bright samples. At 100, none are omitted.', on_release_callback=self.dispatch_pipeline_request_if_auto)
         self.sl_statistics_outer, _ = create_slider_float('Limb annulus outer radius', 11, 30, 15, 10., layout,
@@ -410,8 +416,8 @@ class EclipseProcessorApp(QMainWindow):
         radial_group = create_filter_group("RADIAL ENHANCEMENT", layout)
         self.sec_nrgf = CollapsibleSection("NRGF", has_checkbox=True, is_expanded=False, is_active=False)
         self.sl_nrgf_rad, _ = create_slider_float(
-            'Inner radius (R)', 10, 25, 10, 10., self.sec_nrgf.content_layout,
-            tooltip='Set the inner boundary in reference disk radii. NRGF leaves pixels at or inside this radius transparent. Outside it, only supported rings contribute.',
+            'Inner radius (R)', 0, 25, 0, 10., self.sec_nrgf.content_layout,
+            tooltip='Zero follows the selected lunar boundary. Positive values add a solar cutoff in reference radii. Only supported rings contribute.',
             on_release_callback=lambda: self.on_filter_slider_released(self.sec_nrgf))
         self.sl_nrgf_bin_px, _ = create_slider_float(
             'Ring width (native px)', 5, 320, 20, 10., self.sec_nrgf.content_layout,
@@ -652,7 +658,7 @@ class EclipseProcessorApp(QMainWindow):
 
     def _build_color_grade_controls(self):
         self.chk_neutral_grade = QCheckBox('Neutral color grade')
-        self.chk_neutral_grade.setToolTip('Set separate neutral color references from sampled sky and the inner corona. On by default for RGB. Sky samples come from Background Gradient, even when equalization is off. Review the samples there if the grade is unavailable or the sky color looks wrong.')
+        self.chk_neutral_grade.setToolTip('Balance sky and inner corona separately. Check Background Gradient samples even when equalization is off. For linear RGB, enable this grade to adjust channel alignment and directional color casts in preview and export.')
         self.appearance_layout.addWidget(self.chk_neutral_grade)
         self.sl_corona_temperature, _ = create_slider('Corona temperature', -100, 100, 0,
             self.appearance_layout, tooltip='Shift the corona toward cooler colors with negative values or warmer colors with positive values. Zero uses the neutral reference from the inner corona.')
@@ -660,6 +666,31 @@ class EclipseProcessorApp(QMainWindow):
             self.appearance_layout, tooltip='Shift the sky toward blue with negative values or sunset gold with positive values. Zero uses the neutral sky estimate from Background Gradient samples.')
         self.sl_sky_level, _ = create_slider('Sky level (%)', 60, 140, 100,
             self.appearance_layout, tooltip='Adjust the estimated sky contribution. Below 100% darkens it, above 100% brightens it, and 100% keeps the fitted sky brightness.')
+        self.chk_rgb_alignment = QCheckBox('RGB channel alignment')
+        self.chk_rgb_alignment.setToolTip('Reduce colored fringes near the Moon by shifting red and blue relative to green. Requires linear RGB. The shifts apply only to the color grade. Missing pixels and the separate original prominence layer stay in place. Check at 100% zoom.')
+        self.appearance_layout.addWidget(self.chk_rgb_alignment)
+        self.btn_estimate_rgb = QPushButton('Estimate from image')
+        self.btn_estimate_rgb.setToolTip('Replace all four offsets using detail 7–25 native pixels outside the selected lunar ellipse or circle. EIP skips missing patches. Weak detail, inconsistent fits or shifts over 2 px leave your values unchanged. Click again after changing the boundary.')
+        self.btn_estimate_rgb.clicked.connect(self._estimate_rgb)
+        self.appearance_layout.addWidget(self.btn_estimate_rgb)
+        self.sl_rgb_offsets = []
+        for channel in ('Red', 'Blue'):
+            for axis, positive, negative in (('X', 'right', 'left'), ('Y', 'down', 'up')):
+                slider, _ = create_slider(f'{channel} {axis} (px)', -500, 500, 0,
+                    self.appearance_layout, divisor=100,
+                    tooltip=f'Shift {channel.lower()} relative to green. Positive moves {positive}, negative moves {negative}. Enter -5 to +5 native pixels in 0.01 px steps. For a quarter pixel {positive}, enter 0.25.')
+                self.sl_rgb_offsets.append(slider)
+        self.chk_atmospheric_gradient = QCheckBox('Atmospheric color gradient')
+        self.chk_atmospheric_gradient.setToolTip('Reduce a broad color cast, such as a blue upper corona and yellow lower corona. EIP measures linear RGB above the fitted sky at 1.15–1.65 solar radii. Natural color differences can also fade. Compare with this option off.')
+        self.appearance_layout.addWidget(self.chk_atmospheric_gradient)
+        self.sl_gradient_strength, _ = create_slider('Strength (%)', 0, 100, 100,
+            self.appearance_layout, tooltip='Start low and increase until the color cast weakens. At 0% the correction is off. At 100% EIP applies the maximum correction it estimated. The effect fades from 2 to 3 solar radii.')
+        self.sl_gradient_angle, _ = create_slider('Axis (°)', -90, 90, 0,
+            self.appearance_layout, tooltip='Choose the direction in which color changes. Use 0° for top to bottom and ±90° for left to right. Positive angles tilt the lower end right, negative angles left. EIP estimates which end is bluer.')
+        for toggle in (self.chk_rgb_alignment, self.chk_atmospheric_gradient):
+            toggle.toggled.connect(self._on_neutral_grade_changed)
+        for slider in (*self.sl_rgb_offsets, self.sl_gradient_strength, self.sl_gradient_angle):
+            slider.valueChanged.connect(lambda _: self.presentation_timer.start(100))
         self.chk_neutral_grade.setEnabled(False)
         self.chk_neutral_grade.setChecked(True)
         for slider in (self.sl_corona_temperature, self.sl_sky_temperature, self.sl_sky_level):
@@ -693,7 +724,7 @@ class EclipseProcessorApp(QMainWindow):
         self.sl_dark_structure_amount.valueChanged.connect(lambda _: update_dse_visibility(self))
         self.chk_prominences = QCheckBox('Original prominences and chromosphere')
         self.chk_prominences.setEnabled(False)
-        self.chk_prominences.setToolTip('Show a separate prominence layer from the original RGB using an automatic red-excess mask. Adjust its exposure and saturation here. Export saves a prominence TIFF and mask, and layered exports include the masked layer.')
+        self.chk_prominences.setToolTip('Restore prominences and chromosphere from the original RGB using a red-excess mask. RGB alignment and atmospheric color correction leave this layer unchanged. Adjust its exposure and saturation separately. Layered exports include the masked layer.')
         psb_group.addWidget(self.chk_prominences)
         self.sl_prominence_exposure, _ = create_slider(
             'Prominences (EV)', -300, 500, 0, psb_group, divisor=100,
@@ -800,7 +831,7 @@ class EclipseProcessorApp(QMainWindow):
         self.combo_input_state.addItem('Linear','linear')
         self.combo_input_state.addItem('Non-linear (stretched)','nonlinear')
         self.combo_input_state.setCurrentIndex(self.combo_input_state.findData("linear"))
-        self.combo_input_state.setToolTip('Choose Linear for unstretched data or Non-linear for data already stretched for display. The app starts in Linear and uses this declaration to decide whether background equalization is available.')
+        self.combo_input_state.setToolTip('Choose Linear for unstretched data or Non-linear for a display stretch. Linear enables background equalization and emission protection. RGB alignment and atmospheric color correction also require linear RGB. This choice leaves source pixels unchanged.')
         self.combo_input_state.currentIndexChanged.connect(self.on_input_state_changed)
         self.btn_export = QPushButton("Export Final Image")
         self.btn_export.setToolTip('Save a full-resolution 16-bit RGB TIFF, a JPEG preview and a settings JSON. Export also saves the float32 working image and validity mask in a companion folder. Enable editable Photoshop layers for a PSB or TIFF layer folder. Exposure applies regardless of the viewport mode.')
@@ -825,8 +856,38 @@ class EclipseProcessorApp(QMainWindow):
         self.status_log_window.raise_()
         self.status_log_window.activateWindow()
 
+    def reset_corona_colour(self):
+        self.chk_rgb_alignment.setChecked(False)
+        self.chk_atmospheric_gradient.setChecked(False)
+        for slider in (*self.sl_rgb_offsets, self.sl_gradient_strength, self.sl_gradient_angle):
+            slider.setValue(slider.property('reset_value'))
+
+    def _estimate_rgb(self):
+        from core.corona_colour import estimate_offsets
+        if self.original_source_rgb is None or not self.limb.model:
+            self.status_label.setText('RGB estimate needs a loaded image and lunar geometry')
+            return
+        try:
+            offsets = estimate_offsets(self.original_source_rgb, self.limb.boundary()['axes'])
+        except ValueError as exc:
+            self.status_label.setText(f'RGB offsets unchanged. {exc}')
+            return
+        for slider, shift in zip(self.sl_rgb_offsets, offsets):
+            slider.setValue(round(100*shift))
+        self.status_label.setText('Estimated RGB offsets. Inspect the limb at native scale.')
+
     def _on_neutral_grade_changed(self, *_):
         active = self.chk_neutral_grade.isChecked()
+        enabled = (self.full_source_rgb is not None and self.combo_input_state.currentData() == 'linear')
+        self.btn_estimate_rgb.setVisible(active and self.chk_rgb_alignment.isChecked())
+        self.btn_estimate_rgb.setEnabled(enabled and self.original_source_rgb is not None)
+        for toggle, sliders in ((self.chk_rgb_alignment, self.sl_rgb_offsets),
+                                (self.chk_atmospheric_gradient, (self.sl_gradient_strength, self.sl_gradient_angle))):
+            toggle.setVisible(active)
+            toggle.setEnabled(enabled)
+            for slider in sliders:
+                slider.parameter_row.setVisible(active and toggle.isChecked())
+                slider.parameter_row.setEnabled(enabled)
         for slider in (self.sl_corona_temperature, self.sl_sky_temperature, self.sl_sky_level):
             slider.parameter_row.setVisible(active)
             slider.setEnabled(self.full_source_rgb is not None)
@@ -836,6 +897,9 @@ class EclipseProcessorApp(QMainWindow):
     def on_input_state_changed(self, *_):
         warning = getattr(self, '_input_linearity_warning', '')
         state = self.combo_input_state.currentData()
+        self.limb.protect.setEnabled(state == 'linear')
+        if state != 'linear':
+            self.limb.protect.setChecked(False)
         self.lbl_input_linearity.setText(
             'Linear input (user declaration).' if state == 'linear' else 'Non-linear (stretched) input.')
         self.lbl_input_linearity.setToolTip(warning or self.combo_input_state.toolTip())
@@ -916,6 +980,13 @@ class EclipseProcessorApp(QMainWindow):
         if self.chk_neutral_grade.isChecked() and self.full_source_rgb is not None:
             settings['neutral_grade'] = dict(corona_temperature=self.sl_corona_temperature.value()/100,
                 sky_temperature=self.sl_sky_temperature.value()/100, sky_level=self.sl_sky_level.value()/100)
+            if self.combo_input_state.currentData() == 'linear':
+                grade = settings['neutral_grade']
+                if self.chk_rgb_alignment.isChecked():
+                    grade['rgb_offsets'] = [slider.value()/100 for slider in self.sl_rgb_offsets]
+                if self.chk_atmospheric_gradient.isChecked():
+                    grade['atmospheric_gradient'] = dict(strength=self.sl_gradient_strength.value()/100,
+                                                         angle=self.sl_gradient_angle.value())
         if self._display_reference_source is self.full_raw_image and self._display_bounds is not None:
             settings['normalization_range']=list(self._display_bounds)
         return settings
@@ -946,6 +1017,24 @@ class EclipseProcessorApp(QMainWindow):
         if self.background.base is not None and self.chk_background.isChecked() and not getattr(self,'_restoring_settings',False):
             self.background.points=None;self.background.dirty=True
         self.background.overlay()
+        self._on_limb_changed()
+
+    def _inspect_inner_limit(self):
+        from core.inner_limit import diagnostics
+        try:
+            params = self.collect_filter_parameters(self.full_raw_image.shape)
+            protection = params.get('_inner_limit')
+            if protection is None or protection.zones is None:
+                QMessageBox.information(self, 'Inner limit', 'Calculate a corona layer on linear input first.')
+                return
+            worker = self.filter_worker
+            report = diagnostics(engine_for(worker), worker, self.full_raw_image, params)
+            self.limb.show_map(protection, report)
+        except ValueError as error:
+            QMessageBox.warning(self, 'Inner limit', str(error))
+
+    def _on_limb_changed(self):
+        """Lunar edits leave the solar sky-sample grid and radial limits intact."""
         self._colour_cache = self._preview_colour_cache = None
         self._colour_revision += 1
         # Wait for geometry edits to settle before preparing native RGB colour.
@@ -963,6 +1052,10 @@ class EclipseProcessorApp(QMainWindow):
             if not np.isfinite([cx_full,cy_full,r_full]).all() or r_full <= 0:
                 return
             h_full, w_full = self.full_raw_image.shape[:2]
+            if self.limb.model:
+                self.image_label.set_limb_overlay(self.limb)
+            else:
+                self.image_label.limb_overlay = None
             self.image_label.set_circle_parameters(cx_full, cy_full, r_full, native_w=w_full, native_h=h_full)
         except ValueError:
             pass
@@ -1208,6 +1301,17 @@ class EclipseProcessorApp(QMainWindow):
                     raise ValueError('Half-resolution image is not ready')
                 data = self._half_source[1]
             params["valid_mask"] = np.isfinite(data)
+        self.limb.add_parameters(params, target_shape)
+        if self.limb.model and self.limb.protect.isChecked() and self.combo_input_state.currentData() == 'linear':
+            from core.inner_limit import InnerLimit
+            raw = self.original_source_rgb
+            if raw is None:
+                raw = self.background.base['full'] if self.background.base else self.full_raw_image
+            candidate = InnerLimit(raw, self.limb.boundary(), float(self.txt_r.text()))
+            current = self.limb.protection
+            if current is None or current.source is not raw or current.signature != candidate.signature:
+                self.limb.protection = candidate
+            params.update(inner_limit=candidate.signature, _inner_limit=self.limb.protection)
         return params
 
     def _dispatch_pending_preview(self):
@@ -1362,7 +1466,11 @@ class EclipseProcessorApp(QMainWindow):
         self.status_label.setText('Status: Detecting lunar disk...')
         self.control_sidebar.setEnabled(False)
         self.zoom_toolbar.setEnabled(False)
-        self._geometry_thread = TaskThread(self.detect_lunar_limb, self.full_raw_image, parent=self)
+        detect = self.detect_lunar_limb
+        def redetect(image):
+            from core.eclipse_geometry import fit_gap
+            return detect(image), fit_gap(image)
+        self._geometry_thread = TaskThread(redetect, self.full_raw_image, parent=self)
         self._geometry_thread.finished.connect(self._on_geometry_detected)
         self._geometry_thread.start()
 
@@ -1375,9 +1483,17 @@ class EclipseProcessorApp(QMainWindow):
             if thread.error is not None:
                 self.status_label.setText(f'Status: Lunar detection failed — {thread.error}')
             else:
-                cx, cy, radius = thread.result
-                for key,value in zip(('x','y','r'),(cx,cy,radius)):
-                    getattr(self,'txt_'+key).setText(str(value))
+                (cx, cy, radius), (fit, contour) = thread.result
+                initial = self.limb.model is None
+                model = self.limb.model or dict(shape=list(self.full_raw_image.shape), metadata={},
+                                                solar_reference=[cx, cy, radius], header={})
+                model = dict(model, fit=fit, reference=model['metadata'].get('moon', [cx, cy, radius]))
+                self.limb.install(model, contour, self.limb.coverage.get(tuple(model['shape'])))
+                self.trigger_circle_redraw()
+                self._on_limb_changed()
+                if initial:
+                    for key,value in zip(('x','y','r'),(cx,cy,radius)):
+                        getattr(self,'txt_'+key).setText(str(value))
                 self.status_label.setText(f'Status: Moon detected (Full-res X:{cx}, Y:{cy}, R:{radius})')
         thread.deleteLater()
         self._finish_close()
@@ -1627,7 +1743,10 @@ class EclipseProcessorApp(QMainWindow):
             first_image = self.full_raw_image is None
             lower_path = file_path.lower()
             # Reject incompatible recipes before replacing the current source.
+            model = loaded['model']
             if project is not None:
+                from core.eclipse_geometry import restored_model
+                model = restored_model(project['limb'], model)
                 restore_settings(self, project, source_shape=loaded['full'].shape)
             self.background.reset_source(loaded,project)
             self._has_layer_result = False
@@ -1662,6 +1781,7 @@ class EclipseProcessorApp(QMainWindow):
                 self.sl_corona_temperature.setValue(0)
                 self.sl_sky_temperature.setValue(0)
                 self.sl_sky_level.setValue(100)
+                self.reset_corona_colour()
                 with QSignalBlocker(self.sl_prominence_saturation):
                     self.sl_prominence_saturation.setValue(65)
             self.combo_input_state.setVisible(True)
@@ -1679,15 +1799,17 @@ class EclipseProcessorApp(QMainWindow):
             self.lbl_scale_info.setText(f"Scale: {scale_ratio:.1f}x (100% = {w_full}×{h_full}px)")
 
             cx_full, cy_full, r_full = loaded['circle']
+            self.limb.install(model, loaded['contour'], loaded['coverage'],
+                              project['limb'] if project else None)
 
             for key,value in zip(('x','y','r'),(cx_full,cy_full,r_full)):
                 with QSignalBlocker(getattr(self,'txt_'+key)):
-                    getattr(self,'txt_'+key).setText(project['geometry'][key] if project is not None else str(value))
+                    getattr(self,'txt_'+key).setText(project['geometry'][key] if project is not None else f'{value:.3f}'.rstrip('0').rstrip('.'))
 
             self.on_input_state_changed()
+            self.trigger_circle_redraw()
             if project is None:
                 self._on_geometry_changed()
-                self.trigger_circle_redraw()
             if project is None and first_image:
                 reset_filter_defaults(self, ael=True)
                 self.apply_recommended_parameters_to_gui(r_full, w_full, h_full)

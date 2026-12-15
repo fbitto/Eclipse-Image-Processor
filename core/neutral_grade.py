@@ -25,6 +25,24 @@ def _tint(rgb, gain):
     return shifted * scale[..., None]
 
 
+def _limit_highlights(block, sky_delta, corona_delta):
+    """Compress only out-of-gamut highlights toward grey at the intended luminance.
+
+    The sky is composited first. Store the residual in the corona layer so that
+    clipping an individual channel cannot darken an aligned red prominence.
+    """
+    target = block + sky_delta + corona_delta
+    peak = np.maximum.reduce(target, axis=-1)
+    bright = peak > 1
+    if not bright.any():
+        return
+    values = target[bright]
+    grey = np.clip(values @ _LUMA, 0, 1)
+    saturation = (1-grey)/(peak[bright]-grey)
+    bounded = grey[:, None] + saturation[:, None]*(values-grey[:, None])
+    corona_delta[bright] = bounded - np.clip(block[bright]+sky_delta[bright], 0, 1)
+
+
 def grade_layers(rgb, guide_rgb, grade, background, *, native_shape=None, valid=None):
     """Return two signed RGB16 deltas and their shared uint16 observed mask.
 
@@ -51,6 +69,9 @@ def grade_layers(rgb, guide_rgb, grade, background, *, native_shape=None, valid=
     h, w = a.shape[:2]
     nh, nw = native_shape if native_shape is not None else (h, w)
     sx, sy = w / nw, h / nh
+    if 'rgb_offsets' in grade:
+        from .corona_colour import align_channels
+        align_channels(a, grade['rgb_offsets'], sx, sy)
     native_geometry = background['geometry']
     exclusion = background['radius']
     grid = background['grid']
@@ -80,10 +101,14 @@ def grade_layers(rgb, guide_rgb, grade, background, *, native_shape=None, valid=
     xx = np.arange(w, dtype=np.float32)
     x_term = coefficients[0] + (2*(xx+.5)/w-1)[:, None] * coefficients[1]
 
-    def sky_rows(first, last):
+    def sky_rows(first, last, columns=slice(None)):
         y = np.arange(first, last, dtype=np.float32)
-        plane = x_term[None, :, :] + (2*(y+.5)/h-1)[:, None, None] * coefficients[2]
-        return np.minimum(np.maximum(plane, 0.), np.maximum(a[first:last], 0.))
+        plane = x_term[None, columns, :] + (2*(y+.5)/h-1)[:, None, None] * coefficients[2]
+        return np.minimum(np.maximum(plane, 0.), np.maximum(a[first:last, columns], 0.))
+
+    if 'atmospheric_gradient' in grade:
+        from .corona_colour import balance_corona
+        balance_corona(a, sky_rows, cx, cy, radius, grade['atmospheric_gradient'])
 
     first = max(0, int(np.floor(cy - 1.6*radius)))
     last = min(h, int(np.ceil(cy + 1.6*radius)) + 1)
@@ -96,6 +121,7 @@ def grade_layers(rgb, guide_rgb, grade, background, *, native_shape=None, valid=
     reference = np.median((a[first:last]-sky_rows(first,last))[ring], axis=0)
     corona_gain = _gain(reference, corona_temperature)
 
+    corrected = any(grade.get('rgb_offsets', ())) or grade.get('atmospheric_gradient', {}).get('strength', 0)
     sky_layer = np.empty(a.shape, np.uint16)
     corona_layer = np.empty_like(sky_layer)
     alpha = np.empty((h, w), np.uint16)
@@ -110,8 +136,11 @@ def grade_layers(rgb, guide_rgb, grade, background, *, native_shape=None, valid=
                                  out=np.zeros_like(source_luma), where=source_luma > 0)
         sky_delta = (_tint(sky, sky_gain)*sky_level)*factor[...,None] - block*sky_fraction[...,None]
         corona_delta = _tint(corona, corona_gain)*factor[...,None] - block*(1-sky_fraction[...,None])
-        r2 = (xx[None,:]-cx)**2 + (np.arange(first,last,dtype=np.float32)[:,None]-cy)**2
-        mask = observed[first:last] & (source_luma > 0) & (r2 > radius**2)
+        if corrected:
+            _limit_highlights(block, sky_delta, corona_delta)
+        # Solar annuli estimate the reference colour only. Grade all observed
+        # light, including pixels recovered inside the solar reference circle.
+        mask = observed[first:last] & (source_luma > 0)
         sky_layer[first:last] = quantize_u16(.5 + .5*np.where(mask[...,None], sky_delta, 0.))
         corona_layer[first:last] = quantize_u16(.5 + .5*np.where(mask[...,None], corona_delta, 0.))
         alpha[first:last] = mask.astype(np.uint16)*65535

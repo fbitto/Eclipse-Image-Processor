@@ -19,7 +19,7 @@ class BackgroundExtraction(QObject):
         w=self.w
         w.sec_background=CollapsibleSection('BACKGROUND GRADIENT',has_checkbox=False,is_expanded=False)
         panel=w.sec_background.content_layout
-        w.sec_background.toggle_btn.setToolTip('Expand to set sky samples for Neutral color grade and fit a background gradient for linear images.')
+        w.sec_background.toggle_btn.setToolTip('Choose sky samples for Neutral color grade and atmospheric color correction, even when background equalization is off. Enable equalization to correct uneven sky brightness in linear images.')
         w.chk_background=QCheckBox('Equalize background gradient')
         w.chk_background.setToolTip('For linear input, fit and remove spatial sky variation from each available channel before filtering. The correction preserves the mean fitted sky level. Check the samples for faint corona first.')
         panel.addWidget(w.chk_background)

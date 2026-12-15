@@ -1,4 +1,5 @@
 """Background I/O and display computations; these functions never touch widgets."""
+import json
 import cv2
 import numpy as np
 import tifffile
@@ -30,6 +31,7 @@ class TaskThread(QThread):
 
 
 def load_source(file_path, geometry, detect_limb):
+    header = {}
     img = None
     lower_path = file_path.lower()
 
@@ -48,6 +50,13 @@ def load_source(file_path, geometry, detect_limb):
                 for hdu in hdul:
                     if hdu.data is not None and isinstance(hdu.data, np.ndarray) and hdu.data.ndim >= 2:
                         img = np.squeeze(hdu.data)
+                        try:
+                            meta = json.loads(hdu.header.get("CHDRMETA", "{}"))
+                            if isinstance(meta, dict):
+                                header = {k: meta[k] for k in ('state', 'canvas', 'origin_reference_yx',
+                                          'shape_yx', 'method', 'channel_order', 'stretch') if k in meta}
+                        except (TypeError, ValueError):
+                            pass
                         break
         except Exception as e:
             print(f"FITS reader warning: {e}")
@@ -95,8 +104,11 @@ def load_source(file_path, geometry, detect_limb):
         raise ValueError('Image must be at least 4 × 4 pixels')
     scale = min(1., 1500 / max(h, w))
     preview = resize_observed(full, (max(1,int(w*scale)), max(1,int(h*scale)))) if scale < 1 else full.copy()
-    circle = detect_limb(full) if geometry is None else geometry
+    from core.eclipse_geometry import measure
+    model, contour, coverage = measure(full, file_path, detect_limb if geometry is None else geometry, header)
+    circle = model['solar_reference'] if geometry is None else geometry
     return dict(full=full, rgb=source_rgb, white=white, preview=preview,
+                model=model, contour=contour, coverage=coverage,
                 scale=scale, circle=circle, display_bounds=observed_bounds(full), missing=np.count_nonzero(~np.isfinite(full)))
 
 

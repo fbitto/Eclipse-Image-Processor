@@ -1,7 +1,7 @@
 """Unbiased edge fits from AEL 1.6.1 (13d946a4), filters.py and filterbank.py.
 
 Copyright (c) 2026 Pere Guerra Serra. MIT, see docs/third-party/AEL-MIT.txt.
-EIP limits solve chunks and moment bands and checks cancellation between them.
+EIP tiles the cut kernels, reuses separable passes and checks cancellation between solves.
 """
 import cv2
 import numpy as np
@@ -55,20 +55,19 @@ def local_fit(img: np.ndarray, valid: np.ndarray, kernel, order: int = 2, *, ker
     m = np.asarray(valid, bool) & np.isfinite(img)
     mf = m.astype(np.float64); iz = np.where(m, img, 0).astype(np.float64)
     s00 = cv2.sepFilter2D(mf, cv2.CV_64F, kx[0], ky[0], borderType=cv2.BORDER_CONSTANT)
-    out = cv2.sepFilter2D(iz, cv2.CV_64F, kx[0], ky[0], borderType=cv2.BORDER_CONSTANT) / np.maximum(s00, 1e-12)
+    raw = cv2.sepFilter2D(iz, cv2.CV_64F, kx[0], ky[0], borderType=cv2.BORDER_CONSTANT)
+    out = raw / np.maximum(s00, 1e-12)
     if order == 0:
         return out, s00
     exps = [(0, 0), (1, 0), (0, 1)] + ([(2, 0), (1, 1), (0, 2)] if order == 2 else [])
     n = len(exps)
     # Where the kernel is whole the answer is the plain mean, exactly (see above): the polynomial is solved only where
-    # an edge cuts the kernel, band by band, so the moments never fill the memory of a whole large canvas.
-    for sel, mom_m, mom_i in _cut_bands(mf, iz, s00, kx, ky, m):
-        t = [mom_i(*e) for e in exps]; cache = {}
-        for i in range(n):
-            for j in range(n):
-                e = (exps[i][0] + exps[j][0], exps[i][1] + exps[j][1])
-                if e not in cache:
-                    cache[e] = mom_m(*e)
+    # an edge cuts the kernel, tile by tile, so the moments never fill the memory of a whole large canvas.
+    powers = {(x+i, y+j) for x, y in exps for i, j in exps}
+    for sel, bounds in _cut_tiles(s00, m, kx, ky):
+        cache = _moments(mf, s00, powers, kx, ky, sel, bounds)
+        signal = _moments(iz, raw, exps, kx, ky, sel, bounds)
+        t = [signal[e] for e in exps]
         step = max(int(chunk), 1)
         for c0 in range(0, len(sel[0]), step):
             check_cancelled()
@@ -94,27 +93,43 @@ def _kernel_powers(kernel, top: int):
     return [k * (u / sd) ** p for p in range(top + 1)]
 
 
-def _cut_bands(mf, iz, s00, kx, ky, observed, rows: int = 512):
-    """Bands of rows that hold observed pixels whose kernel an edge cuts (observed share below 1). Yields, for each,
-    the index of those pixels and two functions that give a moment of the mask and of the image at them."""
-    H, W = mf.shape; hx, hy = len(kx[0]) // 2, len(ky[0]) // 2
-    cut = (s00 < 1 - 1e-7) & (s00 > 1e-9) & observed
-    rows = min(rows, max(1, 131072 // W))
-    for y0 in range(0, H, rows):
+def _cut_tiles(support, observed, kx, ky):
+    """Select at most 131072 edge samples, retaining the full kernel halo."""
+    h, w = observed.shape
+    hx, hy = len(kx[0]) // 2, len(ky[0]) // 2
+    for top in range(0, h, 256):
         check_cancelled()
-        y1 = min(H, y0 + rows); c = cut[y0:y1]
-        if not c.any():
+        band = support[top:top+256]
+        cut = (band < 1 - 1e-7) & (band > 1e-9) & observed[top:top+256]
+        for left in range(0, w, 512):
+            y, x = np.nonzero(cut[:, left:left+512])
+            if not y.size:
+                continue
+            y += top
+            x += left
+            rows = slice(max(0, y.min()-hy), min(h, y.max()+hy+1))
+            cols = slice(max(0, x.min()-hx), min(w, x.max()+hx+1))
+            yield (y, x), (rows, cols)
+
+
+def _moments(source, zeroth, powers, kx, ky, sel, bounds):
+    """Reuse the full-frame zeroth moment and one horizontal pass per x power."""
+    rows, cols = bounds
+    local = sel[0] - rows.start, sel[1] - cols.start
+    tile = np.ascontiguousarray(source[bounds])
+    unit = np.ones(1, np.float64)
+    result = {(0, 0): zeroth[sel]}
+    previous = None
+    for i, j in sorted(powers):
+        if (i, j) == (0, 0):
             continue
-        cols = np.flatnonzero(c.any(0)); xa, xb = int(cols[0]), int(cols[-1]) + 1
-        Y0, Y1, X0, X1 = max(0, y0 - hy), min(H, y1 + hy), max(0, xa - hx), min(W, xb + hx)
-        sub_m = np.ascontiguousarray(mf[Y0:Y1, X0:X1]); sub_i = np.ascontiguousarray(iz[Y0:Y1, X0:X1])
-        pick = c[:, xa:xb]; inner = (slice(y0 - Y0, y1 - Y0), slice(xa - X0, xb - X0))
-        ys, xs = np.nonzero(pick)
-        def at(src, i, j):
-            check_cancelled()
-            moment = cv2.sepFilter2D(src, cv2.CV_64F, kx[i], ky[j], borderType=cv2.BORDER_CONSTANT)
-            return moment[inner][pick]
-        yield (ys + y0, xs + xa), (lambda i, j, src=sub_m: at(src, i, j)), (lambda i, j, src=sub_i: at(src, i, j))
+        check_cancelled()
+        if i != previous:
+            horizontal = cv2.sepFilter2D(tile, cv2.CV_64F, kx[i], unit, borderType=cv2.BORDER_CONSTANT)
+            previous = i
+        moment = cv2.sepFilter2D(horizontal, cv2.CV_64F, unit, ky[j], borderType=cv2.BORDER_CONSTANT)
+        result[i, j] = moment[local]
+    return result
 
 
 def normalized_gaussian_fit(img: np.ndarray, valid: np.ndarray | None, sigma: float, min_support: float = 0.25,

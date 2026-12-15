@@ -39,7 +39,19 @@ def correction_masks(rgb, valid, geometry):
         raise ValueError('Color Correction requires finite lunar geometry and positive radius')
     y,x=np.ogrid[:a.shape[0],:a.shape[1]]
     distance=np.hypot(x-cx,y-cy)
-    use=valid & (distance>radius)
+    # The solar centre ranks the outer sky samples only. Keep the existing
+    # editable feather, measured from the selected lunar gap or ellipse.
+    from .eclipse_geometry import limb_reference, lunar_region, signed_distance
+    feather = max(1., .03*limb_reference(geometry)[2])
+    if geometry.get('limb'):
+        edge = np.full(valid.shape, feather, np.float32)
+        region = lunar_region(valid, geometry, feather)
+        if region is not None:
+            sl, inside = region
+            edge[sl] = signed_distance(inside)
+    else:
+        edge = distance-radius
+    use=valid & (edge>0)
     if not use.any():
         raise ValueError('Color Correction has no observed pixels outside the lunar disk')
     luminance=a.astype(np.float32) @ np.array([.30,.59,.11],np.float32)
@@ -54,13 +66,13 @@ def correction_masks(rgb, valid, geometry):
     def smooth(t):
         t=np.clip(t,0,1)
         return t*t*(3-2*t)
-    outside=smooth((distance-radius)/max(1.,.03*radius))*valid
+    outside=smooth(edge/feather)*valid
     corona=smooth((level-start)/(end-start))*outside
     sky=(1-smooth((level-max(.01,noise/span))/max(.10,2*noise/span)))*outside
     masks=tuple(np.rint(mask*65535).astype(np.uint16) for mask in (corona,sky))
     return masks,dict(method='editable display-luminance masks with separate lunar/validity exclusion',
                       display_sky_median=low,display_sky_mad=noise,display_p995=high,
-                      corona_range=[start,end],lunar_feather_px=max(1.,.03*radius),
+                      corona_range=[start,end],lunar_feather_px=feather,
                       review_required=True)
 
 

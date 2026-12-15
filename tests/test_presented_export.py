@@ -172,13 +172,16 @@ class PresentedExportTests(unittest.TestCase):
         r = np.hypot(x-80, y-60)
         signal = .18 * np.maximum(1-r/36, 0.)**2
         rgb = (np.array([.016, .025, .02]) + signal[..., None]*[1., .84, .61]).astype(np.float32)
-        rgb[r < 9] = np.nan
+        gap = ((x-78)/8)**2 + ((y-60)/5)**2 <= 1
+        rgb[gap] = np.nan
         source = rgb @ np.array([.299, .587, .114], np.float32)
         params = dict(sx=80, sy=60, sr=9)
         geometry = (80,60,9)
         points = sample_grid(source.shape, geometry, 4., 10)
         background = dict(geometry=geometry, radius=4., grid=10, points=points)
-        grade = dict(sky_temperature=-.7, corona_temperature=.35, sky_level=.8)
+        grade = dict(sky_temperature=-.7, corona_temperature=.35, sky_level=.8,
+                     rgb_offsets=[.25, -.6, -.05, .92],
+                     atmospheric_gradient=dict(strength=.75, angle=20))
         display = dict(neutral_grade=grade)
         worker = FilterWorker()
         job = dict(source=source, source_identity=source, params=params, display=display,
@@ -198,7 +201,15 @@ class PresentedExportTests(unittest.TestCase):
         self.assertGreater(red, green)
         self.assertLess(red / green, 1.3)
         self.assertLess(blue / green, .6)
-        self.assertTrue(np.all(preview[r < 9] == 0))
+        self.assertTrue(np.all(preview[gap] == 0))
+        from core.neutral_grade import grade_layers
+        guide = rgb.copy()
+        guide[60, 88] = 0
+        for _, (_, alpha) in grade_layers(preview, guide, grade, background):
+            self.assertFalse(alpha[gap].any())
+            self.assertEqual(alpha[60, 88], 0)
+            self.assertEqual(alpha[60, 87], 65535)
+            self.assertEqual(alpha[60, 89], 65535)
         missing = render_snapshot(dict(job, warmth_background=dict(background, points=[])))
         self.assertIn('exclusion radius', missing[-1])
         from unittest.mock import patch
@@ -229,6 +240,8 @@ class PresentedExportTests(unittest.TestCase):
             merged = np.stack([np.frombuffer(plane, dtype='>u2').reshape(source.shape) for plane in planes], axis=-1)
             np.testing.assert_array_equal(tif, merged)
             with Image.open(Path(tmp)/'grade_preview.jpg') as preview_jpeg:
+                from PIL import JpegImagePlugin
+                self.assertEqual(JpegImagePlugin.get_sampling(preview_jpeg), 0)
                 self.assertEqual(preview_jpeg.size, (160,120))
                 jpeg_pixels = np.asarray(preview_jpeg)
             tiff_target = target.with_name('tiff-layers.tif')

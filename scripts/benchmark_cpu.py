@@ -97,7 +97,7 @@ def event_loop_delay(image, params, display):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('case', choices=['fnrgf', 'rhef', 'mgn', 'stack', 'opacity', 'mono', 'rgb',
-                                         'tiff', 'psb', 'cancel', 'heartbeat'])
+                                         'tiff', 'psb', 'cancel', 'heartbeat', 'iso', 'iso_cancel'])
     inputs = parser.add_mutually_exclusive_group()
     inputs.add_argument('--mp', type=int, choices=[2, 24, 80], default=2)
     inputs.add_argument('--source', type=Path)
@@ -115,6 +115,12 @@ def main():
                   rhef_mode='continuous', rhef_upsilon=35, rhef_bin_px=2.,
                   mgn_enabled=case not in ('fnrgf', 'rhef', 'cancel'), mgn_str=100,
                   mgn_gam=320, mgn_opacity=40, mgn_sigmas=(1., 2., 4.))
+    if case in ('iso', 'iso_cancel'):
+        variants = dict(adaptive=dict(enabled=False))
+        for name in ('ael_iso_01', 'ael_iso_04'):
+            variants[name] = dict(enabled=True, edges='unbiased', opacity=50)
+        params.update(fnrgf_enabled=False, mgn_enabled=False, achf_enabled=True,
+                      achf_variants=variants)
     display = dict(mode='log', strength=30)
     worker = FilterWorker()
     cache = PresentationCache()
@@ -145,13 +151,13 @@ def main():
                               export_layers=True, layers_format=case)
             elif case == 'heartbeat':
                 result, delay = event_loop_delay(image, params, display)
-            elif case == 'cancel':
+            elif case in ('cancel', 'iso_cancel'):
                 event = Event()
                 def cancel():
                     nonlocal start
                     start = time.perf_counter()
                     event.set()
-                timer = Timer(.02, cancel)
+                timer = Timer(.5 if case == 'iso_cancel' else .02, cancel)
                 timer.start()
                 try:
                     with cancellation_scope(event):
@@ -170,7 +176,8 @@ def main():
             if case in ('tiff', 'psb'):
                 result = tifffile.imread(target)
                 assert result.shape[:2] == image.shape and result.dtype == np.uint16
-    metric = {'heartbeat': 'maximum Qt timer lateness', 'cancel': 'cancellation latency'}
+    metric = {'heartbeat': 'maximum Qt timer lateness', 'cancel': 'cancellation latency',
+              'iso_cancel': 'cancellation latency'}
     return dict(case=case, metric=metric.get(case, 'wall time'), shape=image.shape,
                 geometry=[sx, sy, sr], cold_s=samples[0],
                 warm_s=samples[1:], median_s=statistics.median(samples[1:]),

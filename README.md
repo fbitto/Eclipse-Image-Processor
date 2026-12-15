@@ -1,15 +1,12 @@
 # Eclipse Image Processor
 
-**Release v0.7.2 · Francisco Bitto**
-[Source and issues](https://github.com/fbitto/Eclipse-Image-Processor) · [What changed in v0.7.2](docs/release-notes-0.7.2.md) · [MIT license](LICENSE)
+**Francisco Bitto · Source checkout** · [Source and issues](https://github.com/fbitto/Eclipse-Image-Processor) · [v0.7.2 release notes](docs/release-notes-0.7.2.md) · [MIT license](LICENSE)
 
-> **Upgrading from v0.7.1?** The new layer order and RGB grade can change an older project’s appearance. [Check the upgrade steps](docs/release-notes-0.7.2.md#upgrading-from-v071) before resaving.
+Eclipse Image Processor (EIP) is a Python/PySide6 desktop application for enhancing the solar corona in eclipse images. Combine radial and local contrast filters, check fine structure against the original exposure, and export a 16-bit TIFF or editable Photoshop layers.
 
-**You turned up the contrast. What makes you think you found a streamer?**
+[Run the app](#run-from-a-terminal) · [Process an image](#process-an-image) · [Check geometry](#solar-coordinates-and-the-lunar-boundary) · [Correct color](#correct-limb-fringes-and-coronal-color) · [Check a suspicious feature](#challenge-a-suspicious-feature) · [Export](#settings-and-export)
 
-Eclipse Image Processor is a Python/PySide6 desktop app for enhancing the solar corona in eclipse images. It can make faint structure easier to see. It can also turn a bad disk center into a convincing ring, or amplify sky noise until it looks like fine detail. A dramatic TIFF proves you changed the contrast. You still have to defend your interpretation.
-
-[Run the app](#run-from-a-terminal) · [Process an image](#process-an-image) · [Challenge a suspicious feature](#challenge-a-suspicious-feature) · [Check the blend order](#filters-and-blending) · [Export](#settings-and-export)
+> **Project compatibility.** This checkout accepts only EIP settings JSON version 5. Keep earlier projects and their original application version together. To recreate an older project here, open its source image, review the solar and lunar geometry, then save new settings.
 
 > **Start with a linear master.** If the highlights are clipped, lowering exposure cannot bring them back. For calibration and stacking we recommend [Agentic Eclipse Library (AEL)](https://github.com/PeterWar/Agentic-Eclipse-Library) by Pere Guerra Serra. [CoronaHDR](https://github.com/fbitto/CoronaHDR) by Francisco Bitto offers a desktop route from bracketed exposures to a linear HDR master. Eclipse Image Processor bundles adapted AEL code for enhancement and export. [Full attribution](ATTRIBUTIONS.md)
 
@@ -19,7 +16,7 @@ Eclipse Image Processor is a Python/PySide6 desktop app for enhancing the solar 
 
 ## Run from a terminal
 
-To run **v0.7.2** from a local release checkout or extracted source archive, open its root folder and run `uv run --python 3.14 main.py`. The download commands below follow the public repository’s main branch, which can differ from this release.
+From the root of this checkout, run `uv run --python 3.14 main.py`. The download commands below follow the public repository’s main branch. Packaged releases and other branches may have different controls.
 
 For a fresh copy, run the block for your operating system from the folder where you want to put the source. The commands use **uv** to select Python 3.14 and install the dependencies declared inside `main.py`. The first run may download Python and packages. [uv script guide](https://docs.astral.sh/uv/guides/scripts/)
 
@@ -134,12 +131,14 @@ The menu-bar/notification-area icon appears when the desktop supports a system t
 ## Process an image
 
 1. **Open Image / Settings:** use the button or drag a single TIFF, FITS, XISF, PNG, JPEG, BMP or settings JSON onto the app. Dropping a file when an image is open asks for confirmation before replacing it; **No** is the default. TIFF input must be a single-page mono or RGB(A) image; multi-page/volume layouts are rejected. Images must be at least 4 × 4 pixels. Under **Preparation**, declare **Input type** as **Linear** or **Non-linear (stretched)**. Linear is the default; there is no automatic detection. Prefer original linear data. This declaration does not undo stretching.
-2. **Check disk geometry:** inspect the red circle and adjust Center X, Center Y and Radius in original-image pixels. Use **Auto-detect Lunar Disk** or Ctrl-click / Command-click to move the center. A missing-data boundary can be larger than the physical Moon. The adjacent **Disk overlay** button shows or hides the red circle and cross without recalculating the image; both are visible when opening an image.
+2. **Check disk geometry.** Turn on **Disk overlay**. The yellow solar reference sets radial distances. Adjust Center X, Center Y and Radius in native pixels or Ctrl-click / Command-click to move the solar center. Check the [lunar boundary](#solar-coordinates-and-the-lunar-boundary) separately. **Auto-detect Lunar Disk** re-estimates the disk and resets the boundary to Automatic.
+
 3. **Choose your control level before you edit.** Basic starts with six layers. Standard exposes all filters. Expert adds detailed settings. Switching back to Basic forces AEL edge-aware WOW and median/MAD NRGF and disables RHEF, Larson–Sekanina, Adaptive ACHF and ISO 01. Switching back to Expert won’t undo those changes. Save your settings first. For RGB, start in **Appearance** with **Exposure (EV)** and **Neutral color grade**. Double-click Exposure to restore 0 EV.
 4. **Activate and adjust layers:** expand a filter section to edit its controls, and check **Active** to include it. Expanding the section alone does not activate it. Use **Opacity** to mix its layer with the composition; changes recompose cached layers after a short pause. Larson–Sekanina additionally exposes **Gain**, which scales its signed detail before Linear Light clipping.
 5. **Choose ACHF variants:** each variant has a separate card with its own **Active** checkbox and opacity. Several can be active together. Basic offers ISO 04 and Angular; Standard and Expert also offer Adaptive and ISO 01.
-6. **Inspect detail:** use **Fit**, **50%**, **100%** or **200%** above the image. See the viewing instructions below.
-7. **Save:** choose **Save Settings Only** for a JSON, or **Export Final Image** for the full-resolution presented RGB16 TIFF, JPEG, settings JSON and float32 working-source package. Enable **Also export editable Photoshop layers** to add a layered PSB or TIFF package.
+6. **Inspect detail at native resolution.** Enable **Full-resolution preview** and zoom to **100%**. Compare the inner limb, faint streamers and outer sky. A small centering error can produce a convincing ring.
+7. **Check color on linear RGB.** Under **Appearance → Neutral color grade**, try **RGB channel alignment** for narrow colored edges and **Atmospheric color gradient** for a broad cast. [Test each correction separately](#correct-limb-fringes-and-coronal-color).
+8. **Save your work.** Choose **Save Settings Only** for a JSON or **Export Final Image** for a full-resolution RGB16 TIFF, JPEG, settings JSON and float32 working sources. Enable **Also export editable Photoshop layers** to add a layered PSB or TIFF package.
 
 ![Expert mode at 100% zoom with the upper left limb and NAFE controls for automatic noise estimation and a 129 × 129 pixel window](docs/images/expert-nafe.png)
 
@@ -157,9 +156,34 @@ Fast preview, native verification and export share normalization levels measured
 
 **View Original** bypasses the filters, Dark Structure Enhancement, Neutral color grade and the separate prominence layer. Background equalization and the selected presentation can still affect what you see. Switch off **Preview PSB presentation** to inspect the working composition without that stretch. Export still uses the presentation and exposure.
 
-**Background Gradient** is optional and off by default. On linear inputs, enable **Equalize background gradient**, choose a coronal exclusion radius and review **Show / edit sky samples**. The radius defaults to 3 disk radii and goes up to 6. The candidate grid defaults to 5 samples per row and goes up to 25. Green squares are sky samples, and the dashed yellow circle excludes the corona and lunar disk. Left-click adds a sample, right-click removes a nearby one, and middle-drag pans while editing. Changing radius or grid density regenerates samples. In manual mode, press Calculate to apply changes.
+### Solar coordinates and the lunar boundary
+
+| Overlay | What to check | Where EIP uses it |
+| --- | --- | --- |
+| Yellow solar circle and cross | Solar center and radius R | Radial filters, sky exclusion and coronal color sampling |
+| Blue Moon circle | Reference lunar center and radius | Circular boundary and automatic fallback |
+| White contour | Edge of missing data in the stack | Observed boundary for corona filters |
+| Cyan ellipse | Oval fitted to the gap or selected boundary approximation | Elliptical limits and the geometry used to estimate RGB offsets |
+
+**Automatic boundary** follows the actual missing pixels when EIP finds a closed, disk-like gap. Its fitted ellipse describes the stacked gap. A moving Moon and different frame masks can give that gap a different shape from the Moon in a single exposure. If there is no reliable gap, EIP uses the reference Moon circle. Review both references before processing a cropped or off-centre image.
+
+**Expert** lets you toggle the yellow solar reference, blue Moon reference, white measured contour and cyan ellipse independently. Choose **Fitted ellipse** or enter a **Manual ellipse** with its own centre, semiaxes in native pixels and clockwise angle from the horizontal. Equal semiaxes make a circle. These choices constrain the corona layers. The original RGB remains available to **Prominences** even inside a filter boundary. Explicit inner and outer radii on individual filters still use solar coordinates. NRGF defaults to 0 R so the selected lunar boundary alone limits the inner edge. Positive values add a solar cutoff for both ring statistics and layer visibility. Saved projects retain their explicit radius.
+
+For CoronaHDR files ending in `_aesthetic` or `_scientific`, keep the matching `_settings.json` beside the image. EIP checks the file hash and canvas, then imports the Sun and Moon references. Identical references are a shared estimate. The stack already includes the stacking margin. For example, if you used −2 px to retain more prominence data, leave that adjustment in the stack. Applying it again in EIP would move the boundary twice. **CoronaHDR conservative circle** adds only the separate filter margin, when supplied. The coverage checkbox limits statistical sampling to positions covered by at least half the accepted frames. Missing, invalid or mismatched metadata is ignored for direct image loads.
+
+In Expert mode, **Protect emission (experimental)** uses linear RGB to mask probable chromosphere, prominences, bright beads and the limb in corona filters. Mono can detect only the rim and bright beads. This option starts off. After a native calculation, use **Inspect inner limit** to review the colour map and filter warnings. Original RGB remains available for presentation. Check the limb at 100% before export. [Validation and limitations](docs/ael-parity-1.6.1.md#eip-native-emission-protection)
+
+The optional **Lunar guard** adds a statistics exclusion in native pixels. The default is zero. No mode fills unavailable data. The controls and reference geometry travel with version 5 projects. Reopen with the original source and matching CoronaHDR settings when using coverage or the conservative margin.
+
+### Sky samples and background equalization
+
+**Neutral color grade** uses sky samples even with equalization off. Check the sample positions before adjusting coronal color. Avoid streamers, bright stars and the edge of the frame.
+
+**Background Gradient** equalization is optional and off by default. On linear inputs, enable **Equalize background gradient**, choose a coronal exclusion radius and review **Show / edit sky samples**. The radius defaults to 3 disk radii and goes up to 6. The candidate grid defaults to 5 samples per row and goes up to 25. Green squares are sky samples, and the dashed yellow circle excludes the corona and lunar disk. Left-click adds a sample, right-click removes a nearby one, and middle-drag pans while editing. Changing radius or grid density regenerates samples. In manual mode, press Calculate to apply changes.
 
 **Background model** selects **Plane (degree 1)**, the default, or **Quadratic (degree 2)** for smooth curvature. Changing the model keeps your sky samples and updates the preview when automatic calculation is enabled. The correction robustly fits each RGB channel (or mono) to native patch medians, requiring at least 6 samples for a plane or 12 for a quadratic surface, distributed over both axes. It subtracts spatial variation only, preserving the fitted mean sky level; it does not make the sky black or subtract a constant colour cast. Original source arrays remain available when disabled. Enhancement, color grading and export use the corrected working input. The model and sample positions are saved in JSON; they are regenerated for a new image. NaNs and explicit missing-data masks remain excluded; finite zeros are measurements. Sky samples containing faint corona can bias either fitted model: inspect and edit them. Method references: [Siril background extraction](https://siril.readthedocs.io/en/stable/processing/background.html) and [Seti Astro ABE](https://github.com/setiastro/setiastrosuitepro/blob/main/src/setiastro/saspro/abe.py).
+
+### Filter statistics and starting values
 
 Standard/Expert first-load opacities are NRGF and NAFE 40%; WOW, Tangential and all ACHF variants 10%; FNRGF, MGN and RHEF 20%; and Larson–Sekanina 75% with Gain 25%. Basic uses the six-layer starter below.
 
@@ -208,9 +232,9 @@ The implementation is inspired by **DarkStructureEnhance v1.1 (2009)** for PixIn
 
 **Reset Filter Settings**, to the right of the Controls selector, asks for confirmation before restoring the selected mode's filter defaults, including hidden parameters, opacity, active filters and statistical settings. It recalculates image-dependent defaults using the current image and disk radius. Geometry, background correction, Appearance (including DSE) and export settings remain unchanged. Save custom settings first if you want to keep them.
 
-Settings JSON version 4 records the current controls. Only schema version 4 is accepted. Earlier v4 control layouts are supported: the old Advanced flag maps to Standard or Expert, and unspecified input defaults to Linear. Larson–Sekanina Gain is stored separately from opacity.
+Settings JSON version 5 records the independent geometries and filter controls. Earlier JSON versions are rejected.
 
-**New projects and resets use AEL 1.6.1 multi-anchor NRGF and Unbiased edges for ACHF ISO 01 and ISO 04.** Older v4 projects retain explicit selections. Missing selectors restore Legacy NRGF and Classic ACHF edges. To compare the algorithms, open Expert and change one selector at a time.
+**New projects and resets use AEL 1.6.1 multi-anchor NRGF and Unbiased edges for ACHF ISO 01 and ISO 04.** To compare the algorithms, open Expert and change one selector at a time.
 
 | NRGF · Multi-anchor | ACHF ISO 04 · Unbiased |
 | --- | --- |
@@ -271,7 +295,40 @@ Current guides: [technical documentation index](docs/README.md), [layer composit
 
 **Exposure (EV)** adjusts the presentation from −6 to +6 stops. Double-click the slider to restore 0 EV. The value is saved in JSON and affects presented TIFF/JPEG and layer export. Switch presentation off to inspect the un-stretched working composition in the viewport; exports remain presented. Native verification is authoritative; reduced preview is approximate.
 
-**Neutral color grade** is on by default for RGB images in **Appearance**. The grade uses saved samples from **Preparation → Background Gradient** and generates a grid if none are saved. If the regular grid cannot support a fit, it retries at 25 samples per row using the same exclusion radius and preserves the saved points and grid setting. It uses sky patches and the inner corona to establish separate neutral color references. Center **Corona temperature** and **Sky temperature** for neutral. Move Corona temperature toward cool or warm, and Sky temperature toward blue or sunset gold. **Sky level** adjusts the estimated sky from 60% to 140%, with 100% as the baseline. Turn the grade off to use the working image’s color in the selected presentation. Native preview and export use the same presentation operation. PSB export includes separate editable Sky grade and Corona grade layers. Recipes save the mode and slider settings.
+**Neutral color grade** is on by default for RGB images in **Appearance**. The grade uses saved samples from **Preparation → Background Gradient** and generates a grid if none are saved. If the regular grid cannot support a fit, it retries at 25 samples per row using the same exclusion radius and preserves the saved points and grid setting. It uses sky patches and the inner corona to establish separate neutral color references. The grade covers all observed pixels with positive luminance, including recovered light inside the solar reference circle. The original prominence layer is applied afterward. Center **Corona temperature** and **Sky temperature** for neutral. Move Corona temperature toward cool or warm, and Sky temperature toward blue or sunset gold. **Sky level** adjusts the estimated sky from 60% to 140%, with 100% as the baseline. Turn the grade off to use the working image’s color in the selected presentation. Native preview and export use the same presentation operation. PSB export includes separate editable Sky grade and Corona grade layers. Recipes save the mode and slider settings.
+
+### Correct limb fringes and coronal color
+
+Open **Appearance → Neutral color grade** with **Input type** set to **Linear** for an unstretched RGB source. Both corrections start off. They affect the color grade in preview and export. The filter inputs, missing pixels, float32 working sources and separate original prominence layer stay unchanged.
+
+| What you see | First check |
+| --- | --- |
+| A narrow blue or yellow edge along the Moon | Check the lunar boundary, then try **RGB channel alignment**. |
+| A blue upper corona and yellow lower corona, or another broad color difference | Review sky samples, then try **Atmospheric color gradient**. |
+| A bright or dark ring visible even with the grade off | Check the solar center, lunar boundary and individual filter layers. |
+| Uneven sky brightness well outside the corona | Review [background equalization](#sky-samples-and-background-equalization). |
+
+#### Align red and blue to green
+
+1. Enable **Full-resolution preview** and inspect the limb at **100%**. Save any manual offsets you want to keep.
+2. Enable **RGB channel alignment** and click **Estimate from image**. A successful estimate replaces all four offsets. Run it again after changing the lunar boundary. EIP saves the values in the project.
+3. Compare opposite sides of the limb. Fine-tune the offsets in native pixels from −5 to +5 in 0.01 px steps. Positive X moves right and positive Y moves down. For example, entering `0.25` for **Red X** moves red a quarter pixel right. Enter `0` to remove that shift.
+
+The estimator samples detail in the original RGB 7–25 native pixels outside the selected ellipse or circle. For an observed contour it uses the fitted ellipse. It skips missing patches and accounts for broad color trends. It keeps existing values if coverage or texture is insufficient, the fit is poor, alternating sectors disagree by more than 0.3 px, or any component exceeds 2 px.
+
+A single shift per channel can leave residual fringes when alignment varies across the frame. Where interpolation would cross missing data, EIP keeps the original channel value. No shift can restore detail lost during stacking.
+
+#### Reduce a directional color cast
+
+1. Check the yellow solar center and radius, then review **Preparation → Background Gradient** sky samples.
+2. Enable **Atmospheric color gradient**. Choose **Axis** along the direction of color change. Use 0° for top to bottom or ±90° for left to right. Positive angles tilt the lower end to the right. EIP estimates the sign of the cast.
+3. Start with low **Strength** and increase it while comparing opposite sides of the corona. At 0% the correction is off. At 100% EIP applies the full estimate within its correction limits.
+
+EIP fits red/green and blue/green trends in the sky-subtracted corona between 1.15 and 1.65 solar radii. The correction fades from 2 to 3 solar radii. A directional trend alone cannot identify its physical cause. Reduce Strength if genuine color differences start to disappear.
+
+**Check each result independently.** Toggle one correction at a time with the same exposure and zoom. **View Original** bypasses the entire grade and several other layers. When either correction pushes highlights beyond the display range, EIP reduces saturation to preserve brightness. Check bright regions in the exported TIFF as well as the JPEG.
+
+### Color layers and original prominences
 
 The PSB contains a hidden **Scaled input preview (16-bit)**, storing the working RGB (including enabled background correction) or mono input divided by its recorded storage scale. Negative values clip in this 16-bit reference; floating working-source and validity files preserve numerical mono input information. This quantized preview is not a recoverable linear master. Use the companion float32 working sources and validity for numerical data. See [presentation and export details](docs/psb-export.md).
 
@@ -287,12 +344,12 @@ The automatic mask selects red excess with soft transitions and an outer fade fr
 
 ## Settings and export
 
-**Save Settings Only** writes the current controls and source-image reference to a JSON without calculating filters or writing images. **Open Image / Settings** reloads that JSON and restores the original image and adjustments. Relative and absolute source paths are stored, so the image and JSON can move together while preserving their folder layout. Forward-slash paths and older Windows backslash paths are supported. If neither saved path resolves, **Locate original image** lets you select the relocated original. Cancelling leaves the current image and adjustments unchanged. Choose the original image or an identical copy, not its rendered export; pixels and caches are not embedded. Loading does not rewrite the JSON. Use **Save Settings Only** or a new export to record the new source location. Only current version-4 settings files are supported.
+**Save Settings Only** writes the current controls and source-image reference to a JSON without calculating filters or writing images. **Open Image / Settings** reloads that JSON and restores the original image and adjustments. Relative and absolute source paths are stored, so the image and JSON can move together while preserving their folder layout. Forward-slash paths and older Windows backslash paths are supported. If neither saved path resolves, **Locate original image** lets you select the relocated original. Cancelling leaves the current image and adjustments unchanged. Choose the original image or an identical copy, not its rendered export; pixels and caches are not embedded. Loading does not rewrite the JSON. Use **Save Settings Only** or a new export to record the new source location. Only version 5 settings files are supported.
 
 For image export, choose a TIFF destination. The application writes:
 
 - `<name>.tif` (or `.tiff`): full-resolution RGB16 composition using the PSB presentation and exposure. This is an enhanced composition, not a photometric linear master.
-- `<name>_preview.jpg`: the same presented composition at 8-bit JPEG precision.
+- `<name>_preview.jpg`: the same presented composition at 8-bit JPEG precision with full-resolution color (4:4:4) to reduce color bleeding along the limb.
 - `<name>.json`: reloadable processing settings.
 - `<name>_sources/`: float32 working mono/RGB in source units, validity mask and preprocessing receipt. No presentation curve, normalization or display ICC is applied.
 - Optionally, `<name>_PS_layers.psb`, or a TIFF layer directory with `Load_layers_Photoshop.jsx`, reference composite and recipe.
@@ -318,7 +375,7 @@ The progress bar counts stages. A slow filter or PSB verification can hold it at
 
 ## Development
 
-The v0.7.2 macOS run on 13 December 2026 passed **601 tests** using offscreen Qt. It covered the AEL defaults, project compatibility, cancellation, export and tooltip behavior. The [Windows 11 report](docs/windows-validation-20261102.md) covers an earlier build with 429 tests. Don’t use that report to claim Windows acceptance for these changes.
+The macOS offscreen Qt run on 15 December 2026 passed **629 tests**. A separate linear RGB FITS check confirmed that the 5414 × 2903 RGB16 TIFF matched the native presented preview pixel for pixel and that the saved project restored the estimated offsets. The [Windows 11 report](docs/windows-validation-20261102.md) covers an earlier build.
 
 Run the suite from the repository root in an environment with `requirements.txt` installed.
 

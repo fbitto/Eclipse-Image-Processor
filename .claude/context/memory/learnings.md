@@ -95,3 +95,5 @@
 - Basic starter now enables NRGF at its existing 40% opacity instead of FNRGF; FNRGF remains available but initially off. This user correction supersedes the earlier six-layer FNRGF starter note; saved recipes and later mode switches retain their settings. DSE controls are hidden in Basic and visible in Standard/Expert.
 
 - Reset Filter Settings sits beside Controls and defaults its confirmation to No. Reuse reset_filter_defaults, current-image heuristics and the Basic starter under _restoring_settings, then invalidate once. Preserve geometry/background/Appearance/export; reset shared filter normalization/statistics explicitly.
+
+- The geometry panel keeps solar fields and lunar filter support independent. Block the panel's signals while installing measurements, then redraw once. Overlay checkboxes signal only a viewport update. Inspect coordinates with the application's LIGHTROOM_QSS and native image scale. Long decimals in the solar steppers scroll their leading digits out of view.

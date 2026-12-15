@@ -24,7 +24,8 @@ def black_edge_alpha(source, valid=None, scale=1., geometry=None):
             raise ValueError('Edge validity must match source')
         support &= np.asarray(valid,bool)
     if geometry is not None and all(key in geometry for key in ('sx','sy','sr')):
-        cx,cy,radius=(float(geometry[key]) for key in ('sx','sy','sr'))
+        from .eclipse_geometry import limb_reference
+        cx,cy,radius=limb_reference(geometry)
         if np.isfinite([cx,cy,radius]).all() and radius>0:
             y0,y1=max(0,int(np.floor(cy-1.5*radius))),min(a.shape[0],int(np.ceil(cy+1.5*radius))+1)
             x0,x1=max(0,int(np.floor(cx-1.5*radius))),min(a.shape[1],int(np.ceil(cx+1.5*radius))+1)

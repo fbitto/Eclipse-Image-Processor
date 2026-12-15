@@ -6,7 +6,7 @@ from pathlib import Path
 import tempfile
 
 FORMAT='eclipse-image-processor-settings'
-VERSION=4
+VERSION=5
 
 
 class MissingSourceImage(FileNotFoundError):

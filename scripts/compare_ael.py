@@ -68,6 +68,8 @@ def main():
                     print(name, edges, 'AEL:', exc, 'local finite:', np.isfinite(layer).sum())
                     continue
                 compare(name + ' ' + edges, layer, b, m)
+                if name == 'wow_edge_aware':
+                    np.testing.assert_array_equal(layer, b)
                 if name.startswith('achf_iso') and edges == 'unbiased':
                     updated = ael_achf_layer(a, p['sx'], p['sy'], p['sr'], m,
                                              variant=name.replace('achf_', 'ael_'),
@@ -99,8 +101,10 @@ def compare_tiff(path, geometry):
     cx, cy, radius = geometry
     g = EclipseGeometry(a.shape, (cx, cy), radius)
     m = np.isfinite(a) & (a > 0) & (g.radius_map() > radius)
-    for name in ('nrgf', 'achf_iso_04', 'achf_iso_01'):
-        if name == 'nrgf':
+    for name in ('wow_edge_aware', 'nrgf', 'achf_iso_04', 'achf_iso_01'):
+        if name == 'wow_edge_aware':
+            local = ael_wow_layer(a, dict(sx=cx, sy=cy, sr=radius), m)[0]
+        elif name == 'nrgf':
             params = dict(sx=cx, sy=cy, sr=radius, nrgf_partial_annuli='ael_161')
             local = nrgf_layer(a, params, m, targets=m)[0]
         else:
