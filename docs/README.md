@@ -1,6 +1,6 @@
 # Technical documentation
 
-The current release is [Eclipse Image Processor v0.7.2](release-notes-0.7.2.md), dated 13 December 2026. Dated reports document the builds they tested.
+The current release is [Eclipse Image Processor v0.7.3](release-notes-0.7.3.md), dated 15 December 2026. Dated reports document the builds they tested.
 
 ## CPU handoff
 
@@ -11,6 +11,7 @@ The current release is [Eclipse Image Processor v0.7.2](release-notes-0.7.2.md),
 | Guide | Scope |
 | --- | --- |
 | [Application README](../README.md) | Installation, workflow, initial settings, outputs and scientific credits |
+| [v0.7.3 release notes](release-notes-0.7.3.md) | Solar and lunar geometry, RGB alignment, gradient correction and preview feedback |
 | [v0.7.2 release notes](release-notes-0.7.2.md) | AEL defaults, color grading, CPU and export changes, and migration advice |
 | [v0.7.1 release notes](release-notes-0.7.1.md) | Basic starter, contrast mappings, color controls and UI changes |
 | [Revised normalization](revised-filter-normalization.md) | Optional contrast policy and radial-model corrections |

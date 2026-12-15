@@ -1,6 +1,6 @@
 # Eclipse Image Processor
 
-**Francisco Bitto · Source checkout** · [Source and issues](https://github.com/fbitto/Eclipse-Image-Processor) · [v0.7.2 release notes](docs/release-notes-0.7.2.md) · [MIT license](LICENSE)
+**Francisco Bitto · v0.7.3** · [Source and issues](https://github.com/fbitto/Eclipse-Image-Processor) · [v0.7.3 release notes](docs/release-notes-0.7.3.md) · [MIT license](LICENSE)
 
 Eclipse Image Processor (EIP) is a Python/PySide6 desktop application for enhancing the solar corona in eclipse images. Combine radial and local contrast filters, check fine structure against the original exposure, and export a 16-bit TIFF or editable Photoshop layers.
 
@@ -124,7 +124,7 @@ uv pip install --python .\.venv\Scripts\python.exe -r requirements.txt -r requir
 .\.venv\Scripts\python.exe scripts/build_windows.py
 ```
 
-Output: `dist\Eclipse Image Processor\Eclipse Image Processor.exe`. Distribute the **whole application folder**, including `_internal`. The build embeds `assets/Eclipse_Image_Processor.ico` and version metadata; Qt uses that ICO for the window/taskbar and the matching PNG for the notification-area icon. See [Windows build details](docs/build-windows.md).
+The build produces `dist\Eclipse_Image_Processor.exe`. Distribute this single executable. The build embeds `assets/Eclipse_Image_Processor.ico` and version metadata; Qt uses that ICO for the window/taskbar and the matching PNG for the notification-area icon. See [Windows build details](docs/build-windows.md).
 
 The menu-bar/notification-area icon appears when the desktop supports a system tray. Local builds are unsigned or ad-hoc signed; public signing/notarization is a separate release step. Both builders use `config.APP_VERSION` and include third-party license notices. Rebuild to update an existing package's icon or version.
 
@@ -436,6 +436,6 @@ Each upstream project retains its own copyright and license. Scientific citation
 
 Report reproducible problems through [GitHub Issues](https://github.com/fbitto/Eclipse-Image-Processor/issues), including Python and dependency versions, operating system, filter settings and terminal errors.
 
-When citing the software, identify Francisco Bitto, *Eclipse Image Processor*, **v0.7.2** (or the exact release/commit used) and the repository URL. Include the relevant scientific-method citations above for the filters used.
+When citing the software, identify Francisco Bitto, *Eclipse Image Processor*, **v0.7.3** (or the exact release/commit used) and the repository URL. Include the relevant scientific-method citations above for the filters used.
 
 Licensed under the [MIT License](LICENSE).
