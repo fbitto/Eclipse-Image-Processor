@@ -18,6 +18,7 @@ The current release is [Eclipse Image Processor v0.7.3](release-notes-0.7.3.md),
 | [Bounded ACHF contrast](achf-bounded-contrast.md) | Independent contrast mapping and gain per AEL variant |
 | [Source-relative Tangential](tangential-source-relative.md) | Source-based contrast reference and empirical noise floor |
 | [WOW noise reduction](wow-noise-reduction.md) | Optional AEL guided suppression and faint-detail tradeoffs |
+| [Experimental NoiseXTerminator](noisexterminator.md) | Windows setup, pre- and postprocessing, removed signal and limitations |
 | [Color controls](../README.md#presentation) | Neutral color grade, sky samples and prominence controls |
 | [Architecture](architecture.md) | Modules, working data, threads, cancellation and resolution handling |
 | [Layer composition](layer-composition.md) | Independent filters, blend modes, controls and caches |

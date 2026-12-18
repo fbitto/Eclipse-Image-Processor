@@ -176,13 +176,15 @@ def _render_snapshot(job, params):
             colour_cache = (rgb, None, report)
         rgb = colour_cache[0]
         if job.get('psb_preview'):
-            psb_settings=psb_presentation_settings(job['source_identity'], rgb=rgb,
+            reference, reference_rgb = job.get('linear_baseline') or (job['source_identity'], rgb)
+            psb_settings=psb_presentation_settings(reference, rgb=reference_rgb,
                 params=job['psb_params'], exposure_ev=job['psb_exposure_ev'])
         if source.shape != rgb.shape[:2]:
             if preview_cache is None or preview_cache[0] is not rgb or preview_cache[1] != source.shape:
                 reduced = np.stack([resize_observed(rgb[...,c], (source.shape[1],source.shape[0])) for c in range(3)],axis=-1)
                 preview_cache = (rgb,source.shape,reduced)
             rgb = preview_cache[2]
+    pending = False
     if job.get('psb_preview'):
         if psb_settings is None:
             psb_settings=psb_presentation_settings(job['source_identity'],
@@ -197,17 +199,25 @@ def _render_snapshot(job, params):
         final=engine.render(job['worker'],source,params,settings,calculate=False,base=base)
         if final is None:
             final=base
+            pending = True
             psb_settings['pending_filters']=True
         if colour is not None:
             final=job['set_luminosity'](colour,final)
     else:
         final=engine.render(job['worker'],source,params,display,calculate=False)
         if final is None:
+            pending = True
             final=job['fallback'] if job['has_layers'] else normalized_base(source,display)
             if final.shape != source.shape:
                 final=resize_observed(final,(source.shape[1],source.shape[0]))
         if rgb is not None:
             final=job['set_luminosity'](colour_display(rgb,source,composition_settings(display)),final)
+    if not pending and display.get('nxt_post') and not job.get('show_original'):
+        from core.nxt import postprocess
+        final, job['nxt_result'] = postprocess(final, source, params, display['nxt_post'],
+                                                job.get('nxt_cancel'), job.get('nxt_cache'))
+        if job['nxt_result'] is not None:
+            engine.memory.track(*job['nxt_result'][1:4])
     grade_error = None
     grade = display.get('neutral_grade')
     if rgb is not None and not (job.get('show_original') and grade is not None):

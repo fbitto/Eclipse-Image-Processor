@@ -41,7 +41,7 @@ def _budget_export(function):
         # uint16 channels, alpha and compressed planes for each layer.
         bpp = 128 if job['source_rgb'] is None else 208
         if job['export_layers'] and job['layers_format'] == 'psb':
-            bpp += 20 * (len(requests(params)) + 5)
+            bpp += 20 * (len(requests(params)) + 5 + bool(job['display'].get('nxt_post')))
         with memory.pin(source, job['source_rgb'], job['original_rgb'], job['processed'],
                         params.get('valid_mask'), params.get('statistics_mask')), \
              memory.reserve('Export', np.size(source) * bpp), mask_revisions(params):
@@ -57,8 +57,15 @@ def export_images(source, parameters, display, file_path, original_path,
                   color_correction=False, psb_exposure_ev=0., psb_preview_jpeg=False,
                   original_rgb=None, export_prominences=False, prominence_exposure_ev=-2.,
                   prominence_saturation=1., warmth=0., prominence_contrast=1., prominence_edge_softness=3.,
-                  warmth_background=None, general_warmth=0., reduce_green_sky=False, green_reduction=.75):
+                  warmth_background=None, general_warmth=0., reduce_green_sky=False, green_reduction=.75,
+                  linear_baseline=None):
     """Compute/write in the caller's worker; source and cached output stay untouched."""
+    post = display.get('nxt_post')
+    if post and (post['intensity'] or post['colour']):
+        if source_rgb is None:
+            raise ValueError('NXT postprocessing requires RGB')
+    else:
+        post = None
     grade = display.get('neutral_grade')
     if grade is not None and (source_rgb is None or not warmth_background or not warmth_background.get('points')):
         raise ValueError('Neutral color grade requires RGB and Background Gradient sky samples')
@@ -149,10 +156,13 @@ def export_images(source, parameters, display, file_path, original_path,
     with stage_details('Calculating filters', filters=True):
         engine.prepare(worker, source, parameters)
     layers_path = None
-    package_display = psb_presentation_settings(source, parameters.get('valid_mask'),
-        rgb=colour_rgb, params=parameters, exposure_ev=psb_exposure_ev)
+    reference, reference_rgb = linear_baseline or (source, colour_rgb)
+    package_display = psb_presentation_settings(reference, parameters.get('valid_mask'),
+        rgb=reference_rgb, params=parameters, exposure_ev=psb_exposure_ev)
     if grade is not None:
         package_display['neutral_grade'] = grade
+    if post:
+        package_display['nxt_post'] = post
     package_display['dark_structure'] = display.get('dark_structure', {})
     from .presentation import psb_base, psb_base_u16, u16_to_unit
     from .layer_export import to_u16
@@ -201,7 +211,8 @@ def export_images(source, parameters, display, file_path, original_path,
         if export_linear:
             stage('Writing source images')
             candidate = staged_output.with_suffix("").with_name(staged_output.stem + "_sources")
-            linear_path = export_linear_sources(source, source_rgb, original_path, candidate, input_state,
+            linear_mono, linear_rgb = linear_baseline if linear_baseline is not None else (source, source_rgb)
+            linear_path = export_linear_sources(linear_mono, linear_rgb, original_path, candidate, input_state,
                                                 preprocessing=parameters.get('background_extraction'))
 
         if not layers_requested:
@@ -211,6 +222,9 @@ def export_images(source, parameters, display, file_path, original_path,
             base,colour=psb_base(source, parameters, package_display, colour_rgb)
             img_norm=engine.render(worker,source,parameters,package_display,base=base)
             if colour is not None:img_norm=set_luminosity(colour,img_norm)
+            if post:
+                from .nxt import postprocess
+                img_norm = postprocess(img_norm, source, parameters, post)[0]
             if colour is not None:
                 for name, layer in colour_layers(img_norm, warmth=warmth, general_warmth=general_warmth,
                         reduce_green_sky=reduce_green_sky, green_reduction=green_reduction, background=warmth_background,

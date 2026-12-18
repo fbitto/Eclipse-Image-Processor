@@ -99,7 +99,7 @@ def _produce_layers(worker, source, valid, params, display, rgb, colour_report, 
     from .presentation import psb_presentation_settings, psb_base
     if display.get('mode') != 'ael_presentation':
         display = dict(psb_presentation_settings(source, params.get('valid_mask'), rgb=rgb, params=params),
-                       dark_structure=display.get('dark_structure', {}), **({'neutral_grade': display['neutral_grade']} if 'neutral_grade' in display else {}))
+                       nxt_post=display.get('nxt_post'), dark_structure=display.get('dark_structure', {}), **({'neutral_grade': display['neutral_grade']} if 'neutral_grade' in display else {}))
         base_colour = None
     engine=engine_for(worker)
     def write(label,image,alpha,mode,amount,**metadata):
@@ -138,6 +138,16 @@ def _produce_layers(worker, source, valid, params, display, rgb, colour_report, 
         emit('RGB_Color',tuple(color_u16[..., c] for c in range(3)),observed_alpha,
              dict(filter='colour',mode='Color',opacity=1.,opacity_255=255,visible=True))
         combined=set_luminosity(color,combined)
+        post = display.get('nxt_post')
+        if post and (post['intensity'] or post['colour']):
+            from .nxt import postprocess
+            combined, snapshot = postprocess(combined, source, params, post)
+            image = quantize_u16(combined)
+            emit('NXT_POST_Normal', tuple(image[..., c] for c in range(3)), observed_alpha,
+                 dict(name='NXT Postprocessing', filter='nxt_post', mode='Normal',
+                      opacity=1., opacity_255=255, visible=True, normalization=snapshot.report,
+                      role='Enhanced RGB snapshot; hide to restore underlying layers'))
+            del snapshot
         for name,tint in colour_layers(combined,warmth=warmth,general_warmth=general_warmth,
                 reduce_green_sky=reduce_green_sky,green_reduction=green_reduction,background=warmth_background,valid=valid, neutral_grade=display.get('neutral_grade'), grade_rgb=rgb):
             image,mask = tint
@@ -275,7 +285,7 @@ def export_layered_package(worker, source, params, display, original_path, desti
         # Before the destination checks, as always: a failure here creates no folder.
         from .presentation import psb_presentation_settings
         display = dict(psb_presentation_settings(source, params.get('valid_mask'), rgb=rgb, params=params),
-                       dark_structure=display.get('dark_structure', {}), **({'neutral_grade': display['neutral_grade']} if 'neutral_grade' in display else {}))
+                       nxt_post=display.get('nxt_post'), dark_structure=display.get('dark_structure', {}), **({'neutral_grade': display['neutral_grade']} if 'neutral_grade' in display else {}))
         base_colour = None
     destination=Path(destination)
     if destination.exists():

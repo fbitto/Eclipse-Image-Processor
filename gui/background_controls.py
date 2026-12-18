@@ -1,5 +1,8 @@
 """Sky-sample controls and asynchronous source preparation before enhancement layers."""
+from functools import partial
 import numpy as np
+from . import nxt_controls
+from core.nxt import prepare as prepare_nxt
 from PySide6.QtCore import QObject
 from PySide6.QtWidgets import QCheckBox,QLabel,QPushButton
 from core.background import equalize_background,sample_grid,sample_allowed
@@ -8,10 +11,16 @@ from .components import CollapsibleSection,ScrollSafeComboBox
 from .factories import create_slider,create_slider_float
 
 
+def _prepare(base, *args, nxt):
+    baseline = equalize_background(base, *args)
+    return prepare_nxt(baseline, *nxt)
+
+
 class BackgroundExtraction(QObject):
     def __init__(self,window):
         super().__init__(window)
         self.w=window
+        self.nxt_report = self.linear_baseline = self.progress = self.cancel_event = None
         self.base=None;self.points=None;self.report=None
         self.dirty=False;self.thread=None;self.export_pending=False
 
@@ -133,9 +142,13 @@ class BackgroundExtraction(QObject):
 
     def reset_source(self,loaded,project):
         self.base=loaded;self.report=None
-        if project is None:self.points=None
-        self.dirty=self.w.chk_background.isChecked()
-        self.w.lbl_background_fit.setText('Background fit pending.' if self.dirty else 'Background equalization is off.')
+        self.linear_baseline = self.nxt_report = None
+        self.w.btn_nxt_diff.setEnabled(False)
+        if project is None:
+            nxt_controls.reset(self.w)
+            self.points=None
+        self.dirty=self.w.chk_background.isChecked() or self.w.chk_nxt.isChecked()
+        self.w.lbl_background_fit.setText('Background fit pending.' if self.w.chk_background.isChecked() else 'Background equalization is off.')
         self.overlay()
 
     def start(self):
@@ -146,13 +159,19 @@ class BackgroundExtraction(QObject):
         try:
             if w.chk_background.isChecked() and w.combo_input_state.currentData()!='linear':
                 raise ValueError('Background equalization requires linear input')
-            self.thread=TaskThread(equalize_background,self.base,*self.fit_parameters(),parent=w)
+            nxt = nxt_controls.snapshot(w)
+            function = partial(_prepare, nxt=nxt) if nxt else equalize_background
+            self.thread=TaskThread(function,self.base,*self.fit_parameters(),parent=w)
+            if nxt:
+                self.cancel_event = nxt[-1]
+                self.progress = nxt_controls.progress(w, self.cancel_event)
+                self.thread.nxt_revision = w._preview_revision
             self.thread.finished.connect(self.finished)
             w.control_sidebar.setEnabled(False);w.zoom_toolbar.setEnabled(False)
-            w.status_label.setText('Status: Fitting background model…')
+            w.status_label.setText('Status: Preparing NXT…' if nxt else 'Status: Fitting background model…')
             self.thread.start()
         except Exception as error:
-            self.thread=None;self.export_pending=False;w.lbl_background_fit.setText(str(error));w.status_label.setText(f'Status: Background failed — {error}')
+            self.thread=None;self.export_pending=False;w.lbl_background_fit.setText(str(error));w.status_label.setText(f'Status: Preparation failed — {error}')
 
     def fit_parameters(self):
         w=self.w
@@ -165,16 +184,30 @@ class BackgroundExtraction(QObject):
 
     def finished(self):
         w=self.w;thread=self.thread;self.thread=None
+        cancelled = self.cancel_event is not None and self.cancel_event.is_set()
+        if self.progress is not None:
+            self.progress.reset()
+            self.progress.deleteLater()
+            self.progress = self.cancel_event = None
         w.control_sidebar.setEnabled(True);w.zoom_toolbar.setEnabled(True)
         try:
             if w._closing:return
-            if thread.args[0] is not self.base or thread.args[1:] != self.fit_parameters():
+            if cancelled:
+                self.export_pending = False
+                w.has_pending_request = False
+                w.status_label.setText('Status: NXT cancelled. Calculate to retry.')
+                return
+            if (thread.args[0] is not self.base or thread.args[1:] != self.fit_parameters()
+                    or getattr(thread, 'nxt_revision', w._preview_revision) != w._preview_revision):
                 self.dirty=True
                 if w.auto_calculate or w.has_pending_request or self.export_pending:
                     w.dispatch_pipeline_request()
                 return
             if thread.error is not None:raise ValueError(thread.error)
             result=thread.result
+            self.nxt_report = result.get('nxt')
+            self.linear_baseline = result.get('linear_baseline')
+            w.btn_nxt_diff.setEnabled(self.linear_baseline is not None)
             self.points=result['points'];self.report=result['report'];self.dirty=False
             w.full_raw_image=result['full'];w.full_source_rgb=result['rgb']
             w._display_reference_source=w.full_raw_image;w._display_bounds=result.get('display_bounds')
@@ -190,6 +223,6 @@ class BackgroundExtraction(QObject):
             else:w.dispatch_pipeline_request()
         except Exception as error:
             self.export_pending=False
-            w.lbl_background_fit.setText(str(error));w.status_label.setText(f'Status: Background failed — {error}')
+            w.lbl_background_fit.setText(str(error));w.status_label.setText(f'Status: Preparation failed — {error}')
         finally:
             thread.deleteLater();w._finish_close()

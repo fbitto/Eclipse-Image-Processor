@@ -291,6 +291,8 @@ class EclipseProcessorApp(QMainWindow):
         self.preparation_layout=create_filter_group('PREPARATION',control_layout)
         self._build_geometry_section(self.preparation_layout)
         self.background.build(self.preparation_layout)
+        from .nxt_controls import build_nxt
+        build_nxt(self, self.preparation_layout)
         self._build_filters_section(control_layout)
         add_layer_opacities(self)
         for section in (self.sec_nrgf, self.sec_nafe, self.sec_fnrgf, self.sec_mgn, self.sec_wow, self.sec_rhef,
@@ -897,6 +899,9 @@ class EclipseProcessorApp(QMainWindow):
     def on_input_state_changed(self, *_):
         warning = getattr(self, '_input_linearity_warning', '')
         state = self.combo_input_state.currentData()
+        if self.chk_nxt.isChecked() and not getattr(self, '_restoring_settings', False):
+            self.background.dirty = True
+            self.btn_nxt_diff.setEnabled(False)
         self.limb.protect.setEnabled(state == 'linear')
         if state != 'linear':
             self.limb.protect.setChecked(False)
@@ -987,6 +992,9 @@ class EclipseProcessorApp(QMainWindow):
                 if self.chk_atmospheric_gradient.isChecked():
                     grade['atmospheric_gradient'] = dict(strength=self.sl_gradient_strength.value()/100,
                                                          angle=self.sl_gradient_angle.value())
+        if self.chk_nxt_post.isChecked() and (self.sl_nxt_post_intensity.value() or self.sl_nxt_post_colour.value()):
+            settings['nxt_post'] = dict(intensity=self.sl_nxt_post_intensity.value()/100,
+                                        colour=self.sl_nxt_post_colour.value()/100)
         if self._display_reference_source is self.full_raw_image and self._display_bounds is not None:
             settings['normalization_range']=list(self._display_bounds)
         return settings
@@ -1037,6 +1045,9 @@ class EclipseProcessorApp(QMainWindow):
         """Lunar edits leave the solar sky-sample grid and radial limits intact."""
         self._colour_cache = self._preview_colour_cache = None
         self._colour_revision += 1
+        if self.chk_nxt.isChecked() and not getattr(self, '_restoring_settings', False):
+            self.background.dirty = True
+            self.btn_nxt_diff.setEnabled(False)
         # Wait for geometry edits to settle before preparing native RGB colour.
         self.presentation_timer.start(100)
         self.dispatch_pipeline_request_if_auto()
@@ -1114,6 +1125,7 @@ class EclipseProcessorApp(QMainWindow):
         if self._closing or getattr(self, '_restoring_settings', False):
             return
         self._preview_revision += 1
+        self.btn_nxt_post_diff.setEnabled(False)
         if self.image_label.zoom is not None:
             self.image_label.set_pending(True,None if self.auto_calculate else 'Settings changed · press Calculate')
         if self.is_processing:
@@ -1291,6 +1303,8 @@ class EclipseProcessorApp(QMainWindow):
         if params['tangential_outer'] and params['tangential_outer'] <= params['tangential_inner']:
             raise ValueError('Tangential outer radius must exceed inner radius or be zero')
         params['background_extraction']=self.background.report
+        if self.background.nxt_report is not None and not self.background.dirty:
+            params['nxt'] = self.background.nxt_report
         params = prepare_parameters(params, self.full_raw_image.shape[:2],
                                     self.preview_image.shape[:2], target_shape)
         data = self.full_raw_image if tuple(target_shape) == self.full_raw_image.shape[:2] else self.preview_image
@@ -1301,6 +1315,10 @@ class EclipseProcessorApp(QMainWindow):
                 data = self._half_source[1]
             params["valid_mask"] = np.isfinite(data)
         self.limb.add_parameters(params, target_shape)
+        # Disabling coverage statistics must not expose unverified pixels to NXT.
+        if (not include_mask and self.chk_nxt_post.isChecked() and self.limb.coverage
+                and 'statistics_mask' not in params):
+            params['_nxt_coverage'] = self.limb.coverage[self.full_raw_image.shape[:2]]
         if self.limb.model and self.limb.protect.isChecked() and self.combo_input_state.currentData() == 'linear':
             from core.inner_limit import InnerLimit
             raw = self.original_source_rgb
@@ -1476,7 +1494,10 @@ class EclipseProcessorApp(QMainWindow):
         def redetect(image):
             from core.eclipse_geometry import fit_gap
             return detect(image), fit_gap(image)
-        self._geometry_thread = TaskThread(redetect, self.full_raw_image, parent=self)
+        reference = (self.background.base['full'] if self.background.linear_baseline is not None
+                     else self.full_raw_image)
+        self._geometry_thread = TaskThread(redetect, reference, parent=self)
+        self._geometry_thread.source_identity = self.full_raw_image
         self._geometry_thread.finished.connect(self._on_geometry_detected)
         self._geometry_thread.start()
 
@@ -1485,7 +1506,7 @@ class EclipseProcessorApp(QMainWindow):
         self._geometry_thread = None
         self.control_sidebar.setEnabled(True)
         self.zoom_toolbar.setEnabled(True)
-        if not self._closing and thread.args[0] is self.full_raw_image:
+        if not self._closing and thread.source_identity is self.full_raw_image:
             if thread.error is not None:
                 self.status_label.setText(f'Status: Lunar detection failed — {thread.error}')
             else:
@@ -1918,6 +1939,7 @@ class EclipseProcessorApp(QMainWindow):
                 psb_exposure_ev=self.sl_psb_exposure.value()/100 if hasattr(self,'sl_psb_exposure') else 0.,
                 psb_preview_jpeg=self.btn_psb_preview.isChecked() if hasattr(self,'btn_psb_preview') else False,
                 input_state=self.combo_input_state.currentData(), export_linear=True,
+                linear_baseline=self.background.linear_baseline,
                 project_settings=capture_settings(self))
         except (ValueError, TypeError, OverflowError, OSError, MemoryError) as error:
             self.status_label.setText(f"Status: Export failed - {error}")
@@ -1995,6 +2017,8 @@ class EclipseProcessorApp(QMainWindow):
             source = half_source if half else self.full_raw_image if native else self.raw_image
             params = self.collect_filter_parameters(source.shape, include_mask=False)
             display = self.collect_display_parameters()
+            if self.background.dirty:
+                display.pop('nxt_post', None)
             if self.show_original_mode:
                 display = dict(display, blend=0.)
             ready = self._preview_ready_status
@@ -2013,6 +2037,7 @@ class EclipseProcessorApp(QMainWindow):
                 has_layers=native or getattr(self,'_has_layer_result',False),
                 engine=engine_for(self.filter_worker), worker=self.filter_worker,
                 rgb=self.full_source_rgb,
+                linear_baseline=self.background.linear_baseline,
                 original_rgb=self.original_source_rgb,
                 prominences_enabled=self.chk_prominences.isChecked() and not self.show_original_mode,
                 prominence_exposure_ev=self.sl_prominence_exposure.value()/100,
@@ -2078,6 +2103,12 @@ class EclipseProcessorApp(QMainWindow):
         if job['colour_revision'] == self._colour_revision and job['source_identity'] is self.full_raw_image:
             job.update(colour_cache=self._colour_cache, preview_cache=self._preview_colour_cache)
         self._presentation_request = None
+        if job['display'].get('nxt_post') and not job['show_original'] and not self.background.dirty:
+            from threading import Event
+            from .nxt_controls import progress
+            job['nxt_cancel'] = Event()
+            job['nxt_cache'] = self.nxt_post_cache
+            self.nxt_progress = progress(self, job['nxt_cancel'], 'Rendering NXT postprocessing…')
         self._presentation_thread = TaskThread(render_snapshot, job, parent=self)
         self._presentation_thread.finished.connect(self._on_presentation_finished)
         self._update_preview_spinner()
@@ -2087,6 +2118,11 @@ class EclipseProcessorApp(QMainWindow):
         thread = self._presentation_thread
         self._presentation_thread = None
         job = thread.args[0]
+        if 'nxt_cancel' in job:
+            self.nxt_progress.reset()
+            self.nxt_progress.deleteLater()
+            if job['nxt_cancel'].is_set():
+                thread.error = 'NXT cancelled'
         if (thread.error is None and thread.result[4] is None and not self._closing
                 and job['colour_revision'] == self._colour_revision
                 and job['source_identity'] is self.full_raw_image):
@@ -2095,6 +2131,9 @@ class EclipseProcessorApp(QMainWindow):
                 and job['source_identity'] is self.full_raw_image
                 and job['filter_revision'] == self._preview_revision
                 and job.get('half',False) == (self.image_label.zoom == .5)):
+            if not job['show_original']:
+                self.nxt_post_cache = job.get('nxt_result') if thread.error is None else None
+                self.btn_nxt_post_diff.setEnabled(self.nxt_post_cache is not None)
             if thread.error is not None:
                 self.status_label.setText(f'Status: Presentation failed — {thread.error}')
                 self.image_label.set_pending(True,'Native rendering failed · see status')
@@ -2106,10 +2145,12 @@ class EclipseProcessorApp(QMainWindow):
                     self.lbl_psb_presentation.setText(f"Auto scale: {psb_settings['automatic_scale']:.5g} · Exposure: {psb_settings['exposure_ev']:+.2f} EV\nPSB preview{pending}")
                 else:
                     self.lbl_psb_presentation.setText(f'Auto scale + {self.sl_psb_exposure.value()/100:+.2f} EV · Asinh 10')
-                if grade_error:
+                # An older presentation of the baseline can finish after a
+                # failed NXT run. Keep the preparation diagnostic visible.
+                if grade_error and not (self.background.dirty and self.chk_nxt.isChecked()):
                     message = f'Status: Neutral color grade unavailable — {grade_error}'
                     self.status_label.setText(message)
-                elif self.status_label.text().startswith('Status: Neutral color grade unavailable'):
+                elif not grade_error and self.status_label.text().startswith('Status: Neutral color grade unavailable'):
                     self.status_label.setText(job.get('ready_status') or 'Status: Preview ready')
                 if native_pixels is not None:
                     self._native_display_revision=self._presentation_revision
@@ -2201,6 +2242,14 @@ class EclipseProcessorApp(QMainWindow):
     def closeEvent(self, event: QCloseEvent):
         """Defer closing until background tasks finish; keep Qt responsive."""
         self._closing = True
+        if self.nxt_test_thread is not None:
+            self.nxt_test_thread.args[0].set()
+        if self._presentation_thread is not None:
+            cancel = self._presentation_thread.args[0].get('nxt_cancel')
+            if cancel is not None:
+                cancel.set()
+        if self.background.cancel_event is not None:
+            self.background.cancel_event.set()
         self.recalculation_timer.stop()
         self.presentation_timer.stop()
         self._presentation_request = None
@@ -2210,7 +2259,7 @@ class EclipseProcessorApp(QMainWindow):
         self.persistent_thread.quit()
         busy = (self._export_thread is not None or self._load_thread is not None
                 or self._half_thread is not None or self._geometry_thread is not None or self._presentation_thread is not None
-                or self.background.thread is not None
+                or self.background.thread is not None or self.nxt_test_thread is not None
                 or self.persistent_thread.isRunning())
         if busy:
             self.control_sidebar.setEnabled(False)

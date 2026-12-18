@@ -142,6 +142,12 @@ def validate_settings(window,settings):
     if isinstance(values,dict):
         values={k:v for k,v in values.items() if k != 'sl_achf_background'}
     optional={'sl_dark_structure_amount','sl_dark_structure_layers','sl_dark_structure_iterations'} | set(filter_widgets(window)) | {'combo_normalization_mode','chk_statistics_separate_ael','btn_psb_preview','chk_prominences','sl_prominence_exposure','combo_background_degree','sl_prominence_saturation','sl_prominence_contrast','sl_prominence_edge_softness'}
+    post = {'chk_nxt_post', 'sl_nxt_post_intensity', 'sl_nxt_post_colour'}
+    if isinstance(values, dict) and not post.intersection(values):
+        optional.update(post)
+    nxt = {'chk_nxt', 'sl_nxt_intensity', 'sl_nxt_colour'}
+    if isinstance(values, dict) and not nxt.intersection(values):
+        optional.update(nxt)
     optional.update(('chk_neutral_grade', 'sl_corona_temperature', 'sl_sky_temperature', 'sl_sky_level'))
     optional.update(('chk_rgb_alignment', 'chk_atmospheric_gradient', 'sl_gradient_strength', 'sl_gradient_angle'))
     optional.update(f'sl_rgb_offsets.{i}' for i in range(4))
@@ -225,6 +231,8 @@ def _apply_settings(window,settings):
     previous=window.auto_calculate
     window.auto_calculate=False
     try:
+        from .nxt_controls import reset
+        reset(window)
         reset_filter_defaults(window,ael=False)
         if 'combo_nrgf_partial_annuli' not in values:
             window.combo_nrgf_partial_annuli.setCurrentIndex(0)
