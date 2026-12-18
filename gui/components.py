@@ -3,7 +3,7 @@
 
 from shiboken6 import isValid
 from PySide6.QtCore import QEvent, QObject, QPointF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QCursor, QPainter, QWheelEvent
+from PySide6.QtGui import QColor, QCursor, QMouseEvent, QPainter, QWheelEvent
 from PySide6.QtWidgets import (
     QApplication,
     QAbstractScrollArea,
@@ -65,6 +65,22 @@ class ScrollSafeSlider(QSlider):
             self.value_label.setEnabled(self.isEnabled())
             self.title_label.setEnabled(self.isEnabled())
 
+    def mouseMoveEvent(self, event):
+        if event.buttons() == Qt.MouseButton.NoButton:
+            # A release can be lost when the window or mouse grab changes.
+            # Clear Qt's pressed control before accepting another drag.
+            if self.isSliderDown() or self.repeatAction() != QSlider.SliderAction.SliderNoAction:
+                release = QMouseEvent(
+                    QEvent.Type.MouseButtonRelease, event.position(),
+                    event.globalPosition(), Qt.MouseButton.LeftButton,
+                    Qt.MouseButton.NoButton, event.modifiers(),
+                )
+                super().mouseReleaseEvent(release)
+                self.setSliderDown(False)
+            event.ignore()
+            return
+        super().mouseMoveEvent(event)
+
     def mouseDoubleClickEvent(self, event):
         default = self.property('reset_value')
         if default is not None and event.button() == Qt.MouseButton.LeftButton:
@@ -118,7 +134,7 @@ class OpacitySlider(ScrollSafeSlider):
         event.accept()
 
     def mouseMoveEvent(self, event):
-        if self.isSliderDown():
+        if self.isSliderDown() and event.buttons() & Qt.MouseButton.LeftButton:
             self._move_to(event.position())
             event.accept()
         else:

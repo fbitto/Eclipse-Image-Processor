@@ -595,6 +595,39 @@ class GuiInteractionTests(unittest.TestCase):
         self.assertIn('support radius = 20.0 preview px', output.getvalue())
         self.assertNotIn('arcsec/pixel', output.getvalue())
 
+    def test_neutral_colour_sliders_ignore_hover_after_missed_release(self):
+        from PySide6.QtCore import QEvent
+        from PySide6.QtGui import QMouseEvent
+        from PySide6.QtWidgets import QStyle, QStyleOptionSlider
+
+        w = self.window
+        for slider in (w.sl_corona_temperature, w.sl_sky_temperature,
+                       w.sl_sky_level, w.sl_nrgf_opacity):
+            with self.subTest(slider=slider.accessibleName()):
+                slider.setEnabled(True)
+                slider.resize(240, 24)
+                option = QStyleOptionSlider()
+                slider.initStyleOption(option)
+                if hasattr(slider, '_position_option'):
+                    option = slider._position_option()
+                handle = slider.style().subControlRect(
+                    QStyle.ComplexControl.CC_Slider, option,
+                    QStyle.SubControl.SC_SliderHandle, slider)
+                QTest.mousePress(slider, Qt.MouseButton.LeftButton, pos=handle.center())
+                self.assertTrue(slider.isSliderDown())
+                before = slider.value()
+                point = QPoint(slider.width()-1, slider.height()//2)
+                for _ in range(2):
+                    hover = QMouseEvent(
+                        QEvent.Type.MouseMove, QPointF(point),
+                        QPointF(slider.mapToGlobal(point)), Qt.MouseButton.NoButton,
+                        Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier)
+                    QApplication.sendEvent(slider, hover)
+                    self.assertEqual(slider.value(), before)
+                    self.assertFalse(slider.isSliderDown())
+                QTest.mouseRelease(slider, Qt.MouseButton.LeftButton, pos=point)
+                self.assertEqual(slider.value(), before)
+
     def test_geometry_edits_restart_one_debounce_timer(self):
         self.window.txt_x.setText("20")
         QTest.qWait(350)
