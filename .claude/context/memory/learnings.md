@@ -99,3 +99,18 @@
 - The geometry panel keeps solar fields and lunar filter support independent. Block the panel's signals while installing measurements, then redraw once. Overlay checkboxes signal only a viewport update. Inspect coordinates with the application's LIGHTROOM_QSS and native image scale. Long decimals in the solar steppers scroll their leading digits out of view.
 
 - Solar geometry fields use GeometryEdit.value_text() for calculations and project settings. The visible text rounds to two decimals after editing. Keep local padding at zero on the narrow stepper buttons because the global horizontal padding clips the plus sign on macOS.
+
+- For cancellable NXT preparation, pass a threading.Event into TaskThread. Keep the progress dialog on the GUI thread and retain the original prepared arrays for exposure and companion float exports. The removed-signal widget paints only the visible rectangle.
+
+- NXT postprocessing uses the presentation job cancellation event and a separate preview cache. Keep the installation probe alive through QThread.finished and cancel it during close. Use CREATE_NO_WINDOW on Windows for CLI runs.
+
+- Qt sliders can retain their pressed control after a missed mouse release. On buttonless mouse movement, clear the stale native press and any custom slider-down state without changing the value. Regression tests should send a MouseMove with NoButton after a press.
+
+- In the macOS offscreen application theme, QSpinBox.NoButtons can reduce the embedded line editor to one pixel even when text() is correct. Crop coordinates use a scoped zero-width button rule in LIGHTROOM_QSS and test the rendered editor width. Keep native crop edges relative to ImageView.image_rect() across zoom and pan.
+- Crop-first export copies the selection in the worker and uses an isolated LayerEngine sharing the memory budget. Never absorb this cache into the full-source cache on QThread.finished.
+
+- Source framing uses QDialog.open() after decoding. Keep the dialog alive until its last preview thread finishes, cancel superseded jobs with individual Events and check the revision before displaying results. Keep the last filtered composition anchored in original coordinates across comparison and mask views. Use native pixel samples only for visible zoom tiles.
+
+- Use one source dialog timer and one worker for draft and refined previews. Geometry edits cancel both stages. Retain the last accepted working composition underneath the most recent proposal to avoid exposing original pixels when expanding after a smaller crop.
+
+- Scope each InWindowTooltips overlay to watched.window() so a parented dialog renders help in its own coordinates. Observe application events only while the host is visible. Hidden log windows can otherwise accumulate global filters across offscreen tests. During PySide teardown a final event can arrive after wrapper attributes have been cleared. Check the test output for eventFilter tracebacks even when unittest reports success.
