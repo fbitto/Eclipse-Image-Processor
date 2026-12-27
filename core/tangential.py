@@ -32,7 +32,12 @@ def scratch_bytes(shape, cx, cy):
     h, w = shape
     farthest = np.hypot(max(abs(cx), abs(w-1-cx)), max(abs(cy), abs(h-1-cy)))
     size, count = _tile_plan(_angular_samples(farthest))
-    return 128*h*w + size * min(count, int(farthest // 128) + 1)
+    tiles = size * min(count, int(farthest // 128) + 1)
+    if h*w >= 4_000_000:
+        # Cartesian radii, angles, detail, weighted input, masks, sorted
+        # pixel and tile indices. The polar halo grows with corner distance.
+        return max(140*h*w, 80*h*w + tiles) * 5 // 4
+    return 128*h*w + tiles
 
 
 def tangential_detail(image, cx, cy, radius, arc_sigma_deg=3., gain=1.,

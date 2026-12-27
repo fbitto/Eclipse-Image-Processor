@@ -16,7 +16,7 @@ An initial ISO01 4× trial failed the unchanged 0.95 synthetic detail-correlatio
 
 ## Settings and calculation
 
-Optional per-variant v4 controls persist as `achf_ael_controls.<variant>.encoding` and `.contrast`; numerical parameters are `encoding=normalization|bounded` and `contrast`. Missing controls reset to Follow and the variant's bounded gain limit. Each variant is independent. Gain is disabled and ignored in Follow mode. Bounded mode ignores global normalization in its cache; contrast changes recalculate the encoded layer, while opacity only recomposes cached layers. Receipts record the formula, scale, gain and local revision.
+Optional per-variant controls in [version 5 projects](settings.md) persist as `achf_ael_controls.<variant>.encoding` and `.contrast`; numerical parameters are `encoding=normalization|bounded` and `contrast`. Missing controls reset to Follow and the variant's bounded gain limit. Each variant is independent. Gain is disabled and ignored in Follow mode. Bounded mode ignores global normalization in its cache; contrast changes recalculate the encoded layer, while opacity only recomposes cached layers. Receipts record the formula, scale, gain and local revision.
 
 ## Qualification — 8 November 2026
 

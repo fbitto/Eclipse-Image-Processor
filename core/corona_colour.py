@@ -5,7 +5,7 @@ from scipy.ndimage import shift
 from .cancellation import check_cancelled
 
 
-def align_channels(guide, offsets, sx, sy):
+def align_channels(guide, offsets, sx, sy, *, protect_edge=False):
     """Apply native (red x, red y, blue x, blue y) shifts, positive right/down.
 
     The H×W×3 guide already contains NaN at missing samples. Don't extrapolate
@@ -19,6 +19,16 @@ def align_channels(guide, offsets, sx, sy):
     # A finite black disk has no chromatic information. Keep both its zero
     # coverage in the grade and the original colours of footprints crossing it.
     black = (guide[..., 0] == 0) & (guide[..., 1] == 0) & (guide[..., 2] == 0)
+    fade = None
+    if protect_edge:
+        import cv2
+        # The true missing edge can differ from a circle or a fitted ellipse.
+        support = np.isfinite(guide).all(axis=-1) & ~black
+        if not support.all():
+            fade = cv2.distanceTransform(support.view(np.uint8), cv2.DIST_L2, 5)
+            fade /= np.sqrt(sx*sy)
+            np.clip((fade-2.)/2., 0., 1., out=fade)
+            fade *= fade*(3.-2.*fade)
     for channel, (dx, dy) in zip((0, 2), moves.reshape(2, 2)):
         if dx == dy == 0:
             continue
@@ -26,7 +36,12 @@ def align_channels(guide, offsets, sx, sy):
         plane = guide[..., channel]
         plane[black] = np.nan
         moved = shift(plane, (dy*sy, dx*sx), order=1, mode='constant', cval=np.nan, prefilter=False)
-        np.copyto(plane, moved, where=np.isfinite(moved) & np.isfinite(plane))
+        good = np.isfinite(moved) & np.isfinite(plane)
+        if fade is not None:
+            np.subtract(moved, plane, out=moved, where=good)
+            moved *= fade
+            np.add(moved, plane, out=moved, where=good)
+        np.copyto(plane, moved, where=good)
         plane[black] = 0
         del moved
 

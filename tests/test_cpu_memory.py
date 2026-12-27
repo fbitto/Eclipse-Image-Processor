@@ -23,6 +23,53 @@ class MemoryTests(unittest.TestCase):
         self.memory = MemoryBudget(1024**2)
         self.engine = LayerEngine(self.memory)
 
+    def test_adaptive_ceiling_pressure_and_fallback(self):
+        gib = 1024**3
+        for size in (16, 32, 64):
+            with self.subTest(size=size), patch('core.memory.physical_memory_bytes', return_value=size*gib), \
+                    patch('core.memory.psutil.virtual_memory') as stats:
+                memory = MemoryBudget()
+                stats.return_value.available = size*gib
+                with memory.reserve('busy', size*gib*4//5):
+                    with self.assertRaises(MemoryError):
+                        with memory.reserve('extra', 1):
+                            self.fail()
+                stats.return_value.available = 5*gib
+                with memory.reserve('preview', gib):
+                    with memory.reserve('filter', gib, workers=8) as workers:
+                        self.assertEqual(workers, 3)
+                stats.side_effect = OSError()
+                with self.assertRaises(MemoryError):
+                    with memory.reserve('fallback', size*gib//2 + 1):
+                        self.fail()
+                self.assertEqual(memory.reserved, 0)
+
+    def test_reported_six_layer_export_capacity(self):
+        shape = (7169, 10242)
+        source = np.broadcast_to(np.float32(0.), shape)
+        params = dict(sx=4959.38, sy=3484.71, sr=509.22, nrgf_enabled=True,
+                      nafe_enabled=True, wow_enabled=True, tangential_enabled=True,
+                      achf_enabled=True, achf_variants={
+                          'adaptive': {'enabled': False}, 'ael_iso_04': {'enabled': True},
+                          'ael_angular_4': {'enabled': True}})
+        with patch('core.memory.physical_memory_bytes', return_value=65292*2**20), \
+                patch('core.memory.psutil.virtual_memory') as stats:
+            stats.return_value.available = 48*1024**3
+            memory = MemoryBudget()
+            engine = LayerEngine(memory)
+            # Run the real PSB preflight and batch admission, stopping before
+            # the six filters would materialize the broadcast canvas.
+            rgb = np.broadcast_to(np.float32(0.), (*shape, 3))
+            with memory.reserve('existing buffers', 6*1024**3), \
+                    patch.object(engine, '_dispatch', side_effect=ProcessingCancelled) as dispatch:
+                with self.assertRaises(ProcessingCancelled):
+                    export_images(source, params, {}, 'out.tif', 'in.tif', source_rgb=rgb,
+                                  export_layers=True, layers_format='psb', layer_cache=engine)
+                self.assertEqual(len(dispatch.call_args.args[2]), 6)
+                self.assertEqual(memory.reserved, 6*1024**3)
+                self.assertFalse(memory.pins)
+            self.assertEqual(memory.reserved, 0)
+
     def test_short_budget_prevents_filter_snapshot_and_export(self):
         self.memory.limit = self.source.nbytes + 1
         with patch.object(self.engine, '_calculate') as calculate:
@@ -151,13 +198,116 @@ class MemoryTests(unittest.TestCase):
                             angles = np.mod(-np.degrees(np.arctan2(x-cx, cy-y)), 360).astype(np.float32)
                             np.testing.assert_array_equal(fn.call_args.kwargs['position_angles'], angles)
 
+    def test_native_nafe_batch_does_not_reserve_future_composition(self):
+        # WOW sets the peak at 320 B/px plus 26 B/px shared. Reproduce
+        # admission without creating multi-gigabyte arrays or running the FFT.
+        source = np.broadcast_to(np.float32(0.), (4593, 5798))
+        params = dict(sx=3168, sy=2525, sr=272, nafe_enabled=True, wow_enabled=True,
+                      mgn_enabled=True, nrgf_enabled=True, fnrgf_enabled=True)
+        self.memory.limit = 12288 * 2**20
+        occupied = self.memory.limit - int(10320.3 * 2**20) - 40 * source.size
+        def dispatch(worker, image, pending, workers, batch):
+            self.assertEqual(len(pending), 5)
+            self.assertEqual(workers, 1)
+            self.assertEqual(self.memory.reserved, occupied + source.size * 26)
+            wow = next(task for task in pending if task.name == 'wow')
+            batch.claim(lambda room: [wow])
+            self.assertEqual(self.memory.reserved, occupied + source.size * 346)
+            batch.release(wow.scratch)
+            return 5
+        with self.memory.reserve('other buffers', occupied), \
+                patch('core.layer_engine.layer_workers', return_value=1), \
+                patch.object(self.engine, '_dispatch', side_effect=dispatch) as batch, \
+                patch.object(self.engine, '_render', return_value=source) as compose:
+            self.engine.render(None, source, params, {})
+            batch.assert_called_once()
+            compose.assert_called_once()
+        self.assertEqual(self.memory.reserved, 0)
+        self.assertFalse(self.memory.pins)
+
+    def test_low_memory_nafe_preview_and_cold_psb_match_roomy_budget(self):
+        import tempfile
+        from pathlib import Path
+        import tifffile
+        params = dict(sx=16, sy=16, sr=4, nafe_enabled=True, nafe_sigma=150., nafe_window=9)
+        expected = LayerEngine(MemoryBudget(2**20)).render(FilterWorker(), self.source, params, {})
+        self.memory.limit = 410 * self.source.size
+        actual = self.engine.render(FilterWorker(), self.source, params, {})
+        np.testing.assert_array_equal(actual, expected)
+        self.engine.clear()
+        rgb = np.repeat(self.source[..., None], 3, axis=2)
+        self.memory.limit = 430 * self.source.size
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)/'native.tif'
+            export_images(self.source, params, {}, str(out), 'original.tif',
+                          layer_cache=self.engine, source_rgb=rgb, export_layers=True, layers_format='psb')
+            self.assertTrue((out.parent/'native_PS_layers.psb').is_file())
+            self.assertEqual(tifffile.imread(out).shape, rgb.shape)
+        self.assertEqual(self.memory.reserved, 0)
+        self.assertFalse(self.memory.pins)
+
+    def test_native_nafe_uses_largest_fitting_level_count(self):
+        from core.ael_nafe import scratch_bytes
+        image = np.broadcast_to(np.float32(0.), (2048, 2048))
+        params = dict(nafe_enabled=True)
+        for levels in (1, 3, 5, 8):
+            scratch = scratch_bytes(image.shape, params, levels)
+            self.memory.limit = image.nbytes + 10 * image.size + scratch
+            with patch('core.ael_nafe.memory_bounded_workers', return_value=10), \
+                    patch.object(self.engine, 'layer', return_value=None) as layer:
+                self.engine.prepare(None, image, params)
+            self.assertEqual(layer.call_args.args[2]['_nafe_level_workers'], levels)
+            self.assertEqual(self.memory.reserved, 0)
+            self.assertNotIn('_nafe_level_workers', params)
+
+    def test_guided_wow_charges_padded_canvas_and_strips(self):
+        from core.layer_engine import _scratch_bytes
+        image = np.broadcast_to(np.float32(0.), (4593, 5797))
+        params = dict(wow_mode='ael_bilateral')
+        with patch('core.ael_wow.memory_bounded_workers', return_value=10):
+            eight = _scratch_bytes('wow', image, params)
+            ten = _scratch_bytes('wow', image, dict(params, wow_scales=10))
+        self.assertLess(eight, ten)
+        self.assertLess(ten, _scratch_bytes('wow', image, {}))
+
+    def test_nafe_level_fallback_is_exact_and_cacheable(self):
+        params = dict(sx=16, sy=16, sr=4, nafe_enabled=True, nafe_sigma=150., nafe_window=9)
+        worker = FilterWorker()
+        with patch('core.ael_nafe.memory_bounded_workers', return_value=2):
+            roomy = LayerEngine(MemoryBudget(2**20))
+            expected = roomy.render(worker, self.source, params, {})
+            self.assertEqual(roomy.layer(worker, self.source, params, 'nafe')['mapping']['level_workers'], 2)
+            self.memory.limit = 300 * self.source.size
+            actual = self.engine.render(worker, self.source, params, {})
+            cached = self.engine.layer(worker, self.source, params, 'nafe', calculate=False)
+            self.assertEqual(cached['mapping']['level_workers'], 1)
+            np.testing.assert_array_equal(actual, expected)
+        self.assertNotIn('_nafe_level_workers', params)
+        self.assertFalse(self.memory.pins)
+        self.assertEqual(self.memory.reserved, 0)
+
+    def test_nafe_rejects_insufficient_memory_and_never_retries_operator_errors(self):
+        params = dict(nafe_enabled=True, nafe_window=9)
+        with patch.object(self.engine, '_dispatch', side_effect=MemoryError('operator')) as batch:
+            self.memory.limit = 230 * self.source.size
+            with self.assertRaisesRegex(MemoryError, 'NAFE filter batch'):
+                self.engine.prepare(None, self.source, params)
+            batch.assert_not_called()
+            self.memory.limit = 500 * self.source.size
+            with self.assertRaisesRegex(MemoryError, 'operator'):
+                self.engine.prepare(None, self.source, params)
+            batch.assert_called_once()
+        self.assertEqual(self.memory.reserved, 0)
+
     def test_batch_reduces_workers_before_submitting_filters(self):
         params = dict(self.params, wow_enabled=True, wow_str=100)
         self.memory.limit = self.source.size * 400
         with patch('core.layer_engine.layer_workers', return_value=2), \
-             patch.object(self.engine, '_dispatch', return_value=2) as dispatch:
+             patch.object(self.engine, 'layer', return_value=None) as layer, \
+             patch('core.layer_scheduler.log') as events:
             self.engine.prepare(None, self.source, params)
-            self.assertEqual(dispatch.call_args.args[-1], 1)
+            self.assertEqual(layer.call_count, 4)
+            self.assertTrue(any('scratch limit' in str(call) for call in events.call_args_list))
         self.assertEqual(self.memory.reserved, 0)
 
     def test_concurrent_export_failure_does_not_leak_reservations(self):

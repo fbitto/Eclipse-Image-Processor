@@ -104,7 +104,7 @@ def _adjustment(group, cls, name, data, mask, mode, opacity):
     return layer
 
 
-def add_color_correction(doc, rgb, valid, geometry):
+def add_color_correction(doc, rgb, valid, geometry, prepared=None):
     """Append a Normal/50% group with a snapshot base and three native adjustments."""
     from psd_tools.api.layers import Group
     from psd_tools.api.adjustments import GradientMap, ColorBalance, HueSaturation
@@ -114,7 +114,7 @@ def add_color_correction(doc, rgb, valid, geometry):
     from psd_tools.psd.image_resources import ImageResource, VersionInfo
     from .psb_export import add_layer
     check_cancelled()
-    (corona,sky),mask_info=correction_masks(rgb,valid,geometry)
+    (corona,sky),mask_info=prepared or correction_masks(rgb,valid,geometry)
     group=Group.new(doc,'Color Correction')
     group.blend_mode=BlendMode.NORMAL
     group.opacity=128
@@ -154,7 +154,7 @@ def add_color_correction(doc, rgb, valid, geometry):
                 base_snapshot=True,preview=False,tiff_jpeg=False)
 
 
-def verify_color_correction(doc, rgb, valid, geometry):
+def verify_color_correction(doc, rgb, valid, geometry, prepared=None):
     """Verify hierarchy, native parameter blocks, full-resolution mask bytes and profile."""
     from psd_tools.constants import BlendMode, ChannelID, Resource
     from psd_tools.api.adjustments import GradientMap, ColorBalance, HueSaturation
@@ -188,7 +188,7 @@ def verify_color_correction(doc, rgb, valid, geometry):
         raise ValueError('Color Correction balance mismatch')
     if hue.enable_colorization or hue.master!=(0,0,0) or [tuple(item[1]) for item in hue.data]!=[(0,0,0)]*3+[(0,-10,0),(0,-20,0),(0,0,0)]:
         raise ValueError('Color Correction hue/saturation mismatch')
-    (corona,sky),_=correction_masks(rgb,valid,geometry)
+    (corona,sky),_=prepared or correction_masks(rgb,valid,geometry)
     for layer,mask,mode,opacity in ((gradient,corona,BlendMode.COLOR,76),(balance,corona,BlendMode.COLOR,76),(hue,sky,BlendMode.NORMAL,255)):
         if layer.blend_mode!=mode or layer.opacity!=opacity or not layer.visible or not layer.has_mask():
             raise ValueError('Color Correction adjustment metadata mismatch')

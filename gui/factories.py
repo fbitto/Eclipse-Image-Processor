@@ -49,7 +49,7 @@ def create_slider(
     lbl_val = QLineEdit(str(default_v))
     lbl_val.setFont(QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont))
     if tooltip:
-        lbl_val.setToolTip(tooltip)
+        lbl_val.setToolTip(tooltip + ' Type a value and press Enter to apply it.')
 
     row.addWidget(lbl_name)
 
@@ -57,7 +57,7 @@ def create_slider(
     slider.setRange(min_v, max_v)
     slider.setValue(default_v)
     if tooltip:
-        slider.setToolTip(tooltip)
+        slider.setToolTip(tooltip + ' Double-click to reset.')
 
     slider.value_label = lbl_val
     slider.title_label = lbl_name
@@ -218,7 +218,7 @@ def create_stepper_input(
     row.setSpacing(2)
 
     btn_minus = QPushButton("−")
-    btn_minus.setToolTip(f"Decrease {label_text.rstrip(':')} by 1. {tooltip or ''}".strip())
+    btn_minus.setToolTip(f"Decrease {label_text.rstrip(':')} by one native pixel. Hold to repeat.")
     btn_minus.setFixedSize(20, 24)
     btn_minus.setStyleSheet("padding: 0;")
     btn_minus.setAutoRepeat(True)
@@ -235,7 +235,7 @@ def create_stepper_input(
         txt.setToolTip(tooltip)
 
     btn_plus = QPushButton("+")
-    btn_plus.setToolTip(f"Increase {label_text.rstrip(':')} by 1. {tooltip or ''}".strip())
+    btn_plus.setToolTip(f"Increase {label_text.rstrip(':')} by one native pixel. Hold to repeat.")
     btn_plus.setFixedSize(20, 24)
     btn_plus.setStyleSheet("padding: 0;")
     btn_plus.setAutoRepeat(True)
@@ -285,15 +285,15 @@ def create_filter_group(group_title: str, control_layout: QVBoxLayout) -> QVBoxL
 
     title_label = QLabel(group_title.upper())
     group_help={
-        'PREPARATION':'Declare the input type, set solar geometry and prepare sky samples before enhancement.',
-        'APPEARANCE':'Exposure, neutral sky and corona grading, dark structures and original prominences for preview and presented exports.',
-        'EXPORT':'Export the finished image, choose an editable layer format, or save a settings JSON for later.',
-        'FILTER STATISTICS & NORMALIZATION':'Choose samples used to estimate filter models and how signed detail is displayed. Statistical exclusions do not replace missing-data validity. Per-filter contrast choices can override global normalization. Hidden in Basic; values are retained.',
-        'RADIAL ENHANCEMENT':'Reduce the radial brightness falloff so faint corona is easier to see. These filters use the reference disk center and radius.',
-        'RADIAL HISTOGRAM EQUALIZATION':'Adjust contrast by ranking working-input intensities within radial distributions.',
-        'MULTI-SCALE / WAVELETS':'Extract contrast at multiple spatial scales from the shared working input, including enabled background equalization.',
-        'SHARPENING':'Independent signed-detail layers; each starts from the shared working input, including enabled background equalization.',
-        'PHOTOSHOP PRESENTATION':'Automatic exposure and manual EV adjustment for presented TIFF, JPEG and Photoshop layers. Preview PSB presentation affects only the viewport; float32 working sources retain their units.',
+        'PREPARATION':'Choose the input type and check the solar geometry and sky samples for the working image before enhancing detail.',
+        'APPEARANCE':'Adjust exposure, color and detail for preview and export. The working source files keep their original numerical units.',
+        'EXPORT':'Save the image and its settings, add editable layers or save only the settings for later.',
+        'FILTER STATISTICS & NORMALIZATION':'Choose which pixels inform the filter models and how layers display contrast. Excluding samples here preserves the source pixels. These settings stay active in Basic.',
+        'RADIAL ENHANCEMENT':'Reveal the faint outer corona by reducing the brightness drop with distance from the Sun. Check the solar center and radius first.',
+        'RADIAL HISTOGRAM EQUALIZATION':'Bring out detail by comparing brightness at similar distances from the Sun.',
+        'MULTI-SCALE / WAVELETS':'Enhance fine and broad structures independently. Each filter starts from the same prepared image.',
+        'SHARPENING':'Reveal bright and dark detail in separate layers. Adjust each layer’s opacity to control how strongly it contributes.',
+        'PHOTOSHOP PRESENTATION':'Set the exposure for TIFF, JPEG and Photoshop layers. The presentation preview switch changes only the view.',
     }
     title_label.setToolTip(group_help[group_title])
     title_label.setStyleSheet("""

@@ -9,6 +9,7 @@ import numpy as np
 from scipy.interpolate import CubicHermiteSpline, CubicSpline, PchipInterpolator
 from scipy.ndimage import median_filter
 from .cancellation import check_cancelled
+from .parallelism import map_in_threads
 from .ael_achf import display_detail
 
 
@@ -340,12 +341,19 @@ def _continuous_nrgf(img, valid, geometry, *, bin_px=2., robust=True, min_count=
             continue
         lo, hi = cuts[run[0]], cuts[run[-1]+1]
         au, ru = values[lo:hi].astype(np.float64), radii[lo:hi].astype(np.float64)
-        best, cands = None, [('lin', None), ('log', None)]
-        for tr in cands:
-            f = fit(run, tr)
+        # Fit only the compact node vectors concurrently. Evaluate full
+        # residual images serially, retaining the linear tie break.
+        transforms = [('lin', None), ('log', None)]
+        fits = map_in_threads(lambda tr: fit(run, tr), transforms,
+                              workers=1 if hi-lo < 500_000 else None)
+        if fits[1] is None and fits[0] is not None:
+            scale = float(np.median(np.abs(fits[0][0])))
+            if scale > 0:
+                transforms[1] = ('asinh', scale)
+                fits[1] = fit(run, transforms[1])
+        best = None
+        for tr, f in zip(transforms, fits):
             if f is None:
-                if tr[0] == 'log' and best is not None and np.median(np.abs(best[2])) > 0:
-                    cands.append(('asinh', float(np.median(np.abs(best[2])))))   # best[2]: the linear nodes
                 continue
             nd, s1, s2 = f
             y = smooth(nd, run)

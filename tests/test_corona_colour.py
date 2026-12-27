@@ -25,6 +25,20 @@ class CoronaColourTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             align_channels(guide, [np.nan, 0, 0, 0], 1, 1)
 
+    def test_alignment_protects_native_edge_without_moving_gaps(self):
+        y, x = np.indices((30, 30), dtype=np.float32)
+        original = np.stack((x+1, y+1, x+2), axis=-1)
+        original[:, :10] = np.nan
+        for scale in (1., .5):
+            guide = original.copy()
+            align_channels(guide, [-1, 0, 1, 0], scale, scale, protect_edge=True)
+            np.testing.assert_array_equal(guide[:, :10+int(2*scale)], original[:, :10+int(2*scale)])
+            np.testing.assert_array_equal(guide[..., 1], original[..., 1])
+            np.testing.assert_array_equal(guide[:, 15, 0], original[:, 15, 0]+scale)
+            np.testing.assert_array_equal(guide[:, 15, 2], original[:, 15, 2]-scale)
+            if scale == 1:
+                self.assertEqual(guide[10, 12, 0], original[10, 12, 0]+.5)
+
     def test_fit_removes_only_the_selected_axis_and_preserves_outer_sky(self):
         y, x = (np.indices((260, 260))-130)/40
         r = np.hypot(x, y)
@@ -77,8 +91,11 @@ class CoronaColourTests(unittest.TestCase):
         grade = dict(sky_temperature=0, corona_temperature=0, sky_level=1)
         def run(**options):
             return grade_layers(np.nan_to_num(guide), guide, dict(grade, **options), bg)
-        base = run()
-        bypass = run(rgb_offsets=[0]*4, atmospheric_gradient=dict(strength=0, angle=10))
+        from core.parallelism import filter_budget
+        with filter_budget(1):
+            base = run()
+        with filter_budget(4):
+            bypass = run(rgb_offsets=[0]*4, atmospheric_gradient=dict(strength=0, angle=10))
         for (_, a), (_, b) in zip(base, bypass):
             for i, j in zip(a, b):
                 np.testing.assert_array_equal(i, j)

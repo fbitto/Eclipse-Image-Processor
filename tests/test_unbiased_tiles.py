@@ -31,6 +31,20 @@ class UnbiasedTileTests(unittest.TestCase):
             np.testing.assert_array_equal(actual[0].astype('f'), expected[0].astype('f'))
             np.testing.assert_array_equal(actual[1], expected[1])
 
+    def test_parallel_edge_bands_match_serial_at_mask_and_tile_seams(self):
+        from core.parallelism import filter_budget
+        image = np.random.default_rng(42).normal(size=(1440, 1440)).astype(np.float32)
+        image[250:272, 501:520] = np.nan
+        image[1024, 1024] = np.inf
+        mask = np.isfinite(image)
+        kernel = ael_edges.gaussian_kernel(1.5)
+        with filter_budget(1):
+            serial = ael_edges.local_fit(image, mask, kernel)
+        with filter_budget(4):
+            parallel = ael_edges.local_fit(image, mask, kernel)
+        for actual, expected in zip(parallel, serial):
+            np.testing.assert_array_equal(actual, expected)
+
     def test_batch_shares_only_matching_radial_profiles(self):
         y, x = np.ogrid[:128, :160]
         r = np.hypot(x-80, y-64)

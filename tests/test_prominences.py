@@ -28,6 +28,17 @@ def scene():
 
 
 class ProminenceTests(unittest.TestCase):
+    def test_preview_bounds_match_full_masked_export(self):
+        rgb, p = scene()
+        for axes in [(80.4, 64.2, 24., 18., 31.), (5., 8., 41., 31., 83.),
+                     (-100., -50., 9., 7., 0.)]:
+            geometry = dict(p, limb=dict(axes=axes))
+            settings = prominence_settings(rgb, geometry, contrast=1.3, edge_softness=7.)
+            image, mask = prominence_layer(rgb, geometry, settings)
+            preview, alpha = prominence_layer(rgb, geometry, settings, masked_only=True)
+            np.testing.assert_array_equal(alpha, mask)
+            np.testing.assert_array_equal(preview[mask > 0], image[mask > 0])
+
     def test_soft_highlights_keep_order_at_high_exposure(self):
         rgb=np.zeros((32,48,3),np.float32)
         for x,value in enumerate((.25,.5,1.,2.,4.),start=20):rgb[16,x]=np.array([1.,.15,.1])*value

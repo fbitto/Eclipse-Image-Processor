@@ -1,47 +1,65 @@
 # Technical documentation
 
-The current release is [Eclipse Image Processor v0.7.3](release-notes-0.7.3.md), dated 15 December 2026. Dated reports document the builds they tested.
+These guides follow the current source tree. See the [v0.7.3 release notes](release-notes-0.7.3.md) for the last tagged build.
 
-## CPU handoff
+## Common tasks
 
-[Baseline and AEL review](cpu-delivery-a.md) · [Memory](cpu-delivery-b.md) · [Preview and export](cpu-delivery-c.md) · [Compatibility](cpu-delivery-d.md)
+- [Open an image or a CoronaHDR companion](settings.md#opening-a-coronahdr-master) and [check the disk geometry](processing.md#solar-coordinates-and-the-lunar-boundary).
+- [Choose a source crop or an export crop](../README.md#choose-what-to-crop) and [revise the working area](processing.md#source-crop).
+- [Reopen a project](settings.md#reopen-a-project) or [locate a missing original](settings.md#relocating-a-missing-original).
+- [Export Photoshop layers](psb-export.md) and [diagnose a slow or failed job](processing.md#diagnosing-a-slow-or-failed-job).
 
 ## Current guides
 
 | Guide | Scope |
 | --- | --- |
-| [Application README](../README.md) | Installation, workflow, initial settings, outputs and scientific credits |
-| [v0.7.3 release notes](release-notes-0.7.3.md) | Solar and lunar geometry, RGB alignment, gradient correction and preview feedback |
-| [v0.7.2 release notes](release-notes-0.7.2.md) | AEL defaults, color grading, CPU and export changes, and migration advice |
-| [v0.7.1 release notes](release-notes-0.7.1.md) | Basic starter, contrast mappings, color controls and UI changes |
+| [Application README](../README.md) | Quick start, export and troubleshooting |
+| [Setup and builds](setup.md) | Windows, macOS and Linux launch instructions and standalone builds |
+| [Processing guide](processing.md) | Source crops, preview, geometry, tooltips, filter controls and session logs |
+| [Scientific references and credits](credits.md) | Method citations, software sources and acknowledgments |
 | [Revised normalization](revised-filter-normalization.md) | Optional contrast policy and radial-model corrections |
 | [Bounded ACHF contrast](achf-bounded-contrast.md) | Independent contrast mapping and gain per AEL variant |
 | [Source-relative Tangential](tangential-source-relative.md) | Source-based contrast reference and empirical noise floor |
 | [WOW noise reduction](wow-noise-reduction.md) | Optional AEL guided suppression and faint-detail tradeoffs |
 | [Experimental NoiseXTerminator](noisexterminator.md) | Windows setup, pre- and postprocessing, removed signal and limitations |
-| [Color controls](../README.md#presentation) | Neutral color grade, sky samples and prominence controls |
+| [Color controls](processing.md#presentation) | Neutral color grade, sky samples and prominence controls |
 | [Architecture](architecture.md) | Modules, working data, threads, cancellation and resolution handling |
 | [Layer composition](layer-composition.md) | Independent filters, blend modes, controls and caches |
 | [Background extraction](background-extraction.md) | Sky samples, robust plane fitting and slope subtraction |
-| [Settings JSON](settings.md) | Version 4 schema, restoration and source paths |
-| [Control levels](ui-levels-20261103.md) | Layout, Basic AEL filters and project compatibility |
-| [PSB export](psb-export.md) | Presentation, layer files, verification, colour correction and limits |
+| [Settings JSON](settings.md) | Version 5 projects, CoronaHDR companions, saved crops and source paths |
+| [PSB export](psb-export.md) | Export crops, layer order, file verification and recovery |
 | [AEL 1.6.1 parity](ael-parity-1.6.1.md) | Matched filter outputs and differences in ACHF and NRGF |
 | [AEL NAFE](nafe-ael.md) | Fuzzy equalization, noise units, approximate preview and independent Overlay export |
 | [AEL ACHF](achf-ael.md) | ISO 01, ISO 04 and Angular implementation |
 | [Larson–Sekanina](larson-sekanina.md) | Rotational residual, Gain and Linear Light encoding |
 | [Continuous RHEF](rhef-continuous.md) | Quantile interpolation and support rules |
-| [P0/P1 acceptance, 2 November](p0-p1-acceptance-20261102.md) | Native Photoshop/exFAT, current AEL parity and native-image support checks |
+| [Validation](validation.md) | Reproducible checks and the limits of existing evidence |
+| [macOS build](build-macos.md) / [Windows build](build-windows.md) | Platform packaging |
+| [Third-party attribution](../ATTRIBUTIONS.md) | Copied/adapted code and retained licence notices |
+| [Native scheduling measurements](performance-scheduling-results.md) | Filter memory, concurrency trials, PSB writing and crop previews |
+
+## Release notes and earlier checks
+
+Each report describes the build that was tested. Use the current guides above for supported settings and control names.
+
+| Report | Scope |
+| --- | --- |
+| [v0.7.3 release notes](release-notes-0.7.3.md) | Solar and lunar geometry, RGB alignment, gradient correction and preview feedback |
+| [v0.7.2 release notes](release-notes-0.7.2.md) | AEL defaults, color grading, CPU and export changes, and migration advice |
+| [v0.7.1 release notes](release-notes-0.7.1.md) | Basic starter, contrast mappings, color controls and UI changes |
+| [Control levels](ui-levels-20261103.md) | Layout, Basic AEL filters and project compatibility |
+| [P0/P1 acceptance, 2 November](p0-p1-acceptance-20261102.md) | Native Photoshop/exFAT, AEL parity and native-image support checks |
 | [Prominence detail correction](prominence-detail-20261102.md) | Separate highlight curve, inward mask edge blend and Asinh comparison |
 | [P2 native performance](p2-native-performance-20261102.md) | Measured adaptive ACHF cost, cancellation and Cocoa scheduling |
 | [P3 release checks](p3-release-validation-20261102.md) | macOS app/DMG and legacy recipe/export smoke; Windows follow-up recorded separately |
 | [Windows validation, 2 November](windows-validation-20261102.md) | Passing regression suite, packaged export/reopen, cross-drive loading, cancellation and native Photoshop checks |
 | [Issue #3 response draft](issue-3-response-draft.md) | Item-by-item local review response; not posted |
-| [Validation](validation.md) | Reproducible checks and the limits of existing evidence |
 | [Streamer-aware warmth, 2 November](streamer-warmth-20261102.md) | Enhanced streamer coverage, neutral-colour support and editable warmth masks |
 | [Earlier warmth/status checks, 2 November](warmth-validation-20261102.md) | Historical linear-signal warmth and active preview-ready status fix |
-| [macOS build](build-macos.md) / [Windows build](build-windows.md) | Platform packaging |
-| [Third-party attribution](../ATTRIBUTIONS.md) | Copied/adapted code and retained licence notices |
+
+## CPU handoff
+
+[Baseline and AEL review](cpu-delivery-a.md) · [Memory](cpu-delivery-b.md) · [Preview and export](cpu-delivery-c.md) · [Compatibility](cpu-delivery-d.md) · [Optimization handoff](performance-optimization-handoff.md)
 
 ## Historical research and implementation reports
 
@@ -58,4 +76,4 @@ These documents retain their original measurements and design decisions. They ca
 - [PSB writer probe](psb-writer-probe.md): feasibility experiment using an installed AEL runtime.
 - [Earlier native PSB measurements](psb-validation-history.md): previous transparent, black-backed and antialiased exports.
 
-Screenshots are illustrative captures, not an inventory of current controls. Scientific references identify sources used during development; their external URLs have not been revalidated in this documentation update.
+Screenshots may show earlier controls. Scientific references identify sources used during development.

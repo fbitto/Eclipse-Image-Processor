@@ -1,15 +1,18 @@
 """Background I/O and display computations; these functions never touch widgets."""
 import json
 import cv2
+from core.diagnostics import diagnostic_job, loaded, log
 import numpy as np
 import tifffile
-from PySide6.QtCore import QThread
+from PySide6.QtCore import QThread, Signal, Qt
 from core.linear_export import split_source_channels
 from core.image_data import resize_observed, observed_bounds
 from core.layer_engine import colour_display
 from core.presentation import (normalized_base, composition_settings,
                                psb_presentation_settings, psb_base, u16_to_unit)
 from core.presentation_edges import finish_presentation
+from core.parallelism import map_in_threads
+from core.presentation import row_strips
 
 
 class UnsupportedTiffError(ValueError):
@@ -17,20 +20,39 @@ class UnsupportedTiffError(ValueError):
 
 
 class TaskThread(QThread):
+    diagnostic = Signal(object, str, str)
+
     def __init__(self, function, *args, parent=None):
         super().__init__(parent)
+        if hasattr(parent, 'status_log_window'):
+            self.diagnostic.connect(parent.status_log_window.enqueue, Qt.ConnectionType.QueuedConnection)
         self.function, self.args = function, args
         self.result = None
         self.error = None
 
     def run(self):
         try:
-            self.result = self.function(*self.args)
+            name = getattr(self.function, '__name__', 'Background task').replace('_', ' ').capitalize()
+            with diagnostic_job(self.diagnostic.emit, name):
+                self.result = self.function(*self.args)
         except Exception as error:
             self.error = str(error)
 
 
 def load_source(file_path, geometry, detect_limb):
+    original = decode_source(file_path)
+    return prepare_source(original, original.canvas, geometry, detect_limb)
+
+
+def decode_source(file_path):
+    """Decode and verify the original without running disk detection or filters."""
+    from core.eclipse_geometry import companion_image, coronahdr_context
+    from core.memory import IMAGE_MEMORY
+    from core.source_crop import Original
+    companion = file_path.lower().endswith('.json')
+    if companion:
+        file_path = str(companion_image(file_path))
+        log('IMAGE', f'Opening CoronaHDR master {file_path}')
     header = {}
     img = None
     lower_path = file_path.lower()
@@ -41,6 +63,7 @@ def load_source(file_path, geometry, detect_limb):
             xisf_file = xisf.XISF(file_path)
             img = xisf_file.read_image(0)
         except Exception as e:
+            log('WARNING', f'XISF reader: {e}')
             print(f"XISF reader warning: {e}")
 
     if img is None and lower_path.endswith((".fits", ".fit", ".fts")):
@@ -59,6 +82,7 @@ def load_source(file_path, geometry, detect_limb):
                             pass
                         break
         except Exception as e:
+            log('WARNING', f'FITS reader: {e}')
             print(f"FITS reader warning: {e}")
 
     if img is None:
@@ -102,14 +126,54 @@ def load_source(file_path, geometry, detect_limb):
     h, w = full.shape
     if min(h,w) < 4:
         raise ValueError('Image must be at least 4 × 4 pixels')
-    scale = min(1., 1500 / max(h, w))
-    preview = resize_observed(full, (max(1,int(w*scale)), max(1,int(h*scale)))) if scale < 1 else full.copy()
+    metadata, coverage = coronahdr_context(file_path, full.shape)
+    if companion and 'coverage_sha256' not in metadata:
+        raise ValueError(metadata.get('warning', 'Cannot verify CoronaHDR companion'))
+    if 'warning' in metadata:
+        log('WARNING', metadata['warning'])
+    stride = max(1, (max(h, w)+1499)//1500)
+    thumbnail = full[::stride, ::stride].copy()
+    for array in (full, source_rgb, coverage, thumbnail):
+        if array is not None:
+            array.flags.writeable = False
+    IMAGE_MEMORY.track(full, source_rgb, coverage, thumbnail)
+    retained = sum(a.nbytes for a in (full, source_rgb, coverage, thumbnail) if a is not None)
+    log('IMAGE', f'Original {w} × {h} | Retained {retained/2**20:.1f} MiB')
+    return Original(file_path, full, source_rgb, white, header, metadata, coverage, thumbnail, img.dtype,
+                    1 if img.ndim == 2 else min(img.shape[0], img.shape[-1]))
+
+
+def prepare_source(original, crop, geometry, detect_limb):
+    """Derive a working canvas directly from immutable original pixels."""
     from core.eclipse_geometry import measure
-    model, contour, coverage = measure(full, file_path, detect_limb if geometry is None else geometry, header)
+    from core.memory import IMAGE_MEMORY
+    full, source_rgb, coverage = original.inputs(crop)
+    h, w = full.shape
+    scale = min(1., 1500 / max(h, w))
+    metadata = dict(original.metadata)
+    for key in ('moon', 'sun'):
+        if metadata.get(key):
+            metadata[key] = crop.shift(original.canvas, metadata[key])
+    if not crop.entire:
+        for key in ('moon', 'sun'):
+            if metadata.get(key):
+                x, y = metadata[key][:2]
+                if not (0 <= round(x) < w and 0 <= round(y) < h):
+                    raise ValueError('Source crop excludes a CoronaHDR center. Include the Sun and Moon or use export cropping.')
+    if coverage is not None:
+        metadata['covered'] = int(coverage.sum())
+    log('IMAGE', f'Source crop {crop.rect.bounds} | {100*full.size/original.mono.size:.1f}% retained')
+    bounds = observed_bounds(full)
+    preview = resize_observed(full, (max(1,int(w*scale)), max(1,int(h*scale)))) if scale < 1 else full.copy()
+    IMAGE_MEMORY.track(preview)
+    model, contour, coverage = measure(full, original.path, detect_limb if geometry is None else geometry,
+                                       original.header, context=(metadata, coverage))
     circle = model['solar_reference'] if geometry is None else geometry
-    return dict(full=full, rgb=source_rgb, white=white, preview=preview,
-                model=model, contour=contour, coverage=coverage,
-                scale=scale, circle=circle, display_bounds=observed_bounds(full), missing=np.count_nonzero(~np.isfinite(full)))
+    missing = np.count_nonzero(~np.isfinite(full))
+    loaded(original.path, original.dtype, original.channels, full, source_rgb, missing, circle)
+    return dict(full=full, rgb=source_rgb, white=original.white, preview=preview,
+                model=model, contour=contour, coverage=coverage, source_path=original.path,
+                scale=scale, circle=circle, display_bounds=bounds, missing=missing)
 
 
 def half_resolution(source, memory):
@@ -124,11 +188,12 @@ def half_resolution(source, memory):
 def display_pixels(image):
     """Convert in row tiles: avoid full-size float RGB temporaries for native views."""
     result=np.empty(image.shape,np.uint8)
-    for first in range(0,image.shape[0],128):
-        stop=first+128
+    def convert(bounds):
+        first, stop = bounds
         scaled=image[first:stop]*255.
         np.clip(scaled,0,255,out=scaled)
         result[first:stop]=scaled
+    map_in_threads(convert, row_strips(image.shape[0]))
     return result
 
 
@@ -212,6 +277,7 @@ def _render_snapshot(job, params):
                 final=resize_observed(final,(source.shape[1],source.shape[0]))
         if rgb is not None:
             final=job['set_luminosity'](colour_display(rgb,source,composition_settings(display)),final)
+    job['filters_pending'] = pending
     if not pending and display.get('nxt_post') and not job.get('show_original'):
         from core.nxt import postprocess
         final, job['nxt_result'] = postprocess(final, source, params, display['nxt_post'],
@@ -244,7 +310,7 @@ def _render_snapshot(job, params):
         original=job['original_rgb']
         settings=prominence_settings(original,job['psb_params'],job['prominence_exposure_ev'], job.get('prominence_saturation', 1.), job.get('prominence_contrast', 1.), job.get('prominence_edge_softness', 3.))
         # Select before reduction: averaging RGB first can erase thin red structures.
-        image,mask=prominence_layer(original,job['psb_params'],settings)
+        image,mask=prominence_layer(original,job['psb_params'],settings,masked_only=True)
         coverage=mask.astype(np.float32)/65535.
         reduced=source.shape != original.shape[:2]
         size=(source.shape[1],source.shape[0])
@@ -252,10 +318,15 @@ def _render_snapshot(job, params):
         if view=='mask':
             final=resize_observed(coverage,size) if reduced else coverage
         else:
-            black=np.empty((*source.shape,3),np.float32)
-            for c in range(3):
-                channel=image[...,c].astype(np.float32)/65535.*coverage
-                black[...,c]=resize_observed(channel,size) if reduced else channel
+            if reduced:
+                black = np.empty((*source.shape, 3), np.float32)
+                for c in range(3):
+                    channel = image[..., c].astype(np.float32) / 65535. * coverage
+                    black[..., c] = resize_observed(channel, size)
+            else:
+                black = image.astype(np.float32)
+                black /= 65535.
+                black *= coverage[..., None]
             if view=='image':
                 final=black
             else:

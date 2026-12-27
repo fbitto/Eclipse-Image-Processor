@@ -44,11 +44,17 @@ def write_settings(output_path, source_path, settings, parameters, display, *, r
     return destination
 
 
-def read_settings(path, *, source_override=None):
+def read_settings(path, *, source_override=None, allow_companion=False):
+    """Return the source and controls, or defer a CoronaHDR companion to the loader."""
     path=Path(path)
     if path.stat().st_size>2*1024**2:
+        # Compressed CoronaHDR masks can exceed the project size limit.
+        if allow_companion and path.name.endswith('_settings.json'):
+            return path, None
         raise ValueError('Settings JSON is too large')
     data=json.loads(path.read_text(encoding='utf-8'))
+    if allow_companion and isinstance(data, dict) and data.get('format') == 'coronahdr-eip':
+        return path, None
     if not isinstance(data,dict) or data.get('format')!=FORMAT:
         raise ValueError('Not a supported Eclipse Image Processor settings file')
     if type(data.get('version')) is not int or data['version']!=VERSION:

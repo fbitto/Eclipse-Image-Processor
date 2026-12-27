@@ -58,6 +58,34 @@ class ParallelLayerTests(unittest.TestCase):
             expected=serial.render(Mock(),self.source,self.params,self.display)
         np.testing.assert_array_equal(actual,expected)
 
+    def test_small_layer_can_overlap_while_second_large_layer_waits(self):
+        from core.memory import MemoryBudget
+        # Synthetic costs let WOW and RHEF fit together while MGN waits.
+        def scratch(name, source, settings, *args):
+            return dict(wow=320, rhef=128, mgn=256)[name] * source.size
+
+        memory = MemoryBudget(self.source.size * (4 + 18 + 448))
+        engine = LayerEngine(memory)
+        params = dict(self.params, rhef_enabled=True, rhef_mode='continuous')
+        paired = Barrier(2, timeout=3)
+        released = Event()
+
+        def calculate(worker, source, settings, name, variant):
+            if name in ('wow', 'rhef'):
+                paired.wait()
+                if name == 'wow':
+                    released.set()
+            else:
+                self.assertTrue(released.is_set())
+            return self.layer_data(name)
+
+        with patch('core.layer_engine.layer_workers', return_value=2), \
+                patch('core.layer_engine._scratch_bytes', side_effect=scratch), \
+                patch.object(engine, '_calculate', side_effect=calculate):
+            self.assertEqual(engine.prepare(Mock(), self.source, params), 3)
+        self.assertEqual(memory.reserved, 0)
+        self.assertFalse(memory.pins)
+
     def test_external_cancellation_reaches_all_parallel_filters_and_no_cache_is_published(self):
         engine=LayerEngine();event=Event();barrier=Barrier(2,timeout=3)
         def calculate(worker,source,params,name,variant):

@@ -9,6 +9,25 @@ from core.radial_continuous import rhef_continuous_normalize
 
 
 class CurrentAELRHEFTests(unittest.TestCase):
+    def test_parallel_chunks_preserve_ties_gaps_and_query_only_pixels(self):
+        from core.parallelism import filter_budget
+        y, x = np.indices((453, 601))
+        radii = np.hypot(x - 295., y - 215.)
+        image = ((x + 3*y) % 17).astype(np.float32)
+        image[::13] = np.nan
+        valid = (x > 12) & (radii.astype(int) != 80)
+        for reference in (True, False):
+            def calculate():
+                return rhef_continuous_normalize(
+                    image, radii, 1., valid=valid, target_valid=y > 10, quantile_count=33,
+                    reference_precision=reference, position_angles=np.degrees(np.arctan2(y, x)))
+            with filter_budget(1):
+                expected = calculate()
+            with filter_budget(4):
+                actual = calculate()
+            np.testing.assert_array_equal(actual, expected)
+            self.assertTrue(np.isnan(actual[radii.astype(int) == 80]).all())
+
     def test_current_global_rank_and_application_dispatch_are_exact(self):
         name='ael_rhef_global_windows.npz' if sys.platform=='win32' else 'ael_rhef_global_141.npz'
         with np.load(Path(__file__).parent/'fixtures'/name) as fixture:

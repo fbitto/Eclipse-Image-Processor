@@ -1,84 +1,81 @@
 # Processing settings JSON
 
-Only **version 4** is accepted. Other schema versions and unknown controls are rejected; explicitly supported optional/retired keys have documented compatibility handling.
+[Back to the README](../README.md) · [Source crop](processing.md#source-crop) · [Export crop](psb-export.md#crop-for-export)
 
-Save Settings Only writes controls and a source reference without running filters. Image export writes the same reloadable settings after TIFF/JPEG. Open Image / Settings restores the referenced original source and settings; pixels and numerical caches are not embedded.
+## Reopen a project
+
+**Save Settings Only** writes a project without running filters. **Export Final Image** includes a project beside the rendered files. Open either JSON with **Open Image / Settings** or drop it on the window. EIP loads the original image, restores the working area and applies the saved controls. The opening crop prompt is skipped.
+
+EIP accepts **project version 5**. The project version is independent of the application version. Use the application that created an earlier project to reopen it, or open the original image and save a new project. Changing the version number by hand cannot supply missing geometry or controls.
+
+Keep the original image and any matching CoronaHDR metadata. The JSON contains references and settings. It contains no image pixels, preview cache or calculated filter layers. A rendered TIFF and a layer folder’s `recipe.json` serve different purposes and cannot replace the original project inputs.
+
+## Opening a CoronaHDR master
+
+EIP also recognizes the CoronaHDR companion format `coronahdr-eip`, version 1. Opening this file starts a **new image**, including the usual source crop prompt if enabled. To continue previous EIP edits, open the JSON saved by EIP.
+
+For example, keep `Eclipse_EIP_settings.json` beside `Eclipse_EIP_aesthetic.fits`. Direct opening requires one entry in `filter_data` naming a regular, adjacent FITS or TIFF master with the same prefix and an `_aesthetic` or `_scientific` suffix. If the file lists several masters, open the desired image directly. Companion files can be up to 64 MiB.
+
+EIP checks the master’s SHA-256 and canvas before using its geometry and coverage. Direct image loading can continue without verified metadata. A project that uses CoronaHDR coverage requires matching coverage and moving-limb data. Conservative boundary mode also requires the same filter margin. See [solar and lunar references](processing.md#solar-coordinates-and-the-lunar-boundary).
+
+## Relocating a missing original
+
+Move the project and source together, preserving their relative locations. EIP checks the relative path first, including Windows path separators, then the absolute path. If both fail, the app validates the settings and offers **Locate original image**. Select the same image or an identical copy. EIP checks saved crop dimensions but does not generally verify a replacement image by hash.
+
+Cancel to keep the current work. Opening a relocated image leaves the JSON unchanged. Save the settings again to record its new location. For numerical callers, `read_settings` raises `MissingSourceImage` and accepts an explicit `source_override`.
+
+## Crop and sky sample coordinates
+
+All coordinates are in native pixels with the origin at the top left. The two rectangles use different origins.
+
+| Saved field | Meaning |
+| --- | --- |
+| `source_crop` | Working rectangle in the original image, with the original width and height. The minimum size is 4 × 4 pixels. |
+| `export_crop` | Output rectangle relative to the working image. Mode `full` processes the working image first. Mode `first` calculates filters on the selection. |
+| `paused_export_crop` | Saved output rectangle in original coordinates. While paused, export uses the whole working image. |
+| `background_samples` | Active manual sky positions as working-image pixel pairs, or null for automatic positions. |
+| `hidden_background_samples` | Manual positions that no longer fit, stored as original order, original X and original Y. Active and hidden samples together are limited to 5,000. |
+
+For a source crop starting at (800, 600), an export crop starting at (120, 40) begins at (920, 640) in the original. EIP shifts the active rectangle when you move the working frame. If the export rectangle falls partly outside the source crop or matches it exactly, EIP pauses it. Expand the working frame to surround it with extra space on at least one side to restore it. **Reset** in the export controls clears an active or paused rectangle.
+
+The project can store the last export mode. Each cropped export asks again and initially selects full working image processing. The crop editor’s undo history, preview brightness, zoom and filtered previews last only for that editing session. The preference to skip **Prepare Image** is saved locally.
 
 ## File envelope
 
-`core/project_settings.py` owns the envelope:
+`core/project_settings.py` reads EIP project files up to 2 MiB. Settings-only saves reject nonfinite JSON values and replace the destination through a temporary file in the same directory. See [export publication](psb-export.md#verification-and-publication) for multi-file exports.
 
 | Field | Meaning |
 | --- | --- |
 | `format` | `eclipse-image-processor-settings` |
-| `version` | Integer 4 |
-| `source` | Absolute source path |
-| `source_relative` | Relative source path, preferred on reopen; new writes use portable forward slashes; null across Windows drives |
-| `settings` | Validated GUI snapshot |
-| `parameters` | Numerical parameter receipt |
-| `display` | Display receipt; not a second set of GUI controls |
-
-The source must exist and cannot itself be JSON. The reader limits files to 2 MiB. Writes reject nonfinite JSON numbers and publish through a same-directory temporary file, fsync and replace. The image and JSON can move together using the relative source path, with the absolute path as fallback. Older Windows relative paths containing backslashes are also tried with portable separators; literal local paths are checked first.
-
-## Relocating a missing original
-
-If neither saved source path exists, the GUI validates the saved controls before opening **Locate original image**. Select the relocated original or an identical copy; loading continues through the normal image decoder and source-size-aware recipe restoration. JSON files cannot be selected as replacement images. Cancelling leaves the current image, controls and pending work unchanged.
-
-The original JSON is not rewritten by loading. The active source path becomes the selected file; saving settings or exporting a new recipe records that location. The source pixels remain external to JSON, and selecting a different image is not automatically checked against an original content hash.
-
-The core reader remains usable without a GUI: missing sources raise `MissingSourceImage`, a `FileNotFoundError` subclass carrying the saved source and settings. An explicit `source_override` selects a replacement without silently falling back to another image.
+| `version` | Integer 5 |
+| `source` | Absolute original image path |
+| `source_relative` | Portable path relative to the project, or null when the paths are on different Windows drives |
+| `settings` | GUI state used for restoration |
+| `parameters` | Numerical settings recorded with the project |
+| `display` | Presentation settings recorded with the project |
 
 ## GUI snapshot
 
-`gui/project_settings.py` validates these top-level settings keys: `background_samples`, `controls`, `sections`, `geometry`, `auto_calculate`, `ui_mode`. The mode is `basic`, `standard` or `expert`; older v4 snapshots infer Standard or Expert from their Advanced checkbox.
+`gui/project_settings.py` validates the required fields below plus the optional crop and hidden-sample fields listed above. Generate a project with EIP to obtain valid widget names and values.
 
-- Controls identify widget kind and value; combo boxes also carry validated text/index information. Slider values use raw integer ticks, not formatted physical-unit labels.
-- Non-filter/global controls are required. Filter controls and sections can be omitted: filters reset to prepared defaults first, absent filter sections remain disabled, and absent ACHF Include flags remain unchecked. Previous-image edits are never inherited for omitted filters.
-- Geometry contains finite numeric strings for x, y and radius, including decimals, with positive radius. Their original text is preserved on reopening. Section states and auto-calculation are booleans. Geometry section state is required.
-- Background samples are null or a list of native integer coordinate pairs, at most 5000 points.
+- `geometry` stores the solar center and positive radius as finite numeric strings. The displayed coordinates may be rounded while the stored values retain precision.
+- `limb` stores the lunar boundary mode, ellipse axes, measured model, coverage choice and emission protection. Solar and lunar geometry are independent.
+- `controls` records widget type and value. Sliders store integer ticks. Combo boxes store both the index and text. EIP checks linked ranges against the restored working image.
+- `sections` stores expansion and activation. Individual ACHF inclusion flags live in `controls`. Expanding a card leaves its activation unchanged.
+- `background_samples`, `auto_calculate` and `ui_mode` restore sky sampling, calculation behavior and the Basic, Standard or Expert level.
 
-Explicit values must match supported controls and types. Slider restoration respects current bounds, with the supported dynamic upper bounds for FNRGF maximum radius/MGN sigma. Image-dependent WOW limits use the referenced source's dimensions, even when a different image is currently open. Restoration uses two passes for linked slider bounds and rolls widgets/ranges back if restoration fails. Use a generated current JSON as a template rather than inventing control identifiers.
+## Restoration defaults
 
-The PSB-preview toggle, exposure and export options are saved. Existing v4 recipes without the toggle restore it enabled. Disk-overlay visibility, zoom and View Original remain transient. Source load resets the red circle/cross to visible.
+Loading a project restores its saved choices, including hidden controls. It does not apply the [first-image Basic starter](processing.md#basic-starting-preset). EIP resets omitted filter sections to inactive and rejects unknown controls except for explicitly supported retired fields. The following defaults apply to optional fields missing from an otherwise valid version 5 project.
 
-Directly loading another image is a separate action from restoring JSON: it retains current filter settings and active/include flags, detects new geometry and regenerates background samples. First-load defaults are listed in [layer composition](layer-composition.md).
+| Missing setting | Restored behavior |
+| --- | --- |
+| NRGF partial rings or isotropic ACHF edges | Legacy shared-angle chaining or Classic edges. New projects and resets use Multi-anchor and Unbiased. |
+| Filter normalization and contrast overrides | Compatible normalization. Tangential and AEL ACHF follow the shared mapping. |
+| NAFE controls | Automatic noise estimate, multiplier 12, outer region starting at 4 R, 4 px noise smoothing and a 129 px window. [NAFE details](nafe-ael.md) |
+| AEL WOW noise reduction or experimental support separation | Noise reduction 0 and separation off. |
+| NoiseXTerminator pass | Off when its complete group of controls is absent. The executable path stays on the local computer. [NXT setup](noisexterminator.md) |
+| PSB preview or neutral color grade | Preview enabled and neutral grading enabled for RGB. Channel alignment and atmospheric gradient correction start off. |
+| Original prominence controls | Layer off, exposure −2 EV when omitted, contrast 1, saturation 65% and edge softness 3 px. New sessions start at 0 EV. |
 
-Basic now permits FNRGF and Tangential. Its reviewed six-layer starter applies only to the first direct image load in Basic, after image heuristics. Restoring JSON never applies that starter: omitted filters remain disabled and optional missing controls keep their compatibility defaults. Switching control levels retains eligible settings rather than resetting them to the starter.
-
-## Export failure boundaries
-
-Settings-only publication is atomic. Image export writes layers first, TIFF/JPEG next, JSON last. Failure at a later stage can leave previously completed outputs; the complete multi-file export is not a single atomic transaction. The JSON is a recipe for the original source, not an instruction to reprocess its rendered output.
-
-The retired adaptive ACHF `sl_achf_background` control is ignored when opening existing v4 recipes and omitted when saving. Background retention remains available to direct numerical API callers, outside GUI detail-layer construction.
-
-RHEF/FNRGF ring-width ticks now denote native pixels. Reopening an older v4 recipe retains its raw ticks but recalculates under the corrected units; earlier preview-pixel RHEF and target-pixel FNRGF previews are not reproduced. MGN and AEL isotropic fast previews omit unresolved subpixel bands; their native recipes are unchanged.
-
-`chk_statistics_separate_ael` records the opt-in experimental AEL statistics/output policy. Missing fields default off. The mode retains observed positive operator samples while restricting ACHF radial fits and display statistics, rather than reconstructing missing pixels.
-
-The optional Expert `combo_nrgf_partial_annuli` selector stores legacy shared-angle chaining (index 0, `chain`), EIP anchored chaining (index 1, `chain_anchored`) or AEL multi-anchor chaining (index 2, `ael_161`). New sessions and filter resets use AEL multi-anchor chaining. Older v4 recipes without this control use legacy chaining, even if the preceding image used anchoring. Hiding Expert controls retains the selected algorithm. The numerical receipt records `nrgf_partial_annuli`; layer normalization receipts also identify the anchored revision and per-run fallback. The settings envelope remains version 4.
-
-Each isotropic ACHF card defaults to Unbiased (AEL 1.6.1) for new images and resets. The saved selectors `achf_ael_controls.ael_iso_01.edges` and `achf_ael_controls.ael_iso_04.edges` store Classic (0) or Unbiased (1) independently. Missing selectors restore Classic.
-
-Exports now use the PSB presentation for TIFF/JPEG regardless of the viewport toggle. Exposure affects all display products, and GUI export includes a separate float32 working-source package. Existing recipes keep their raw controls but recalculate under this corrected output contract. The optional Larson–Sekanina log input selector defaults to linear when omitted.
-
-## Prominence control compatibility
-
-Prominence contrast is optional in older v4 recipes and restores to 1.0 when omitted. The new-session exposure is 0 EV; legacy recipes preserve saved negative EV values, including the historical −2 EV fallback when the exposure field is absent. Basic and Standard exposure edits cover 0…+5 EV, while Expert permits −3…+5 EV. A saved negative exposure remains active when switching to Basic or Standard, with a visible notice; moving the limited-range control explicitly replaces it. Mode changes do not alter exposure or hidden contrast. Preview and export use that same saved exposure and contrast.
-
-## NAFE compatibility
-
-The optional `sec_nafe`, `combo_nafe_sigma`, `combo_nafe_window` and `sl_nafe_*` controls use the existing version-4 envelope. Older recipes without them restore NAFE disabled, automatic residual-MAD sigma, multiplier 12, noise region 4 reference radii, residual guide sigma 4 native pixels and window 129. Manual `nafe_sigma` uses working linear input units; automatic mode records null in the parameter snapshot and the effective measured sigma in the layer receipt. `nafe_scale` identifies target/native resolution for the window and residual guide. Hidden Expert values persist. See [NAFE](nafe-ael.md) for noise fallbacks and the approximate-preview contract.
-
-## Neutral color grade
-
-The optional `chk_neutral_grade` enables an independent sky/corona display grade using `background_samples`. Its sliders are `sl_corona_temperature` and `sl_sky_temperature` (−100 to 100, both default 0) and `sl_sky_level` (60–140, default 100). Recipes without these controls use the neutral defaults. Recipes can switch the grade off to use the working RGB directly. EIP ignores retired color-control fields when reopening older recipes. The grade reuses the robust sampled RGB plane fit, measures a corona reference from 1.05–1.6 disk radii, and applies separate display deltas above the existing detail layers. If the regular grid cannot support a fit, the grade retries at 25 samples per row using the same exclusion radius. This retry leaves the saved points and grid setting intact. Edited sample lists are used as supplied. Reduced preview recalculates the fit from the reduced image. Use native preview to inspect the export result.
-
-AEL WOW noise reduction is saved as raw slider ticks in `sl_wow_noise_reduction` (0–50, displayed 0–5). Missing controls reset to 0. The numerical `wow_noise_reduction` value enters the WOW cache signature and exported recipe. Other WOW backends ignore it and retain its saved value.
-
-`combo_normalization_mode` is an optional v4 selector: Compatible (default) or Revised (experimental), collected as `normalization_mode`. Missing fields reset to Compatible. The choice is retained across UI levels and participates only in affected ACHF/Tangential/continuous-FNRGF caches and their export recipes. See [revised normalization](revised-filter-normalization.md).
-
-Tangential's optional `combo_tangential_encoding` control collects `tangential_encoding=normalization` (default) or `source_relative`. Missing fields reset to the original mapping. The source-relative choice overrides the global normalization selection for Tangential only, participates in its numerical cache/recipe, and records empirical reference/noise metadata. See [source-relative contrast](tangential-source-relative.md).
-
-AEL ACHF's optional per-variant `encoding` and `contrast` controls select Follow filter normalization (default) or Bounded signed contrast. Missing controls reset to Follow and the qualified bounded gain limit (ISO01 2×, ISO04/Angular 4×). Bounded mode overrides global normalization for that variant only; unused contrast is excluded from Follow caches. See [bounded contrast](achf-bounded-contrast.md).
-
-The **Reset Filter Settings** button beside Controls asks for confirmation, then restores the selected mode’s filter parameters, opacities, activations and statistical settings, including hidden controls. Image-dependent defaults use the current image and disk geometry. Geometry, background correction, Appearance (including DSE), and export settings remain unchanged. Auto Calculate schedules a refresh; manual mode requires Calculate.
+Zoom, disk overlay visibility, **View Original** and the prominence inspection view are temporary. **Reset Filter Settings** asks for confirmation and restores the current level’s filters and statistics while preserving geometry, crop, background, appearance and export choices.

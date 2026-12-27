@@ -24,6 +24,32 @@ def _circle(values):
     return [x, y, r]
 
 
+def companion_image(sidecar):
+    """Resolve only a single adjacent master with the expected CoronaHDR name."""
+    sidecar = Path(sidecar)
+    if sidecar.stat().st_size > 64*1024**2:
+        raise ValueError('CoronaHDR settings too large')
+    data = json.loads(sidecar.read_text(encoding='utf-8'))
+    if not isinstance(data, dict) or data.get('format') != 'coronahdr-eip':
+        raise ValueError('Expected a CoronaHDR EIP companion or an EIP settings file')
+    if type(data.get('version')) is not int or data['version'] != 1:
+        raise ValueError('Unsupported CoronaHDR EIP companion version')
+    records = data.get('filter_data')
+    if not isinstance(records, dict) or len(records) != 1:
+        raise ValueError('Open the desired CoronaHDR FITS or TIFF image directly')
+    name = next(iter(records))
+    prefix = sidecar.name.removesuffix('_settings.json')
+    image = Path(name)
+    if (not sidecar.name.endswith('_settings.json') or image.name != name
+            or image.stem not in (prefix + '_aesthetic', prefix + '_scientific')
+            or image.suffix.lower() not in ('.fits', '.fit', '.fts', '.tiff', '.tif')):
+        raise ValueError('CoronaHDR image and settings names must match. Open the image directly.')
+    source = sidecar.with_name(name)
+    if not source.is_file() or source.is_symlink():
+        raise FileNotFoundError(f'Keep {name} beside {sidecar.name} and open it again')
+    return source
+
+
 def coronahdr_context(path, shape):
     """Read only the file-specific, hash-matched CoronaHDR filter context."""
     path = Path(path)
@@ -64,6 +90,25 @@ def coronahdr_context(path, shape):
                     stacking_margin=stacking, filter_margin=None if margin is None else float(margin),
                     coverage_sha256=hashlib.sha256(packed).hexdigest(),
                     covered=int(coverage.sum()))
+        limb = context.get('limb')
+        if isinstance(limb, dict) and limb.get('version') == 1 and 'swept_bits' in limb:
+            try:
+                decoder = zlib.decompressobj()
+                raw = decoder.decompress(base64.b64decode(limb['swept_bits'], validate=True), size+1)
+                if len(raw) != size or not decoder.eof or decoder.unused_data:
+                    raise ValueError('invalid moving-limb length')
+                swept = np.unpackbits(np.frombuffer(raw, np.uint8), count=count).reshape(shape).view(bool)
+                pixels = int(swept.sum())
+                if pixels != limb.get('swept_pixels') or not (coverage & ~swept).any():
+                    raise ValueError('inconsistent moving-limb mask')
+                # Only statistics change. Keep RGB for the original prominence layer.
+                coverage &= ~swept
+                info.update(swept_pixels=pixels, swept_sha256=hashlib.sha256(raw).hexdigest())
+                single = limb.get('single_pixels')
+                if type(single) is int and 0 <= single <= pixels:
+                    info['single_pixels'] = single
+            except (ValueError, TypeError, zlib.error) as error:
+                info['warning'] = f'Moving-limb mask ignored ({error})'
         coverage.setflags(write=False)
         return info, None if coverage.all() else coverage
     except (OSError, KeyError, TypeError, ValueError, OverflowError, zlib.error, AttributeError) as error:
@@ -124,8 +169,8 @@ def fit_gap(image):
     return {}, None
 
 
-def measure(image, path, fallback, header=None):
-    info, coverage = coronahdr_context(path, image.shape)
+def measure(image, path, fallback, header=None, *, context=None):
+    info, coverage = coronahdr_context(path, image.shape) if context is None else context
     fits, contour = fit_gap(image)
     estimate = fits.get('circle') or info.get('moon')
     if estimate is None:
@@ -152,6 +197,8 @@ def restored_model(saved, measured):
     if saved['coverage'] and (not meta.get('coverage_sha256') or
                               old_meta.get('coverage_sha256') != meta['coverage_sha256']):
         raise ValueError('Matching CoronaHDR coverage is required for this project')
+    if saved['coverage'] and old_meta.get('swept_sha256') != meta.get('swept_sha256'):
+        raise ValueError('Matching CoronaHDR moving-limb data is required for this project')
     if saved['mode'] == 'conservative' and (meta.get('filter_margin') is None or
                                            meta['filter_margin'] != old_meta.get('filter_margin')):
         raise ValueError('Matching CoronaHDR filter margin is required for this project')

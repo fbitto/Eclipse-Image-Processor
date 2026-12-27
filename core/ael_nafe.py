@@ -19,11 +19,12 @@ from types import SimpleNamespace
 from .cancellation import check_cancelled
 from .parallelism import filter_budget, filter_cpu_budget, memory_bounded_workers
 from .progress import report
+from .diagnostics import log
 
 
 @contextmanager
 def _level_results(level, positions, workers):
-    """Ordered results with at most two submitted levels and inherited cancellation."""
+    """Ordered results with at most one submitted level per worker and inherited cancellation."""
     if workers == 1:
         yield map(level, positions)
         return
@@ -76,7 +77,53 @@ def nafe_neighbourhood(n=129, *, scale=1.):
     return g*(2*np.pi/np.sum(sig**-.5))
 
 
-def nafe(image, valid, sigma, *, n=129, level_step=.005, target_valid=None, kernel_scale=1.):
+# Bound the per-level input, padding, complex half spectrum and inverse
+# by four float32 planes, plus 25% for native scratch. The kernel is shared.
+LEVEL_BYTES_PER_PIXEL = 20
+MAX_LEVEL_WORKERS = 8
+NATIVE_PIXELS = 4_000_000
+
+
+def _fft_shape(shape, n):
+    return tuple(sfft.next_fast_len(side + n - 1, real=True) for side in shape)
+
+
+def _padded_pixels(shape, params):
+    n = 2 * int(round((params.get('nafe_window', 129) // 2) * params.get('nafe_scale', 1.))) + 1
+    ph, pw = _fft_shape(shape, n)
+    return ph * pw
+
+
+def preferred_workers(shape, params):
+    if shape[0] * shape[1] < NATIVE_PIXELS:
+        return 2
+    padded = _padded_pixels(shape, params)
+    level_bytes = (LEVEL_BYTES_PER_PIXEL if params.get('nafe_method', 'ael') == 'ael'
+                   and padded <= 2 * shape[0] * shape[1] else 32)
+    return min(MAX_LEVEL_WORKERS, memory_bounded_workers(level_bytes * padded))
+
+
+def scratch_bytes(shape, params, workers):
+    """Allow for sorting, radial fitting and masks plus padded FFT workspaces."""
+    pixels = shape[0] * shape[1]
+    padded = _padded_pixels(shape, params)
+    # Keep the more generous preview allowance where fixed costs dominate.
+    if pixels < NATIVE_PIXELS:
+        return 128 * pixels + workers * 64 * padded
+    if params.get('nafe_method', 'ael') != 'ael' or padded > 2 * pixels:
+        return 80 * pixels + workers * 32 * padded
+    # Sorting and level evaluation do not coexist. Shared during levels:
+    # input coordinates, masks, support, normalization, target indices,
+    # output, two interpolation planes and the padded kernel spectrum.
+    sorting = 64 * pixels + 4 * padded
+    # Isolated 99-convolution runs peaked at 122/142/148/175 B per
+    # native pixel with 4/5/6/8 workers, including preparation and output.
+    shared = 48 * pixels + 4 * padded
+    return max(sorting * 5 // 4, shared * 5 // 4 + workers * LEVEL_BYTES_PER_PIXEL * padded)
+
+
+def nafe(image, valid, sigma, *, n=129, level_step=.005, target_valid=None, kernel_scale=1.,
+         max_level_workers=2):
     """AEL fuzzy CDF with a Gaussian intensity gate; no image tone curve or fill.
 
     Signed radiance is supported. Subtracting a common pedestal and rescaling
@@ -85,6 +132,8 @@ def nafe(image, valid, sigma, *, n=129, level_step=.005, target_valid=None, kern
     valid selects kernel samples; optional target_valid selects finite observed
     queries, which do not enter the kernel population. Unsupported queries stay NaN.
     """
+    if type(max_level_workers) is not int or not 1 <= max_level_workers <= MAX_LEVEL_WORKERS:
+        raise ValueError(f'NAFE needs 1 to {MAX_LEVEL_WORKERS} intensity level workers')
     if not np.isfinite(sigma) or sigma <= 0:
         raise ValueError('NAFE sigma must be finite and positive in input units')
     if not np.isfinite(level_step) or not 0 < level_step <= 1:
@@ -106,8 +155,9 @@ def nafe(image, valid, sigma, *, n=129, level_step=.005, target_valid=None, kern
     if not m.any() or not targets.any():
         return np.full(a.shape, np.nan, np.float32), dict(info, undefined=True)
     check_cancelled()
-    v = a[m].astype(np.float64)
-    lo, hi = float(v.min()), float(v.max())
+    samples = a[m]
+    lo, hi = float(samples.min()), float(samples.max())
+    del samples
     unit = max(hi-lo, float(sigma))
     gate = float(sigma)/unit
     if gate == 0:
@@ -117,10 +167,10 @@ def nafe(image, valid, sigma, *, n=129, level_step=.005, target_valid=None, kern
     a0[present] = ((a[present].astype(np.float64)-lo)/unit).astype(np.float32)
     if not np.isfinite(a0[present]).all():
         raise ValueError('NAFE target range exceeds working-coordinate precision')
-    v = a0[targets].astype(np.float64)
+    del present
     h, w = a.shape
     half = n//2
-    ph, pw = sfft.next_fast_len(h+n-1, real=True), sfft.next_fast_len(w+n-1, real=True)
+    ph, pw = _fft_shape(a.shape, n)
     kf = sfft.rfft2(kernel.astype(np.float32), s=(ph,pw), workers=filter_cpu_budget())
     mf = m.astype(np.float32)
 
@@ -130,7 +180,7 @@ def nafe(image, valid, sigma, *, n=129, level_step=.005, target_valid=None, kern
         check_cancelled()
         # Only this convolution owns spectrum. The shared kernel stays immutable.
         spectrum *= kf
-        y = sfft.irfft2(spectrum, s=(ph,pw), workers=filter_cpu_budget())
+        y = sfft.irfft2(spectrum, s=(ph,pw), overwrite_x=True, workers=filter_cpu_budget())
         return y[half:half+h, half:half+w]
 
     norm = np.maximum(conv(mf), 1e-12)
@@ -139,7 +189,8 @@ def nafe(image, valid, sigma, *, n=129, level_step=.005, target_valid=None, kern
     targets = targets & supported
     if not targets.any():
         return np.full(a.shape,np.nan,np.float32),dict(info,undefined=True)
-    v = a0[targets].astype(np.float64)
+    del supported
+    v = a0[targets]
     t = [-gate]
     high = max((hi-lo)/unit, float(v.max()))
     while t[-1] < high or len(t) < 2:
@@ -162,10 +213,17 @@ def nafe(image, valid, sigma, *, n=129, level_step=.005, target_valid=None, kern
     t = lower[::-1]+t
     t = np.asarray(t)
     idx = np.flatnonzero(targets.ravel())
-    k = np.clip(np.searchsorted(t,v,side='right')-1, 0, len(t)-2)
+    if a.size <= np.iinfo(np.int32).max:
+        idx = idx.astype(np.int32)
+    k = np.searchsorted(t, v, side='right')
+    del v
+    k -= 1
+    np.clip(k, 0, len(t)-2, out=k)
     order = np.argsort(k,kind='stable')
-    idx, v, k = idx[order], v[order], k[order]
-    cuts = np.searchsorted(k,np.arange(len(t)))
+    idx = idx[order]
+    cuts = np.searchsorted(k[order], np.arange(len(t)))
+    del order, k
+    flat = a0.ravel()
     out = np.full(h*w,np.nan,np.float32)
 
     def level(tj):
@@ -173,7 +231,10 @@ def nafe(image, valid, sigma, *, n=129, level_step=.005, target_valid=None, kern
         d = np.subtract(tj,a0,dtype=dtype)
         d /= gate
         ndtr(d,out=d)
-        return (conv(mf*d.astype(np.float32,copy=False))/norm).ravel()
+        weighted = d.astype(np.float32, copy=False)
+        del d
+        weighted *= mf
+        return (conv(weighted) / norm).ravel()
 
     plan = []
     previous = False
@@ -188,8 +249,10 @@ def nafe(image, valid, sigma, *, n=129, level_step=.005, target_valid=None, kern
             plan.append(t[j-1])
         plan.append(t[j])
         previous = True
-    # shortcut: 64 bytes per padded pixel estimates per-level memory, revise if larger masters exceed the budget.
-    workers = min(2, memory_bounded_workers(64*ph*pw))
+    level_bytes = 32 if a.size < NATIVE_PIXELS or ph*pw > 2*a.size else LEVEL_BYTES_PER_PIXEL
+    workers = min(max_level_workers, memory_bounded_workers(level_bytes * ph * pw))
+    log('FILTER', f'NAFE | {len(t)} intensity levels | {len(plan)} convolutions | '
+        f'Padded FFT {pw} × {ph} | {workers} level worker(s)')
     used = 0
     prev = None
     with _level_results(level, plan, workers) as results:
@@ -204,13 +267,16 @@ def nafe(image, valid, sigma, *, n=129, level_step=.005, target_valid=None, kern
             if prev is None:
                 prev = next(results); used += 1
             cur = next(results); used += 1
-            if hi_j > lo_j:
-                p = idx[lo_j:hi_j]
-                f = (v[lo_j:hi_j]-t[j-1])/(t[j]-t[j-1])
-                out[p] = prev[p]+f*(cur[p]-prev[p])
+            # A single bin can contain almost the entire image.
+            for start in range(lo_j, hi_j, 262144):
+                check_cancelled()
+                p = idx[start:min(start + 262144, hi_j)]
+                f = (flat[p].astype(np.float64) - t[j-1]) / (t[j] - t[j-1])
+                out[p] = prev[p] + f * (cur[p] - prev[p])
             prev = cur
     check_cancelled()
-    out = np.clip(out.reshape(h,w),0,1)
+    out = out.reshape(h,w)
+    np.clip(out, 0, 1, out=out)
     out[~targets] = np.nan
     return out, dict(info, levels=len(t), convolutions=used, level_workers=workers)
 
@@ -309,12 +375,15 @@ def nafe_layer(image, params, valid=None, targets=None):
         info.update(sigma_from='automatic residual MAD',**noise)
     else:
         info['sigma_from'] = 'manual'
-    q,operator = nafe(a,m,sigma,n=n,target_valid=targets,kernel_scale=scale)
+    level_limit = params.get('_nafe_level_workers', 2)
+    q,operator = nafe(a,m,sigma,n=n,target_valid=targets,kernel_scale=scale,
+                      max_level_workers=level_limit)
     info.update(operator,method=method)
     if method == 'limb_aware' and np.isfinite(q).any():
         observed = np.isfinite(a) if targets is None else np.asarray(targets,bool) & np.isfinite(a)
         model,fit = _radial_reference(a,m,observed,sigma,params['sx'],params['sy'],params['sr'])
-        expected,reference_operator = nafe(model,m,sigma,n=n,target_valid=observed,kernel_scale=scale)
+        expected,reference_operator = nafe(model,m,sigma,n=n,target_valid=observed,kernel_scale=scale,
+                                           max_level_workers=level_limit)
         if np.any(np.isfinite(q) & ~np.isfinite(expected)):
             raise ValueError('Limb-aware reference has insufficient support; use AEL original')
         # Unit slope at neutral retains faint contrast without hard clipping strong differences.

@@ -5,28 +5,27 @@ are retained, with one cached result per filter/ACHF variant. Pixel/geometry edi
 invalidate the affected signatures; visibility, opacity and display never do.
 """
 from collections import OrderedDict
-from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import nullcontext
-from contextvars import ContextVar, copy_context
-from threading import Event, RLock
+from contextvars import ContextVar
+from threading import RLock
 import time
 import numpy as np
 
-from .cancellation import check_cancelled, cancellation_check, cancellation_scope
-from .parallelism import CPU_CORES, filter_budget, layer_workers
+from .cancellation import ProcessingCancelled, check_cancelled
+from .parallelism import CPU_CORES, layer_workers, filter_cpu_budget
 from .image_data import observed_image
 from .result_cache import mask_revisions, parameter_signature
 from .memory import IMAGE_MEMORY
 from .presentation import normalized_base
-from .progress import report
+from .layer_scheduler import Task, dispatch
+from .diagnostics import filter_memory, log, size, timing
 
 # AEL author's personal stack, with Tangential in the structure-detail layers.
 STACK_ORDER = ('nrgf', 'fnrgf', 'rhef', 'mgn', 'achf', 'wow', 'nafe', 'tangential', 'larson_sekanina')
 ORDER = tuple(name for name in STACK_ORDER if name != 'achf')
-# Relative native cost of each layer, measured on a 10551x7506 frame; only the order in
-# which a batch starts its layers depends on it (longest first), never a result. NAFE is an estimated first-start hint.
-COSTS = dict(nafe=12, wow=10, tangential=6, mgn=4, fnrgf=3, rhef=3, nrgf=2, larson_sekanina=1,
-             adaptive=6, ael_angular_4=4, ael_iso_04=2, ael_iso_01=2)
+# Start expensive native layers early. Composition always follows STACK_ORDER.
+COSTS = dict(nafe=12, wow=11, ael_iso_01=10, nrgf=9, rhef=8, ael_iso_04=7,
+             adaptive=6, mgn=5, tangential=4, fnrgf=3, ael_angular_4=2, larson_sekanina=1)
 VARIANTS = ('adaptive', 'ael_iso_01', 'ael_iso_04', 'ael_angular_4')
 LABELS = dict(adaptive='ACHF_ADAPTIVE', ael_iso_01='ACHF_AEL_ISO_01',
               ael_iso_04='ACHF_AEL_ISO_04', ael_angular_4='ACHF_AEL_ANGULAR')
@@ -96,12 +95,65 @@ def colour_display(rgb, source, display):
 
 # Per-pixel working estimates include NumPy temporaries and native workspaces.
 # The shared preparation and uint16 output pairs are reserved separately.
-SCRATCH_BPP = {'fnrgf': 208, 'rhef': 208, 'nafe': 384, 'wow': 320, 'mgn': 256}
+SCRATCH_BPP = {'fnrgf': 208, 'rhef': 208, 'wow': 320, 'mgn': 256}
 _batch = ContextVar('layer_batch', default=None)
 
 
 def _scratch_bytes(name, source, params):
+    # Native measurements include float intermediates and layer encoding.
+    # Retain conservative defaults for legacy operators and parallel MGN scales.
+    if name == 'rhef' and params.get('rhef_mode') == 'continuous':
+        from .radial_continuous import scratch_bytes
+        if (source.size >= 4_000_000 and params.get('rhef_bin_px') == 2.
+                and params.get('rhef_quantiles', 257) == 257):
+            # Monotonic radial distance spans at most the image diagonal.
+            bins = int(np.ceil(np.hypot(*source.shape) / 2)) + 1
+            return scratch_bytes(source.size, table_bytes=bins * 257 * 8)
+        return scratch_bytes(source.size)
+    if (name == 'fnrgf' and params.get('fnrgf_mode') == 'continuous'
+            and source.size >= 4_000_000 and params.get('fnrgf_ord', 6) <= 6):
+        return 144 * source.size
+    if (name == 'fnrgf' and params.get('fnrgf_mode') == 'legacy'
+            and source.size >= 4_000_000 and params.get('fnrgf_ord') == 3
+            and params.get('fnrgf_seg') == 32 and params.get('fnrgf_nbins', 0) >= 100
+            and params.get('fnrgf_radial_binning', 'linear') == 'linear'
+            and params.get('fnrgf_rmax') == 60 and params.get('sr', np.inf)*6 <= min(source.shape)/2):
+        # Float64 polar coordinates, samples and output, stable sort indices,
+        # target lists and per-annulus harmonic matrices. Sector counts scale
+        # with the requested radial resolution, independently of pixel count.
+        return (112 * source.size + 64 * 32 * params['fnrgf_nbins']) * 5 // 4
+    if name == 'nrgf' and params.get('nrgf_partial_annuli') == 'ael_161' and source.size >= 4_000_000:
+        return 154 * source.size * 5 // 4
+    if name == 'mgn' and source.size * 5 * 8 > 256 * 1024**2:
+        # Only one full-frame float64 scale runs at this size. Reserve
+        # fourteen planes including the weighted strip convolution buffers.
+        return 112 * source.size * 5 // 4
+    if name == 'achf' and params.get('achf_variant') == 'ael_angular_4':
+        # The polar grid grows quadratically with the most distant corner.
+        h, w = source.shape
+        x, y = params['sx'], params['sy']
+        farthest = np.hypot(max(x, w-x), max(y, h-y))
+        polar_cells = (int(np.ceil(farthest)) + 1) * (int(np.ceil(2*np.pi*farthest/1.5)) + 8)
+        return max(112 * source.size, 48 * source.size + 16 * polar_cells)
+    if name == 'wow' and params.get('wow_mode') == 'ael_bilateral':
+        from .ael_wow import scratch_bytes
+        return scratch_bytes(source.shape, params)
+    if name == 'nafe':
+        from .ael_nafe import scratch_bytes
+        return scratch_bytes(source.shape, params, params.get('_nafe_level_workers', 2))
     if name == 'achf' and params.get('achf_ael_parameters', {}).get('edges') == 'unbiased':
+        from .ael_achf import AEL_PRESETS
+        variant = params.get('achf_variant')
+        settings = params['achf_ael_parameters']
+        if (source.size >= 4_000_000 and variant in ('ael_iso_01', 'ael_iso_04')
+                and tuple(settings.get('sigmas', ())) == AEL_PRESETS[variant]['sigmas']
+                and settings.get('outer_sigma') == AEL_PRESETS[variant]['outer_sigma']):
+            # Two concurrent scales with up to four edge solves each.
+            halo = int(8 * max(settings['sigmas']))
+            workspace = 56 * 1024**2 + 32 * (256 + halo) * (512 + halo)
+            floor = 124 if variant == 'ael_iso_01' else 132
+            model = 112 * source.size + min(8, CPU_CORES) * workspace
+            return max(floor * source.size, model) * 5 // 4
         # Float64 edge moments and 6x6 systems live alongside the full-image buffers.
         return 192 * source.size + 224 * min(source.size, 131072) + 768 * min(source.size, 32768)
     if name == 'tangential':
@@ -232,7 +284,8 @@ class LayerEngine:
         if not calculate:
             return None
         started=time.perf_counter()
-        in_batch = _batch.get() == (self, id(source))
+        batch = _batch.get()
+        in_batch = batch is not None and batch[:2] == (self, id(source))
         # Direct layer calls need admission too. Batch helpers inherit their
         # reservation via copy_context and must not reserve a second time.
         pin = nullcontext() if in_batch else self.memory.pin(
@@ -240,14 +293,28 @@ class LayerEngine:
         reservation = nullcontext() if in_batch else self.memory.reserve(
             name.upper(), _scratch_bytes(name, source, params) + 10 * source.size)
         with pin, reservation:
-            value = self._calculate(worker, source, params, name, variant)
-            self.memory.track(value['image'], value['alpha'])
+            label = LABELS.get(variant, name.upper())
+            scratch = params.get('_admitted_scratch') if in_batch else None
+            if scratch is None:
+                scratch = _scratch_bytes(name, source, params)
+            log('FILTER', f'{label} started | {source.shape[1]} × {source.shape[0]} | '
+                f'{filter_cpu_budget()} CPU threads | Estimated scratch {size(scratch)}')
+            try:
+                with filter_memory(label, scratch):
+                    value = self._calculate(worker, source, params, name, variant)
+            except ProcessingCancelled:
+                log('CANCEL', f'{label} cancelled after {time.perf_counter()-started:.3f} s')
+                raise
+            except Exception:
+                log('ERROR', f'{label} failed after {time.perf_counter()-started:.3f} s')
+                raise
+            (batch[2] if in_batch else self.memory).track(value['image'], value['alpha'])
         check_cancelled()
         with self._lock:
             entries[slot]=(signature,value)
-        timing=value.get('timings',{})
-        detail=(f" (filter {timing['filter']:.3f}s, encoding {timing['encoding']:.3f}s)" if timing else '')
-        print(f'[FILTER: {LABELS.get(variant,name.upper())}] Calculated in {time.perf_counter()-started:.3f}s{detail}')
+        durations=value.get('timings',{})
+        detail=(f" (filter {durations['filter']:.3f}s, encoding {durations['encoding']:.3f}s)" if durations else '')
+        timing(f'[FILTER: {LABELS.get(variant,name.upper())}] Calculated in {time.perf_counter()-started:.3f}s{detail}')
         return value
 
     def _observations(self, source, params):
@@ -281,7 +348,9 @@ class LayerEngine:
             array.setflags(write=False)
         check_cancelled()
         with self._lock:
-            self.memory.track(*arrays)
+            batch = _batch.get()
+            account = batch[2] if batch and batch[:2] == (self, id(source)) else self.memory
+            account.track(*arrays)
             entries[slot] = (signature, arrays)
         return arrays
 
@@ -461,8 +530,15 @@ class LayerEngine:
             return self._prepare(worker, source, params)
 
     def _prepare(self, worker, source, params):
-        pending=[(name,variant,p) for name,variant,p,_ in requests(params)
-                 if self.layer(worker,source,p,name,variant,calculate=False) is None]
+        pending = []
+        cached = []
+        for name, variant, settings, _ in requests(params):
+            if self.layer(worker, source, settings, name, variant, calculate=False) is None:
+                pending.append((name, variant, settings))
+            else:
+                cached.append(LABELS.get(variant, name.upper()))
+        if cached:
+            log('FILTER', 'Reusing cached layers: ' + ', '.join(cached))
         if not pending:
             return 0
         # Both ISO requests in this batch have the same source, geometry and
@@ -484,81 +560,53 @@ class LayerEngine:
                 p['_shared_iso_profile'] = shared_profile
         # Longest first: the slowest layer never starts last behind short ones.
         pending.sort(key=lambda item: -COSTS.get(item[1] or item[0], 1))
-        scratch = max(_scratch_bytes(name, source, p) for name, _, p in pending)
         fixed = (6 + 4 * len(pending)) * source.size
-        with self.memory.reserve(pending[0][0].upper() + ' filter batch', scratch,
-                                 workers=layer_workers(source, len(pending)), fixed=fixed) as workers:
-            token = _batch.set((self, id(source)))
+        label = pending[0][0].upper() + ' filter batch'
+        workers = layer_workers(source, len(pending))
+        tasks = []
+        for name, variant, settings in pending:
+            levels = ()
+            if name == 'nafe':
+                from .ael_nafe import preferred_workers, scratch_bytes
+                maximum = preferred_workers(source.shape, settings)
+                levels = tuple(scratch_bytes(source.shape, settings, n) for n in range(1, maximum+1))
+            scratch = levels[-1] if levels else _scratch_bytes(name, source, settings)
+            tasks.append(Task(name, variant, settings, LABELS.get(variant, name.upper()), scratch, levels))
+        minimum = max(task.minimum for task in tasks)
+        with self.memory.reserve_layers(label, fixed, minimum) as batch:
+            token = _batch.set((self, id(source), batch))
             try:
-                return self._dispatch(worker, source, pending, workers)
+                return self._dispatch(worker, source, tasks, workers, batch)
             finally:
                 _batch.reset(token)
 
-    def _dispatch(self, worker, source, pending, workers):
-        budget=max(1,CPU_CORES//workers)
-        started=time.perf_counter()
-        print(f'[FILTERS] Calculating {len(pending)} layers at {source.shape[1]}×{source.shape[0]}; up to {workers} in parallel')
-        if workers == 1:
-            with filter_budget(budget):
-                for completed, (name, variant, p) in enumerate(pending, 1):
-                    check_cancelled()
-                    self.layer(worker,source,p,name,variant)
-                    report(completed, len(pending), 'Filters completed')
-        else:
-            stopped=Event()
-            parent_check=cancellation_check()
-            class BatchToken:
-                def is_set(self):
-                    parent_check()
-                    return stopped.is_set()
-            token=BatchToken()
-            finished=[0]
-            finished_lock=RLock()
-            def share():
-                # The cores are shared by the places of the batch that still have a layer
-                # to run: once the others are done, the last layer takes all the cores.
-                with finished_lock:
-                    return max(1,CPU_CORES//max(1,min(workers,len(pending)-finished[0])))
-            def run(name,variant,p):
-                try:
-                    with cancellation_scope(token), filter_budget(share):
-                        return self.layer(worker,source,p,name,variant)
-                finally:
-                    with finished_lock:
-                        finished[0]+=1
-            executor=ThreadPoolExecutor(max_workers=workers,thread_name_prefix='corona-layer')
-            futures=[]
-            try:
-                for name,variant,p in pending:
-                    context=copy_context()
-                    futures.append(executor.submit(context.run,run,name,variant,p))
-                for completed, future in enumerate(as_completed(futures), 1):
-                    check_cancelled()
-                    future.result()
-                    report(completed, len(pending), 'Filters completed')
-            except BaseException:
-                stopped.set()
-                raise
-            finally:
-                executor.shutdown(wait=True,cancel_futures=True)
-        check_cancelled()
-        print(f'[FILTERS] Calculation finished in {time.perf_counter()-started:.3f}s (wall time)')
-        return len(pending)
+    def _dispatch(self, worker, source, tasks, workers, batch):
+        log('FILTER', f'{len(tasks)} layers to calculate | Up to {workers} concurrent workers')
+        print(f'[FILTERS] Calculating {len(tasks)} layers at {source.shape[1]}×{source.shape[0]}; up to {workers} in parallel')
+
+        def calculate(task):
+            settings = dict(task.settings, _admitted_scratch=task.scratch)
+            self.layer(worker, source, settings, task.name, task.variant)
+
+        return dispatch(tasks, workers, CPU_CORES, batch, calculate)
 
     def render(self, worker, source, params, display, calculate=True, base=None):
         if source is None or np.ndim(source) != 2 or not np.size(source):
             raise ValueError('Layer composition needs a nonempty 2D image')
         with self.memory.pin(source, base, params.get('valid_mask'), params.get('statistics_mask')), \
-             mask_revisions(params), self.memory.reserve('Layer composition', source.size * 40):
-            result = self._render(worker, source, params, display, calculate, base)
-            self.memory.track(result)
-            return result
+             mask_revisions(params):
+            # Filters finish before we allocate the composition workspace. Keep
+            # their cached outputs pinned and charged across the handoff.
+            if calculate:
+                computed = self.prepare(worker, source, params)
+                if not computed and requests(params):
+                    print('[FUSION] Reusing calculated layers; no filters recalculated')
+            with self.memory.reserve('Layer composition', source.size * 40):
+                result = self._render(worker, source, params, display, calculate, base)
+                self.memory.track(result)
+                return result
 
     def _render(self, worker, source, params, display, calculate, base):
-        if calculate:
-            computed=self.prepare(worker,source,params)
-            if not computed and requests(params):
-                print('[FUSION] Reusing calculated layers; no filters recalculated')
         from .presentation import row_strips, u16_to_unit
         from .parallelism import map_in_threads
         if base is None:

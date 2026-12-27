@@ -6,31 +6,31 @@ Local additions: required blend modes, merged RGBA, recipe metadata, no-replace
 publication and exact channel verification. No upstream AEL install is needed.
 
 Speed: every distinct channel plane is compressed once, on helper threads
-(zlib releases the GIL), with the same psd-tools prediction and zlib call as
+(zlib releases the GIL), with the same psd-tools prediction and zlib stream as
 add_layer, so the file is identical byte for byte to adding the layers one
 by one. The export passes its layers in memory (export_psb_layers); a TIFF
 layer folder can still be converted (export_psb_package). Verification
 decompresses each distinct stored channel once, on threads bounded by memory.
 
-GUI response: the helper threads never build a full-size bytes object. Such a
-copy holds the GIL (bytes allocation, tobytes, zlib's final join of a whole
-plane), and with a dozen threads queued behind one another the GUI thread
-can wait up to a second. Encoding writes the big-endian deltas into one array
-that zlib reads in place; verification inflates and compares by blocks of
-rows. Same bytes, same exact comparison.
+Prediction uses a bounded row buffer per worker and one continuous zlib
+stream per plane. BytesIO avoids joining all compressed blocks in a second
+full-plane allocation on CPython. Verification inflates and compares by rows.
 """
 from concurrent.futures import ThreadPoolExecutor
 from contextvars import copy_context
 from pathlib import Path
 import gc
+import io
 import hashlib
 import importlib.metadata
 import json
 import os
+from contextlib import contextmanager
 import errno
 import shutil
 import tempfile
 import time
+from .diagnostics import timing
 import zlib
 from xml.sax.saxutils import escape
 
@@ -65,11 +65,19 @@ def _psd():
                 LayerInfo=LayerInfo, LayerRecord=LayerRecord, TaggedBlocks=TaggedBlocks)
 
 
-def new_document(width: int, height: int):
-    """An empty 16-bit RGB document in PSB large document format."""
+def new_document(width: int, height: int, *, stream_composite=False):
+    """Create a PSB16 document, optionally leaving the final RGB payload to the writer."""
     P = _psd()
-    doc = P["PSDImage"].new("RGB", (int(width), int(height)), depth=16)
-    doc._record.header.version = 2
+    if stream_composite:
+        # PSDImage.new would allocate a black RGB image just to discard it.
+        from psd_tools.psd import PSD
+        from psd_tools.psd.header import FileHeader
+        from psd_tools.psd.image_resources import ImageResources
+        header = FileHeader(version=2, channels=3, width=int(width), height=int(height), depth=16)
+        doc = P["PSDImage"](PSD(header=header, image_resources=ImageResources.new()))
+    else:
+        doc = P["PSDImage"].new("RGB", (int(width), int(height)), depth=16)
+        doc._record.header.version = 2
     doc._next_layer_id = 1
     return doc
 
@@ -134,17 +142,31 @@ def _workers(plane_bytes):
     return max(1, min(filter_cpu_budget(), memory//max(1, PLANE_TEMPORARIES*plane_bytes)))
 
 
+def _plane_rows(shape):
+    """Whole uint16 rows in one buffer, at least one even for a wide canvas."""
+    h, w = shape
+    return min(h, max(1, VERIFY_INPUT_BYTES // (2 * w)))
+
+
 def _compress_plane(plane):
     """ZIP-with-prediction bytes of a (H, W) uint16 plane, as psd_tools.compression.compress makes them.
 
-    The same row deltas (modulo 2**16), stored big-endian, and the same
-    zlib.compress call; zlib reads the array in place instead of a bytes copy.
+    Row prediction restarts on every line. Keep one zlib stream across blocks.
     """
     plane = np.asarray(plane)
-    encoded = np.empty(plane.shape, '>u2')
-    encoded[:, :1] = plane[:, :1]
-    np.subtract(plane[:, 1:], plane[:, :-1], out=encoded[:, 1:])
-    return zlib.compress(encoded)
+    rows = _plane_rows(plane.shape)
+    scratch = np.empty((rows, plane.shape[1]), '>u2')
+    compressor = zlib.compressobj()
+    compressed = io.BytesIO()
+    for first in range(0, len(plane), rows):
+        check_cancelled()
+        block = plane[first:first+rows]
+        encoded = scratch[:len(block)]
+        encoded[:, :1] = block[:, :1]
+        np.subtract(block[:, 1:], block[:, :-1], out=encoded[:, 1:])
+        compressed.write(compressor.compress(encoded))
+    compressed.write(compressor.flush())
+    return compressed.getvalue()
 
 
 class _Inflater:
@@ -209,8 +231,11 @@ def _zip_prediction_matches(data, expected):
             if len(block) != 2*w*count:
                 return False
             deltas = np.frombuffer(block, '>u2').reshape(count, w).astype(np.uint16)
-            if not np.array_equal(np.cumsum(deltas, axis=1, dtype=np.uint16), expected[first:first+count]):
+            del block
+            np.cumsum(deltas, axis=1, dtype=np.uint16, out=deltas)
+            if not np.array_equal(deltas, expected[first:first+count]):
                 return False
+            del deltas
         return stream.finished()
     except zlib.error:
         return False
@@ -250,8 +275,10 @@ def _plane_digest(plane):
     """Content key of a uint16 plane (BLAKE2b-256 of its big-endian bytes), by row blocks."""
     digest = hashlib.blake2b(digest_size=32)
     digest.update(repr(plane.shape).encode())
-    for first in range(0, plane.shape[0], 256):
-        digest.update(np.ascontiguousarray(plane[first:first+256], dtype='>u2'))
+    rows = _plane_rows(plane.shape)
+    for first in range(0, plane.shape[0], rows):
+        check_cancelled()
+        digest.update(np.ascontiguousarray(plane[first:first+rows], dtype='>u2'))
     return digest.digest()
 
 
@@ -276,7 +303,7 @@ def encode_layers(doc, specs):
         alpha = spec.get('alpha')
         if alpha is None:
             if opaque is None:
-                opaque = np.full((h, w), 65535, np.uint16)
+                opaque = np.broadcast_to(np.uint16(65535), (h, w))
             alpha = opaque
         if len(rgb) != 3 or any(plane.dtype != np.uint16 or plane.shape != (h, w) for plane in (*rgb, alpha)):
             raise ValueError('PSB layer planes must be full-canvas uint16 (H, W)')
@@ -415,11 +442,11 @@ def _correction_input(package):
     if package.valid is None:
         raise ValueError('Color Correction needs the validity mask of the layer package')
     composite = package.corona_combined if package.corona_combined is not None else package.combined
-    return composite,package.valid,package.recipe.get('parameters',{})
+    return composite, package.valid, package.recipe.get('parameters', {}), package.correction
 
 
 def _layer_specs(package):
-    zeros = np.zeros(package.shape,np.uint16)
+    zeros = np.broadcast_to(np.uint16(0), package.shape)
     specs = [dict(name='00_BACKGROUND_Black',rgb=(zeros,)*3,alpha=None,mode='normal',opacity=1.,visible=True)]
     for layer in package.layers:
         row = layer.record
@@ -446,7 +473,9 @@ def _merged_planes(doc, shape):
     from psd_tools.constants import Compression
     image = doc._record.image_data
     size = 2*shape[0]*shape[1]
-    if image.compression == Compression.RAW and len(image.data) == 3*size:
+    if image.compression == Compression.RAW:
+        if len(image.data) != 3*size:
+            raise ValueError('PSB merged RGB length mismatch')
         return [np.frombuffer(image.data,'>u2',count=size//2,offset=k*size).reshape(shape) for k in range(3)]
     return [np.frombuffer(plane,'>u2').reshape(shape) for plane in image.get_data(doc._record.header)]
 
@@ -476,8 +505,8 @@ def verify_psb_document(path, package, *, color_correction=False):
         raise ValueError('PSB black background metadata mismatch')
     if {int(info.id) for info in background._record.channel_info} != {-1,0,1,2}:
         raise ValueError('PSB black background channels mismatch')
-    zeros = np.zeros(shape,np.uint16)
-    opaque = np.full(shape,65535,np.uint16)
+    zeros = np.broadcast_to(np.uint16(0), shape)
+    opaque = np.broadcast_to(np.uint16(65535), shape)
     checks = []
     for info,channel in zip(background._record.channel_info,background._channels):
         checks.append(('PSB black background pixel mismatch',channel,opaque if int(info.id) == -1 else zeros))
@@ -521,13 +550,16 @@ def verify_psb_document(path, package, *, color_correction=False):
         return True
     started = time.perf_counter()
     _map(check,unique.values(),workers,'verifying PSB channels',(.6,1.))
-    print(f'[PSB VERIFY: CHANNELS] {len(checks)} channels, {len(unique)} distinct, {workers} threads; '
+    timing(f'[PSB VERIFY: CHANNELS] {len(checks)} channels, {len(unique)} distinct, {workers} threads; '
           f'done in {time.perf_counter()-started:.3f}s')
     if doc._record.header.channels != 3:
         raise ValueError('PSB black-backed merged image must be RGB')
+    rows = _plane_rows(shape)
     for k,plane in enumerate(_merged_planes(doc,shape)):
-        if not np.array_equal(plane,package.combined[...,k]):
-            raise ValueError(f'PSB merged channel mismatch: {k}')
+        for first in range(0, shape[0], rows):
+            check_cancelled()
+            if not np.array_equal(plane[first:first+rows], package.combined[first:first+rows, :, k]):
+                raise ValueError(f'PSB merged channel mismatch: {k}')
     if Resource.XMP_METADATA not in doc._record.image_resources:
         raise ValueError('PSB recipe metadata is missing')
     correction_report=None
@@ -550,24 +582,71 @@ def verify_psb_package(path,package,*,color_correction=False):
     return verify_psb_document(path,package,color_correction=color_correction)
 
 
-def _write_psb(package, destination, *, color_correction=False):
-    """Encode, write, verify and publish; the published file is always the verified one."""
-    total_start = time.perf_counter()
+@contextmanager
+def _workspace(memory, package, color_correction, *, written=None):
+    """Charge encoding and reopening separately, scaling plane workers to fit."""
+    if memory is None:
+        yield
+        return
+    from .parallelism import filter_budget
+    pixels = package.shape[0] * package.shape[1]
+    plane = 2 * pixels
+    if written is None:
+        label = 'PSB encoding'
+        # Up to one compressed buffer per distinct input plus black and
+        # opaque. Keep the mask and document allowance, replacing the two
+        # former RGB16 copies (12 bytes/pixel) with one planar row buffer.
+        channels = {id(a) for layer in package.layers
+                    for a in (*layer.rgb, layer.alpha, layer.mask) if a is not None}
+        merged_buffer = _plane_rows(package.shape) * package.shape[1] * 2
+        fixed = (len(channels) + 2) * (plane + plane // 8) + 20 * pixels + merged_buffer
+    else:
+        label = 'PSB verification'
+        # psd-tools can hold both the Lr16 block and its parsed channels.
+        # The file includes repeated channels even when encoding shared bytes.
+        fixed = written * 9 // 4 + 16 * pixels
+    if color_correction:
+        fixed += 128 * pixels
+    with memory.reserve(label, PLANE_TEMPORARIES * plane,
+                        fixed=fixed, workers=_workers(plane)) as workers:
+        with filter_budget(workers):
+            yield
+
+
+def _hash_layers(package):
+    from .layer_package import LAYER_SHA256
+    hashes = _map(lambda layer: layer.sha256(), package.layers, _workers(2 * package.shape[0] * package.shape[1]))
+    for layer,digest in zip(package.layers,hashes):
+        layer.record['sha256']=digest
+    package.recipe['layer_sha256']=LAYER_SHA256
+
+
+def _write_merged_rgb(stream, composite):
+    """Stream interleaved uint16 (H, W, 3) as big-endian R, G, B planes."""
+    h, w = composite.shape[:2]
+    rows = _plane_rows((h, w))
+    scratch = np.empty((rows, w), dtype='>u2')
+    for channel in range(3):
+        for first in range(0, h, rows):
+            check_cancelled()
+            source = composite[first:first+rows, :, channel]
+            block = scratch[:len(source)]
+            block[:] = source
+            if stream.write(memoryview(block).cast('B')) != block.nbytes:
+                raise OSError('Incomplete write of PSB merged RGB')
+
+
+def _write_document(stream, package, color_correction):
     recipe = package.recipe
     shape = package.shape
-    _check_recipe(recipe, shape)
-    if color_correction and len(recipe['layers'])>32760:
-        raise ValueError('Color Correction exceeds the PSB layer-record limit')
-    destination = Path(destination)
-    if destination.exists():
-        raise FileExistsError(destination)
-    if destination.suffix.lower() != '.psb':
-        raise ValueError('The layered Photoshop destination must end in .psb')
-    doc = new_document(shape[1],shape[0])
+    composite = package.combined
+    if composite.shape != (*shape, 3) or composite.dtype != np.uint16:
+        raise ValueError('PSB merged RGB must be full-canvas uint16 (H, W, 3)')
+    doc = new_document(shape[1], shape[0], stream_composite=True)
     encode_start = time.perf_counter()
     specs = _layer_specs(package)
     encoded, counts = encode_layers(doc,specs)
-    print(f"[PSB: ENCODE] {len(specs)} layers, {counts['planes']} planes, {counts['compressed']} compressed "
+    timing(f"[PSB: ENCODE] {len(specs)} layers, {counts['planes']} planes, {counts['compressed']} compressed "
           f"({counts['threads']} threads, {counts['retained_bytes']/2**20:.2f} MiB retained); done in {time.perf_counter()-encode_start:.3f}s")
     check_cancelled()
     correction=None
@@ -587,14 +666,11 @@ def _write_psb(package, destination, *, color_correction=False):
     from .color_correction import srgb_profile
     if Resource.ICC_PROFILE not in rec.image_resources:
         rec.image_resources[Resource.ICC_PROFILE]=ImageResource(key=Resource.ICC_PROFILE,data=srgb_profile())
-    composite = package.combined
     if color_correction and correction is None:
         from .color_correction import add_color_correction
         correction=add_color_correction(doc,*_correction_input(package))
     rec.header.channels=3
     rec.image_data.compression=Compression.RAW
-    rec.image_data.set_data([np.ascontiguousarray(composite[...,k]).astype('>u2').tobytes()
-                             for k in range(composite.shape[-1])],rec.header)
     _to_lr16(doc)
     provenance = dict(recipe=recipe,writer='AEL-derived PSB16 writer; Eclipse Image Processor',
                       psd_tools=importlib.metadata.version('psd-tools'),black_background=True)
@@ -606,22 +682,47 @@ def _write_psb(package, destination, *, color_correction=False):
            '</rdf:Description></rdf:RDF></x:xmpmeta>')
     rec.image_resources[Resource.XMP_METADATA]=ImageResource(
         signature=b'8BIM',key=Resource.XMP_METADATA,name='',data=xmp.encode('utf-8'))
-    print(f"[PSB: CACHED COMPOSITE/METADATA] Done in {time.perf_counter()-composite_start:.3f}s")
-    temporary=None
+    timing(f"[PSB: CACHED COMPOSITE/METADATA] Done in {time.perf_counter()-composite_start:.3f}s")
     write_start = time.perf_counter()
+    # psd-tools writes image_data last. Its empty RAW record writes just
+    # the compression word, followed here by the unframed planar payload.
+    rec.write(stream)
+    _write_merged_rgb(stream, composite)
+    stream.flush()
+    os.fsync(stream.fileno())
+    timing(f"[PSB: DISK WRITE] Done in {time.perf_counter()-write_start:.3f}s")
+
+
+def _write_psb(package, destination, *, color_correction=False, memory=None, hash_layers=False):
+    """Encode, write, verify and publish; the published file is always the verified one."""
+    total_start = time.perf_counter()
+    recipe = package.recipe
+    shape = package.shape
+    _check_recipe(recipe, shape)
+    if color_correction and len(recipe['layers'])>32760:
+        raise ValueError('Color Correction exceeds the PSB layer-record limit')
+    destination = Path(destination)
+    if destination.exists():
+        raise FileExistsError(destination)
+    if destination.suffix.lower() != '.psb':
+        raise ValueError('The layered Photoshop destination must end in .psb')
+    temporary = None
     try:
-        with tempfile.NamedTemporaryFile(prefix='.'+destination.stem+'-',suffix='.psb.tmp',
-                                         dir=destination.parent,delete=False) as stream:
-            temporary=Path(stream.name)
-            rec.write(stream)
-            stream.flush()
-            os.fsync(stream.fileno())
-        print(f"[PSB: DISK WRITE] Done in {time.perf_counter()-write_start:.3f}s")
-        del doc,rec
-        gc.collect()
+        with _workspace(memory, package, color_correction):
+            if hash_layers:
+                _hash_layers(package)
+            with tempfile.NamedTemporaryFile(prefix='.'+destination.stem+'-', suffix='.psb.tmp',
+                                             dir=destination.parent, delete=False) as stream:
+                temporary = Path(stream.name)
+                _write_document(stream, package, color_correction)
+            # Layer objects point back to the document. Collect cycles only
+            # after all local references in _write_document have gone away.
+            gc.collect()
         verify_start = time.perf_counter()
-        result=verify_psb_package(temporary,package,color_correction=color_correction)
-        print(f"[PSB: VERIFY] Done in {time.perf_counter()-verify_start:.3f}s")
+        with _workspace(memory, package, color_correction, written=temporary.stat().st_size):
+            result = verify_psb_package(temporary, package, color_correction=color_correction)
+            gc.collect()
+        timing(f"[PSB: VERIFY] Done in {time.perf_counter()-verify_start:.3f}s")
         check_cancelled()
         try:
             # Prefer atomic no-replace publication on filesystems with hard links.
@@ -642,26 +743,21 @@ def _write_psb(package, destination, *, color_correction=False):
                 if created:
                     destination.unlink(missing_ok=True)
                 raise
-        print(f"[PSB: TOTAL] Done in {time.perf_counter()-total_start:.3f}s")
+        timing(f"[PSB: TOTAL] Done in {time.perf_counter()-total_start:.3f}s")
         return result
     finally:
         if temporary is not None:
             temporary.unlink(missing_ok=True)
 
 
-def export_psb_layers(package, destination, *, color_correction=False):
+def export_psb_layers(package, destination, *, color_correction=False, memory=None):
     """Write an in-memory layer package (core.layer_package) as a verified PSB, without TIFF files.
 
     Each recipe row gets the sha256 of its pixels (see LAYER_SHA256), because
     there is no layer file to hash.
     """
-    from .layer_package import LAYER_SHA256
-    from .parallelism import filter_cpu_budget
-    hashes = _map(lambda layer: layer.sha256(), package.layers, filter_cpu_budget())
-    for layer,digest in zip(package.layers,hashes):
-        layer.record['sha256']=digest
-    package.recipe['layer_sha256']=LAYER_SHA256
-    return _write_psb(package,destination,color_correction=color_correction)
+    return _write_psb(package, destination, color_correction=color_correction,
+                      memory=memory, hash_layers=True)
 
 
 def export_psb_package(package,destination,*,color_correction=False):

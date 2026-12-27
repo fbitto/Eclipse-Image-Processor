@@ -20,15 +20,19 @@ def build_achf_cards(window):
         window.dispatch_pipeline_request_if_auto()
     for variant,title,panel,enabled in entries:
         card = CollapsibleSection(title,has_checkbox=False,is_expanded=False)
-        description = ('Accepted opposite-neighbor pairs extract signed detail from the working input.' if variant == 'adaptive' else
-                       'AEL log-luminance detail blended with Overlay; best used on linear input. Boundary bands can remain.')
-        card.toggle_btn.setToolTip(description+' Expand or collapse this variant; expansion does not activate it.')
+        description = {
+            'adaptive': 'Compare opposite neighbors to sharpen detail. Adjust the threshold to reject dissimilar pairs.',
+            'ael_iso_01': 'Reveal detail in all directions. ISO 01 starts with broader scales and more final smoothing than ISO 04.',
+            'ael_iso_04': 'Bring out fine detail in all directions. ISO 04 starts with smaller scales and less smoothing than ISO 01.',
+            'ael_angular_4': 'Reveal rays by comparing detail along arcs around the Sun. Adjust the angular width to change the scale.',
+        }[variant]
+        card.toggle_btn.setToolTip(description+' Click for settings. Use Active to include this layer.')
         card.content_layout.addWidget(panel)
         panel.setVisible(True);panel.setEnabled(True)
         enabled.toggled.disconnect()
         enabled.setText('Active')
         enabled.setAccessibleName(title+' active')
-        enabled.setToolTip('Enable or bypass '+title+' independently. Retains parameters and cached results when disabled.')
+        enabled.setToolTip(f'Include {title} as an independent Overlay layer. Turning it off keeps its settings.')
         card.header_frame.layout().addWidget(enabled)
         card.has_checkbox=True;card.chk_active=enabled
         enabled.toggled.connect(card._on_active_toggled)
@@ -57,18 +61,18 @@ def add_ui_levels(window, header_layout):
     for title,value in [('Basic','basic'),('Standard','standard'),('Expert','expert')]:
         window.ui_level.addItem(title,value)
     window.ui_level.setCurrentIndex(0)
-    window.ui_level.setToolTip('Standard shows all filters. Expert adds detailed settings. Switching to Basic selects AEL edge-aware WOW and median/MAD NRGF. It turns off RHEF, Larson–Sekanina, Adaptive ACHF and ISO 01. Switching back leaves those changes in place.')
+    window.ui_level.setToolTip('Standard shows all filters. Expert adds fine controls. Basic selects AEL WOW and median/MAD NRGF and disables RHEF, Larson–Sekanina, Adaptive ACHF and ISO 01. Switching back keeps those changes.')
     label.setToolTip(window.ui_level.toolTip())
     row.addWidget(label);row.addWidget(window.ui_level,1)
     window.btn_reset_filters = QPushButton('Reset Filter Settings')
-    window.btn_reset_filters.setToolTip('Restore the current control level’s filter settings, opacity, active filters and statistics after confirmation. Image-dependent defaults use the current disk geometry. Appearance, background and export settings are kept.')
+    window.btn_reset_filters.setToolTip('Reset filters, opacity and statistics for this control level after confirmation. EIP uses the current geometry and keeps your crop, background, appearance and export settings.')
     window.btn_reset_filters.clicked.connect(window.reset_filter_settings)
     row.addWidget(window.btn_reset_filters)
     header_layout.insertLayout(1,row)
     window.ui_level_note=QLabel()
     window.ui_level_note.setWordWrap(True)
     window.ui_level_note.setStyleSheet('QLabel { color: #bbbbbb; background: transparent; border: none; }')
-    window.ui_level_note.setToolTip('Basic keeps the settings of disabled filters. Switch to Standard or Expert to enable them again.')
+    window.ui_level_note.setToolTip('Switch to Standard or Expert to turn excluded filters back on. Basic keeps their individual parameter values.')
     header_layout.addWidget(window.ui_level_note)
     window.chk_advanced.hide()
     window.ui_level.currentIndexChanged.connect(lambda _: apply_ui_level(window))

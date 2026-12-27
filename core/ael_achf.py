@@ -10,7 +10,7 @@ import numpy as np
 from scipy.interpolate import LSQUnivariateSpline
 from types import SimpleNamespace
 from .cancellation import check_cancelled
-from .parallelism import filter_cpu_budget, map_in_threads
+from .parallelism import filter_budget, filter_cpu_budget, map_in_threads
 
 # The fitpack spline evaluation holds the GIL (about 16 ns per sample); evaluating it over
 # chunks of rows of at most this many samples keeps every hold to a few milliseconds.
@@ -149,9 +149,11 @@ def achf_isotropic(luminance, valid, geometry, *, sigmas=(1,2,4,8,16), outer_sig
     sigmas = list(sigmas)
     parallel = edges == 'classic' or (residual.size >= 2_000_000 and max(sigmas, default=0) <= 32)
     in_flight = 2 if parallel and filter_cpu_budget() >= 2 else 1
+    per_scale = max(1, filter_cpu_budget() // in_flight)
     def smooth(s):
         check_cancelled()
-        return gaussian_mean(residual,m,s,min_support=.01)
+        with filter_budget(per_scale):
+            return gaussian_mean(residual,m,s,min_support=.01)
     # Pair the two largest preset scales without changing the reduction order.
     pending = sigmas
     while pending:

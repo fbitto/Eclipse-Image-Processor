@@ -24,7 +24,7 @@ The continuum uses an observed annular mean, so strong localized objects and inc
 
 Fast preview estimates its own continuum and empirical noise after resampling; it remains approximate. On the approved master, encoded preview versus reduced-native RMSE was 0.01610 of the 0–1 layer range. Noise sigma was 24.20 in preview and 37.68 natively. Check full-resolution preview before judging faint structure or exporting; these numbers are one dataset's measurements, not a universal error bound.
 
-The optional v4 `combo_tangential_encoding` control collects `tangential_encoding=normalization` or `source_relative`. Missing controls reset to the original choice. Selection persists across UI modes. Changing encoding recalculates the Tangential layer; changing opacity reuses it. Once source-relative is selected, the global normalization choice does not invalidate this identical Tangential result. Receipts contain the local revision, formula, source fraction, noise multiple, measured sigma, population/fallback, profile support and smoothing scale.
+The optional `combo_tangential_encoding` control in [version 5 projects](settings.md) collects `tangential_encoding=normalization` or `source_relative`. Missing controls reset to the original choice. Selection persists across UI modes. Changing encoding recalculates the Tangential layer; changing opacity reuses it. Once source-relative is selected, the global normalization choice does not invalidate this identical Tangential result. Receipts contain the local revision, formula, source fraction, noise multiple, measured sigma, population/fallback, profile support and smoothing scale.
 
 ## Qualification — 8 November 2026
 

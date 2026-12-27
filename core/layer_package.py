@@ -7,6 +7,7 @@ core.psb_export encodes them without writing, re-reading and hashing a TIFF
 file per layer. Pixels, order, names, modes and opacities are the same on
 both routes.
 """
+from dataclasses import asdict
 import hashlib
 import json
 from pathlib import Path
@@ -63,6 +64,7 @@ class LayerPackage:
         self.corona_combined = corona_combined
         self.valid = valid
         self.recipe = recipe
+        self.correction = None
 
 
 def _inputs(source, params, rgb):
@@ -223,7 +225,7 @@ def _recipe(source, records, params, display, original_path, colour_report, prom
 
 
 def build_layer_package(worker, source, params, display, original_path, rgb=None, colour_report=None,
-                        prominences=None, base_colour=None, warmth=0., warmth_background=None, general_warmth=0., reduce_green_sky=False, green_reduction=.75, *, composite_ready=None):
+                        prominences=None, base_colour=None, warmth=0., warmth_background=None, general_warmth=0., reduce_green_sky=False, green_reduction=.75, *, composite_ready=None, crop=None, color_correction=False):
     """Every layer of the export in memory, in Photoshop order, with the recipe of the TIFF route.
 
     For core.psb_export.export_psb_layers. The rows name the files a TIFF
@@ -245,10 +247,40 @@ def build_layer_package(worker, source, params, display, original_path, rgb=None
                    colour_report,prominences)
     package=LayerPackage(source.shape,layers,quantize_u16(combined),recipe,
                          corona_combined=None if corona is None else quantize_u16(corona),valid=valid)
+    if crop and crop.mode == 'full':
+        _crop_package(package, crop, color_correction)
+        combined = crop.cut(combined)
+    elif crop:
+        recipe['export_crop'] = asdict(crop)
     if composite_ready is not None:
         composite_ready(combined, package.combined)
     print(f'[LAYERS PACKAGE: IN MEMORY] Done in {time.perf_counter()-started:.3f}s; {len(layers)} layers')
     return package
+
+
+def _crop_package(package, crop, color_correction):
+    """Slice after presentation, retaining shared grayscale planes and alphas."""
+    if color_correction:
+        from .color_correction import correction_masks
+        rgb = package.corona_combined if package.corona_combined is not None else package.combined
+        masks, info = correction_masks(rgb, package.valid, package.recipe['parameters'])
+        package.correction = tuple(crop.cut(m).copy() for m in masks), info
+    views = {}
+    def plane(a):
+        if a is None:
+            return None
+        if id(a) not in views:
+            views[id(a)] = crop.cut(a)
+        return views[id(a)]
+    for layer in package.layers:
+        layer.rgb = tuple(plane(a) for a in layer.rgb)
+        layer.alpha = plane(layer.alpha)
+        layer.mask = plane(layer.mask)
+    package.combined = crop.cut(package.combined)
+    package.corona_combined = crop.cut(package.corona_combined)
+    package.valid = crop.cut(package.valid)
+    package.shape = (crop.height, crop.width)
+    crop.recipe(package.recipe)
 
 
 def _write_layer_tiff(path, planes, alpha, icc):
@@ -276,7 +308,7 @@ def _write_layer_tiff(path, planes, alpha, icc):
 
 def export_layered_package(worker, source, params, display, original_path, destination,
                            rgb=None, colour_report=None, prominences=None, base_colour=None,
-                           warmth=0., warmth_background=None, general_warmth=0., reduce_green_sky=False, green_reduction=.75, *, composite_ready=None):
+                           warmth=0., warmth_background=None, general_warmth=0., reduce_green_sky=False, green_reduction=.75, *, composite_ready=None, crop=None):
     from .layer_export import to_u16, photoshop_loader
     from .color_correction import srgb_profile
     profile=srgb_profile()
@@ -294,6 +326,7 @@ def export_layered_package(worker, source, params, display, original_path, desti
     stage=Path(tempfile.mkdtemp(prefix='.layers-',dir=destination.parent))
     records=[]
     started=time.perf_counter()
+    final_crop = crop if crop and crop.mode == 'full' else None
     def write(name,planes,alpha,fields,mask=None):
         check_cancelled()
         timer=time.perf_counter()
@@ -301,6 +334,9 @@ def export_layered_package(worker, source, params, display, original_path, desti
         filename=f'{order:02d}_{name}.tif'
         # Every display layer carries the sRGB profile; the scaled input preview does not.
         icc=None if fields.get('filter')=='linear_reference' else profile
+        if final_crop:
+            planes = tuple(crop.cut(a) for a in planes)
+            alpha, mask = crop.cut(alpha), crop.cut(mask)
         _write_layer_tiff(stage/filename, planes, alpha, icc)
         if mask is not None:
             tifffile.imwrite(stage/fields['mask_file'],mask,compression='zlib',metadata=None)
@@ -310,10 +346,19 @@ def export_layered_package(worker, source, params, display, original_path, desti
         display,params,combined,corona=_produce_layers(worker,source,valid,params,display,rgb,colour_report,
                                                        prominences,write,base_colour,warmth,warmth_background,general_warmth,reduce_green_sky,green_reduction)
         timer=time.perf_counter()
+        from .statistics_support import statistics_support
+        support = statistics_support(source, params, valid)
+        if final_crop:
+            combined, corona = crop.cut(combined), crop.cut(corona)
+            source, valid, support = crop.cut(source), crop.cut(valid), crop.cut(support)
         if corona is not None:
             tifffile.imwrite(stage/'CORONA_COMBINED.tif',to_u16(corona),photometric='rgb',compression='zlib',metadata=None,
                              iccprofile=profile)
         recipe=_recipe(source,records,params,display,original_path,colour_report,prominences)
+        if final_crop:
+            crop.recipe(recipe)
+        elif crop:
+            recipe['export_crop'] = asdict(crop)
         combined_file=recipe['combined']
         combined_u16 = to_u16(combined)
         tifffile.imwrite(stage/combined_file,combined_u16,photometric='rgb',compression='zlib',metadata=None,
@@ -323,8 +368,7 @@ def export_layered_package(worker, source, params, display, original_path, desti
         del combined_u16
         tifffile.imwrite(stage/'SOURCE_float32.tif',zero_missing(source,valid).astype(np.float32),compression='zlib')
         tifffile.imwrite(stage/'VALID.tif',valid.astype(np.uint8)*255,compression='zlib')
-        from .statistics_support import statistics_support
-        tifffile.imwrite(stage/'STATISTICS_SUPPORT.tif',statistics_support(source,params,valid).astype(np.uint8)*255,compression='zlib')
+        tifffile.imwrite(stage/'STATISTICS_SUPPORT.tif',support.astype(np.uint8)*255,compression='zlib')
         print(f'[LAYERS: COMPOSITE/SOURCE WRITE] Done in {time.perf_counter()-timer:.3f}s')
         for row in records:
             with (stage/row['file']).open('rb') as stream:

@@ -3,7 +3,7 @@
 Adapted from AEL filterbank.py, verified through 1.4.1 (17029c9) (MIT; docs/third-party/AEL-MIT.txt).
 Linear luminance, symmetric observed pairs; no reflected or invented samples.
 
-Threads: the 128-row blocks of every paired step and of the local-power
+Threads: the fixed row blocks of every paired step and of the local-power
 convolution run on core.parallelism.map_in_threads, within the layer's CPU
 budget. Each block writes its own rows and each pixel goes through the same
 operations in the same order, so the result is bit-identical for any number of
@@ -19,7 +19,25 @@ from .progress import report
 _B3K = np.array([1, 4, 6, 4, 1], np.float32) / 16
 # Scratch memory of one block of a paired step, per pixel of the block (measured: about 330 bytes).
 PAIRED_BYTES_PER_PIXEL = 330
+PAIRED_ROWS = 32
 _TAPS = [(dy, dx) for dy in range(-2, 3) for dx in range(-2, 3)]
+
+
+def scratch_bytes(shape, params):
+    """Frame buffers, padded float32 signal and guide, byte mask and active strips."""
+    h, w = shape
+    scales = params.get('wow_scales') or 8
+    if not isinstance(scales, (int, np.integer)) or not 1 <= scales <= 10:
+        raise ValueError('AEL WOW requires 1 to 10 scales')
+    padding = 4 * (1 << (int(scales) - 1))
+    block = PAIRED_BYTES_PER_PIXEL * PAIRED_ROWS * w
+    rows = min(h, PAIRED_ROWS * memory_bounded_workers(block))
+    auxiliary = 9 * (h + padding) * (w + padding) + PAIRED_BYTES_PER_PIXEL * rows * w
+    if h*w >= 4_000_000 and scales == 8:
+        # The guide and whitening passes are sequential. Allow 18 full
+        # float32 planes plus active strips, with an isolated RSS floor.
+        return max(81 * h * w, 72 * h * w + auxiliary) * 5 // 4
+    return 128 * h * w + auxiliary
 
 
 def _rows_shifted(z, y0, y1, dy, dx, fill):
@@ -75,7 +93,7 @@ def _weighted_gaussian(x, w, sigma):
     return num / np.maximum(den, 1e-6)
 
 
-def _paired_b3_step(c, m, step, bilateral=False, guide=None, rows=128, workers=None):
+def _paired_b3_step(c, m, step, bilateral=False, guide=None, rows=PAIRED_ROWS, workers=None):
     """One à-trous B3 step over symmetric observed pairs: a tap counts only if its mirror tap is observed too, so the
     local mean never leans to one side of an edge of the data. With ``bilateral``, each tap is also weighted by
     exp(-(v - c)² / 2σ²), σ² the local variance of the tap differences; with ``guide``, those range weights come from the
@@ -98,14 +116,15 @@ def _paired_b3_step(c, m, step, bilateral=False, guide=None, rows=128, workers=N
             V[dy, dx] = shifted(cp, y0, y1, dy, dx)
             VG[dy, dx] = V[dy, dx] if guide is None else shifted(gp, y0, y1, dy, dx)
             VAL[dy, dx] = shifted(mp, y0, y1, dy, dx)
-        G = {}
-        for t in _TAPS:
-            u = (-t[0], -t[1])
-            G[t] = mc.astype(np.float32) if t == (0, 0) else G[u] if u in G else (VAL[t] & VAL[u] & mc).astype(np.float32)
-        # k * g, its mask and ctg in double precision are the same for every use below.
+        # Mirror taps have identical support and dyadic B3 weights.
         KG, POS = {}, {}
         for dy, dx in _TAPS:
-            KG[dy, dx] = float(_B3K[dy + 2] * _B3K[dx + 2]) * G[dy, dx]; POS[dy, dx] = G[dy, dx] > 0
+            t, u = (dy, dx), (-dy, -dx)
+            if u in KG:
+                KG[t], POS[t] = KG[u], POS[u]
+                continue
+            POS[t] = mc if t == (0, 0) else VAL[t] & VAL[u] & mc
+            KG[t] = (_B3K[dy + 2] * _B3K[dx + 2]) * POS[t]
         if bilateral:
             mo = np.zeros_like(ctr); mo2 = np.zeros_like(ctr); ma = np.zeros_like(ctr)
             for dy, dx in _TAPS:
@@ -116,14 +135,15 @@ def _paired_b3_step(c, m, step, bilateral=False, guide=None, rows=128, workers=N
             ctg64 = ctg.astype(np.float64)
         num = np.zeros_like(ctr); den = np.zeros_like(ctr); ks = np.zeros_like(ctr); kn = np.zeros_like(ctr)
         for dy, dx in _TAPS:
-            k = float(_B3K[dy + 2] * _B3K[dx + 2]); g = G[dy, dx]; kg = KG[dy, dx]; v = np.where(POS[dy, dx], V[dy, dx], 0)
+            kg = KG[dy, dx]
+            v = np.where(POS[dy, dx], V[dy, dx], 0)
             if (dy, dx) != (0, 0): kn += kg
             if bilateral:                                       # in double precision, as the author's chain computed it
                 vg = v if guide is None else np.where(POS[dy, dx], VG[dy, dx], 0)
                 # k * g * exp(-.5 * (ctg - vg)**2 / vv), each operation in place, in the same order.
                 x = np.subtract(ctg64, vg); np.square(x, out=x); np.multiply(x, -.5, out=x)
                 np.divide(x, vv, out=x); np.exp(x, out=x)
-                wt = g.astype(np.float64); np.multiply(wt, k, out=wt); np.multiply(wt, x, out=wt)
+                wt = np.multiply(kg, x)
                 np.multiply(wt, v - ctr, out=x); num += x; den += wt
             else:
                 num += kg * (v - ctr); den += kg

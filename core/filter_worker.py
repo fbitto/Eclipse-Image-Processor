@@ -1,6 +1,7 @@
 """Qt job control for the independent numerical filter API."""
 from threading import Event
 
+from core.diagnostics import diagnostic_job
 import numpy as np
 from PySide6.QtCore import QObject, Signal, Slot
 
@@ -11,6 +12,7 @@ from .filters import NumericalFilters
 class FilterWorker(QObject, NumericalFilters):
     """Run a numerical job under a cancellable Qt worker lifecycle."""
 
+    diagnostic = Signal(object, str, str)
     finished = Signal(np.ndarray)
     failed = Signal(str)
     cancelled = Signal()
@@ -33,7 +35,7 @@ class FilterWorker(QObject, NumericalFilters):
         try:
             if raw_image is None:
                 raise ValueError("No image supplied")
-            with cancellation_scope(self._cancel_event):
+            with diagnostic_job(self.diagnostic.emit, "Preview"), cancellation_scope(self._cancel_event):
                 result = self._process_pipeline(raw_image, params)
             self.finished.emit(result)
         except ProcessingCancelled:

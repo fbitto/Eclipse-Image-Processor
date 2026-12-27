@@ -7,37 +7,37 @@ from .factories import create_slider_float, create_slider, update_slider_display
 # attribute, recipe key, title, min, max, default, divisor, help
 CONTROLS = {
     'nafe': [
-        ('nafe_sigma', 'nafe_sigma', 'Gate sigma (working units)', 1, 1000000, 10000, 1000000., 'Manual intensity-noise gate in the linear working image units. Rescale sigma if input units change. Exposure and display curves do not affect it.'),
-        ('nafe_noise_multiple', 'nafe_noise_multiple', 'Noise multiplier', 20, 120, 120, 10., 'Multiply the measured noise by this factor to set the automatic gate. Higher values classify a wider range of weak variations as noise. AEL defaults to 12.'),
-        ('nafe_noise_region', 'nafe_noise_region', 'Noise region starts (R)', 10, 100, 40, 10., 'Estimate noise beyond this many reference disk radii. If fewer than 20,000 usable pixels are available there, use the outermost fifth of observed pixels and record the fallback in layer metadata.'),
-        ('nafe_noise_smooth', 'nafe_noise_smooth', 'Noise residual sigma (native px)', 10, 320, 40, 10., 'Set the Gaussian width used to separate small fluctuations from the background when measuring noise. Enter it in native pixels. The equalization window has a separate control.')],
+        ('nafe_sigma', 'nafe_sigma', 'Gate sigma (working units)', 1, 1000000, 10000, 1000000., 'Enter the noise threshold in linear working-image units. Rescale it if the input units change. Display exposure has no effect on this value.'),
+        ('nafe_noise_multiple', 'nafe_noise_multiple', 'Noise multiplier', 20, 120, 120, 10., 'Multiply the measured noise to set the automatic threshold. Larger values suppress more weak variations. AEL starts at 12.'),
+        ('nafe_noise_region', 'nafe_noise_region', 'Noise region starts (R)', 10, 100, 40, 10., 'Measure noise beyond this solar radius. With fewer than 20,000 usable pixels there, EIP uses the outermost fifth of observed pixels and records the fallback.'),
+        ('nafe_noise_smooth', 'nafe_noise_smooth', 'Noise residual sigma (native px)', 10, 320, 40, 10., 'Set the Gaussian width in native pixels for estimating noise from small fluctuations. Adjust the equalization window separately.')],
     'nrgf': [
-        ('nrgf_min_count', 'nrgf_min_count', 'Minimum samples per ring', 2, 128, 12, 1., 'Annuli with fewer observed samples remain undefined; at least four consecutive usable annuli are needed.'),
-        ('nrgf_smooth_bins', 'nrgf_smooth_bins', 'Profile smoothing (rings)', 0, 100, 0, 10., 'Optional local quadratic smoothing of radial model nodes, never image pixels. AEL default is zero; smoothing may bias curved profiles.')],
+        ('nrgf_min_count', 'nrgf_min_count', 'Minimum samples per ring', 2, 128, 12, 1., 'Reject rings with fewer observed pixels than this. The radial model needs at least four usable rings in a row.'),
+        ('nrgf_smooth_bins', 'nrgf_smooth_bins', 'Profile smoothing (rings)', 0, 100, 0, 10., 'Smooth the radial brightness model across neighboring rings. Zero keeps the original profile. Excessive smoothing can distort curved profiles.')],
     'fnrgf': [
-        ('fnrgf_smooth', 'fnrgf_smooth', 'Model smoothing (preview px)', 0, 640, 80, 10., 'Smooth the Continuous FNRGF radial model, not image pixels. Compatible uses a local quadratic fit; Revised preserves curvature with a quartic fit. Width is in preview pixels and scales for native output. Zero disables smoothing; ignored by Reference-compatible mode.'),
-        ('fnrgf_fade', 'fnrgf_fade', 'Boundary fade (preview px)', 0, 1280, 80, 10., 'Fade Continuous FNRGF in at the inner radius and out at the outer radius. Width is in preview pixels and scales with resolution. Zero gives a hard boundary.'),
-        ('fnrgf_ridge', 'fnrgf_ridge', 'Harmonic regularization', 0, 1000, 10, 1000., 'Continuous mode: limit higher angular harmonics to stabilize partially covered annuli. Larger values increase regularization; zero removes the penalty. Ignored by Reference-compatible mode.'),
-        ('fnrgf_floor', 'fnrgf_floor', 'Minimum width fraction', 0, 100, 5, 100., 'Set a minimum spread relative to a typical ring. Increase it to limit excessive gain where a ring has very little variation.'),
-        ('fnrgf_robust', 'fnrgf_robust', 'Robust fit iterations', 0, 5, 2, 1., 'Set how many times Continuous FNRGF reduces the influence of outlying sectors when fitting the model. Zero uses the initial fit.'),
-        ('fnrgf_min_pixels', 'fnrgf_min_pixels', 'Minimum samples per sector', 1, 32, 1, 1., 'Sectors with fewer observed pixels do not constrain the model. Widths always need at least two samples; rings without three measured sector widths have undefined, transparent layer output.'),
-        ('fnrgf_mean_tail', 'fnrgf_mean_tail', 'Highest-harmonic mean weight', 0, 100, 0, 100., 'Set how much of the finest angular variation remains in the fitted brightness. Lower values damp fine variation. Continuous mode preserves the average unless all coefficients are removed.'),
-        ('fnrgf_width_tail', 'fnrgf_width_tail', 'Highest-harmonic width weight', 0, 100, 0, 100., 'Set how much of the finest angular variation remains in the fitted spread. Lower values damp fine variation. Continuous mode keeps the overall spread scale.')],
+        ('fnrgf_smooth', 'fnrgf_smooth', 'Model smoothing (preview px)', 0, 640, 80, 10., 'Smooth the radial model in Continuous mode. Compatible uses a quadratic fit and Revised uses a quartic fit. The width scales from preview to native pixels. Zero turns smoothing off.'),
+        ('fnrgf_fade', 'fnrgf_fade', 'Boundary fade (preview px)', 0, 1280, 80, 10., 'Fade Continuous FNRGF at both radial limits. Increase the width for a gentler transition. Zero gives a hard edge. EIP scales preview pixels for export.'),
+        ('fnrgf_ridge', 'fnrgf_ridge', 'Harmonic regularization', 0, 1000, 10, 1000., 'Reduce fine angular variations in the Continuous fit. Increase this to stabilize partly covered rings. Zero removes the penalty.'),
+        ('fnrgf_floor', 'fnrgf_floor', 'Minimum width fraction', 0, 100, 5, 100., 'Limit contrast gain in nearly uniform rings. Set the minimum brightness spread as a fraction of a typical ring’s spread.'),
+        ('fnrgf_robust', 'fnrgf_robust', 'Robust fit iterations', 0, 5, 2, 1., 'Reduce the influence of unusual sectors by repeating the Continuous fit. Zero keeps the initial fit.'),
+        ('fnrgf_min_pixels', 'fnrgf_min_pixels', 'Minimum samples per sector', 1, 32, 1, 1., 'Ignore sectors with too few observed pixels. Each spread estimate needs at least two samples. A ring needs three such sectors to contribute detail.'),
+        ('fnrgf_mean_tail', 'fnrgf_mean_tail', 'Highest-harmonic mean weight', 0, 100, 0, 100., 'Lower this weight to smooth the finest variations in brightness around each ring. A value of 1 keeps the highest retained harmonic at full strength.'),
+        ('fnrgf_width_tail', 'fnrgf_width_tail', 'Highest-harmonic width weight', 0, 100, 0, 100., 'Lower this weight to smooth the finest variations in contrast around each ring. A value of 1 keeps the highest retained harmonic at full strength.')],
     'rhef': [
-        ('rhef_upsilon_high', 'rhef_upsilon_high', 'Upper-tail exponent', 1, 500, 35, 100., 'Exponent for the upper half of the rank curve. One leaves this tail unchanged.'),
-        ('rhef_min_count', 'rhef_min_count', 'Minimum samples per ring', 2, 128, 12, 1., 'Continuous mode: rings with fewer positive samples remain undefined and transparent.'),
-        ('rhef_quantiles', 'rhef_quantiles', 'Quantile samples', 17, 1025, 257, 1., 'Set how finely Continuous RHEF samples the intensity distribution in each ring. More samples resolve smaller rank differences and cost more. The default of 257 includes the median and both endpoints.'),
-        ('rhef_noise_confidence', 'rhef_noise_confidence', 'Noise confidence (0 = off)', 0, 100, 0, 10., 'Optional blend attenuation where angular spread is near estimated noise. Adjacent-pixel noise is approximate, particularly on correlated stacks.')],
+        ('rhef_upsilon_high', 'rhef_upsilon_high', 'Upper-tail exponent', 1, 500, 35, 100., 'Adjust ranks above the median separately. Values below 1 pull highlights toward gray. Values above 1 push them toward white.'),
+        ('rhef_min_count', 'rhef_min_count', 'Minimum samples per ring', 2, 128, 12, 1., 'Set the minimum number of positive pixels per ring in Continuous mode. Rings with too few samples stay transparent.'),
+        ('rhef_quantiles', 'rhef_quantiles', 'Quantile samples', 17, 1025, 257, 1., 'Increase the number of brightness samples per ring to resolve finer rank differences in Continuous mode. More samples take longer. The default 257 includes the median.'),
+        ('rhef_noise_confidence', 'rhef_noise_confidence', 'Noise confidence (0 = off)', 0, 100, 0, 10., 'Reduce the layer’s effect where variations around a ring approach the noise estimate. Zero disables this check. Noise estimates can be less reliable on stacked images.')],
     'larson_sekanina': [
-        ('larson_sekanina_angular', 'larson_sekanina_angular', 'Angular increment (degrees)', 0, 1800, 30, 10., 'Symmetric rotations by plus/minus this angle. Small angles (up to about 15 degrees) target fine structure; 180 degrees compares the opposite side of the corona. The radial increment is fixed at zero; zero angular increment bypasses the operator.'),
-        ('larson_sekanina_nearby_delta', 'larson_sekanina_nearby_delta', 'Nearby angle delta (degrees)', 0, 100, 0, 100., 'Average the selected rotation and its two neighbors at plus/minus this delta. Zero keeps the classic operator. Reduces interpolation noise variation but changes fine-detail response and costs about three times the sampling. Spacing shrinks near 0 and 180 degrees.')],
+        ('larson_sekanina_angular', 'larson_sekanina_angular', 'Angular increment (degrees)', 0, 1800, 30, 10., 'Rotate the image by this angle in both directions. Small angles isolate fine detail. At 180° the comparison uses the opposite side of the Sun. Zero disables the effect.'),
+        ('larson_sekanina_nearby_delta', 'larson_sekanina_nearby_delta', 'Nearby angle delta (degrees)', 0, 100, 0, 100., 'Average the selected rotation with two nearby angles to smooth interpolation noise. This costs about three times the sampling work. Zero uses a single angle.')],
     'tangential': [
-        ('tangential_arc', 'tangential_arc', 'Angular Gaussian sigma (degrees)', 1, 300, 30, 10., 'Angular blur sigma, 0.1 to 30 degrees. The corresponding arc length increases with radius.'),
-        ('tangential_gain', 'tangential_gain', 'Detail gain', 0, 50, 10, 10., 'Scale signed Tangential contrast; zero gives a neutral layer. Follow normalization uses the selected global encoding; Source-relative uses its source-based contrast scale. Higher gain also increases visible noise. Opacity controls the final mixture.'),
-        ('tangential_denoise', 'tangential_denoise', 'Noise threshold (sigma)', 0, 100, 0, 10., 'Soft threshold on signed detail, using a robust adjacent-pixel noise estimate. Zero bypasses it; not calibrated detector noise.'),
-        ('tangential_inner', 'tangential_inner', 'Inner radius (disk radii)', 0, 40, 10, 10., 'Start of tangential processing in reference disk radii.'),
-        ('tangential_outer', 'tangential_outer', 'Outer radius (disk radii)', 11, 200, 40, 10., 'Outer processing radius in reference disk radii, used only when Limit outer radius is checked.'),
-        ('tangential_fade', 'tangential_fade', 'Boundary fade (preview px)', 0, 1280, 80, 10., 'Fade Tangential detail in at the inner radius and out at the optional outer limit. Width is in preview pixels and scales with resolution. Zero disables the fade.')],
+        ('tangential_arc', 'tangential_arc', 'Angular Gaussian sigma (degrees)', 1, 300, 30, 10., 'Set the width of the smoothing arc in degrees. The same angle covers more pixels farther from the Sun.'),
+        ('tangential_gain', 'tangential_gain', 'Detail gain', 0, 50, 10, 10., 'Amplify bright and dark departures from the smoothed arc. Higher gain can reveal noise. Zero produces a neutral layer. Use opacity to blend the result.'),
+        ('tangential_denoise', 'tangential_denoise', 'Noise threshold (sigma)', 0, 100, 0, 10., 'Suppress weak detail using noise estimated from adjacent pixels. Increase gradually to protect faint rays. Zero leaves detail unchanged.'),
+        ('tangential_inner', 'tangential_inner', 'Inner radius (disk radii)', 0, 40, 10, 10., 'Start enhancing angular detail at this distance from the solar center, measured in solar radii.'),
+        ('tangential_outer', 'tangential_outer', 'Outer radius (disk radii)', 11, 200, 40, 10., 'Stop enhancing angular detail at this solar radius. Enable Limit outer radius to use this value.'),
+        ('tangential_fade', 'tangential_fade', 'Boundary fade (preview px)', 0, 1280, 80, 10., 'Soften the transition at the inner and optional outer limits. Zero gives a sharp boundary. EIP scales the width from preview pixels to native resolution.')],
 }
 
 
@@ -46,21 +46,21 @@ def add_controls(window):
     window.combo_normalization_mode.addItem('Filter normalization: Compatible', 'compatible')
     window.combo_normalization_mode.addItem('Filter normalization: Revised (experimental)', 'revised')
     window.combo_normalization_mode.setAccessibleName('Filter normalization')
-    window.combo_normalization_mode.setToolTip('Choose the shared contrast mapping for ACHF, Tangential and Continuous FNRGF. Compatible uses the original mapping. Revised changes signed contrast and radial fitting to reduce artifacts. Bounded ACHF and Source-relative Tangential choose their own mappings. The saved choice stays active in Basic.')
+    window.combo_normalization_mode.setToolTip('Choose how ACHF, Tangential and Continuous FNRGF map contrast. Revised also changes radial fitting. Bounded ACHF and Source-relative Tangential override this choice. It stays active in Basic.')
     window.combo_normalization_mode.currentIndexChanged.connect(lambda _: window.dispatch_pipeline_request_if_auto())
     window.filter_settings_layout.addWidget(window.combo_normalization_mode)
     window.combo_tangential_encoding = ScrollSafeComboBox()
     window.combo_tangential_encoding.addItem('Contrast: Follow filter normalization', 'normalization')
     window.combo_tangential_encoding.addItem('Contrast: Source-relative (experimental)', 'source_relative')
     window.combo_tangential_encoding.setAccessibleName('Tangential contrast mapping')
-    window.combo_tangential_encoding.setToolTip('Source-relative scales signed contrast to the local input brightness with a noise floor. It can reveal faint outer detail and make noise more visible. Follow filter normalization uses the shared mapping. Basic starts with Source-relative. Check faint detail and coverage boundaries at full resolution.')
+    window.combo_tangential_encoding.setToolTip('Follow uses the shared normalization. Source-relative scales detail to local brightness with a noise floor. Check faint rays and edges at 100% for extra noise.')
     window.combo_tangential_encoding.currentIndexChanged.connect(lambda _: window.on_filter_slider_released(window.sec_tangential))
     window.sec_tangential.content_layout.insertWidget(0,window.combo_tangential_encoding)
     window.combo_nafe_method = ScrollSafeComboBox()
     window.combo_nafe_method.addItem('AEL original', 'ael')
     window.combo_nafe_method.addItem('Limb-aware (experimental)', 'limb_aware')
     window.combo_nafe_method.setAccessibleName('NAFE implementation')
-    window.combo_nafe_method.setToolTip('AEL original applies fuzzy equalization. Limb-aware also filters a smooth radial reference and subtracts that response to reduce limb artifacts. It needs enough radial coverage and takes longer. A dark inner rim can remain, so compare both at full resolution.')
+    window.combo_nafe_method.setToolTip('AEL applies fuzzy equalization directly. Limb-aware subtracts the response of a smooth radial model to reduce edge artifacts. It needs more coverage and time. Check for a dark inner rim at 100%.')
     window.combo_nafe_method.currentIndexChanged.connect(lambda _: window.on_filter_slider_released(window.sec_nafe))
     window.sec_nafe.content_layout.insertWidget(0,window.combo_nafe_method)
 
@@ -68,7 +68,7 @@ def add_controls(window):
     window.combo_nafe_sigma.addItem('Automatic noise sigma (AEL)', 'auto')
     window.combo_nafe_sigma.addItem('Manual sigma in working units', 'manual')
     window.combo_nafe_sigma.setAccessibleName('NAFE noise sigma source')
-    window.combo_nafe_sigma.setToolTip('Automatic measures residual noise in the selected outer region and applies the Noise multiplier. Manual uses the Gate sigma you enter in linear working-image units. Exported layer metadata records the estimate and any fallback.')
+    window.combo_nafe_sigma.setToolTip('Automatic estimates noise in the outer region and applies the multiplier. Manual uses the Gate sigma you enter in working units. Layer metadata records any fallback.')
     window.combo_nafe_sigma.currentIndexChanged.connect(lambda _: window.on_filter_slider_released(window.sec_nafe))
     window.sec_nafe.content_layout.addWidget(window.combo_nafe_sigma)
     window.combo_nafe_window = ScrollSafeComboBox()
@@ -76,7 +76,7 @@ def add_controls(window):
         window.combo_nafe_window.addItem(f'{n} × {n} native-pixel window',n)
     window.combo_nafe_window.setCurrentIndex(1)
     window.combo_nafe_window.setAccessibleName('NAFE native support window')
-    window.combo_nafe_window.setToolTip('Set the width of the square neighborhood in original-image pixels. A wider window includes more distant samples without changing the 12 Gaussian scales. Reduced previews scale both the window and the Gaussians.')
+    window.combo_nafe_window.setToolTip('Set the square neighborhood in native pixels. Wider windows include more distant samples. Reduced previews scale the window and all twelve Gaussian widths together.')
     window.combo_nafe_window.currentIndexChanged.connect(lambda _: window.on_filter_slider_released(window.sec_nafe))
     window.sec_nafe.content_layout.addWidget(window.combo_nafe_window)
     window.combo_nrgf_partial_annuli = ScrollSafeComboBox()
@@ -85,7 +85,7 @@ def add_controls(window):
     window.combo_nrgf_partial_annuli.addItem('Multi-anchor chain (AEL 1.6.1)', 'ael_161')
     window.combo_nrgf_partial_annuli.setCurrentIndex(window.combo_nrgf_partial_annuli.findData('ael_161'))
     window.combo_nrgf_partial_annuli.setAccessibleName('NRGF partial-annulus algorithm')
-    window.combo_nrgf_partial_annuli.setToolTip('Multi-anchor (AEL 1.6.1) is the default. It uses every complete ring and interpolates corrections across gaps. EIP Anchored uses the first fully sampled ring. Legacy accumulates corrections from the start of each run.')
+    window.combo_nrgf_partial_annuli.setToolTip('Multi-anchor uses every complete ring to correct partial rings. Anchored uses the first complete ring. Legacy starts a new correction chain after each gap.')
     window.combo_nrgf_partial_annuli.currentIndexChanged.connect(lambda _: window.on_filter_slider_released(window.sec_nrgf))
     window.sec_nrgf.content_layout.addWidget(window.combo_nrgf_partial_annuli)
     for family, specs in CONTROLS.items():
@@ -110,13 +110,13 @@ def add_controls(window):
     window.combo_larson_input=ScrollSafeComboBox()
     window.combo_larson_input.addItem('Linear input (compatible)','linear')
     window.combo_larson_input.addItem('Log intensity (HDR detail)','log')
-    window.combo_larson_input.setToolTip('Linear scales the rotational residual by the observed input range. Log intensity measures relative detail from positive pixels using a fixed display scale, useful across a wide brightness range.')
+    window.combo_larson_input.setToolTip('Choose Linear to scale detail by the input range. Log intensity compares relative changes in positive pixels across a wide brightness range.')
     window.combo_larson_input.currentIndexChanged.connect(lambda _: window.on_filter_slider_released(window.sec_larson_sekanina))
     window.sec_larson_sekanina.content_layout.insertWidget(0,window.combo_larson_input)
     window.combo_fnrgf_mode = ScrollSafeComboBox()
     window.combo_fnrgf_mode.addItem('Continuous · observed support', 'continuous')
     window.combo_fnrgf_mode.addItem('Reference-compatible', 'legacy')
-    window.combo_fnrgf_mode.setToolTip('Continuous interpolates the fitted brightness and spread between populated radial bins and uses the selected global normalization. Reference-compatible keeps the original annular method and is the Basic starting mode. Check native output for concentric banding.')
+    window.combo_fnrgf_mode.setToolTip('Continuous blends fitted brightness and spread between rings. Reference-compatible treats rings separately. Check at 100% for concentric bands.')
     window.sec_fnrgf.content_layout.insertWidget(0, window.combo_fnrgf_mode)
     window.combo_fnrgf_mode.currentIndexChanged.connect(lambda _: window.on_filter_slider_released(window.sec_fnrgf))
     def mode_changed():
@@ -128,7 +128,7 @@ def add_controls(window):
     mode_changed()
     window.chk_rhef_symmetric = QCheckBox('Use the same exponent for both tails')
     window.chk_rhef_symmetric.setChecked(True)
-    window.chk_rhef_symmetric.setToolTip('Apply the main Upsilon exponent to both halves of the intensity rank curve. Turn off to set the upper half independently.')
+    window.chk_rhef_symmetric.setToolTip('Use the lower-tail exponent on both halves of the rank curve. Clear this to adjust highlights separately.')
     window.chk_rhef_symmetric.toggled.connect(lambda _: window.on_filter_slider_released(window.sec_rhef))
     window.sec_rhef.content_layout.addWidget(window.chk_rhef_symmetric)
     def update_rhef_controls():
@@ -140,7 +140,7 @@ def add_controls(window):
     window.combo_rhef_mode.currentIndexChanged.connect(update_rhef_controls)
     update_rhef_controls()
     window.chk_tangential_outer = QCheckBox('Limit outer radius')
-    window.chk_tangential_outer.setToolTip('Apply the Outer radius limit. With this off, Tangential detail extends to the edges of observed data.')
+    window.chk_tangential_outer.setToolTip('Stop at the chosen outer radius. Clear this to extend detail to the edge of the observed area.')
     window.sec_tangential.content_layout.addWidget(window.chk_tangential_outer)
     def sync_tangential():
         window.sl_tangential_outer.setMinimum(window.sl_tangential_inner.value()+1)
@@ -152,22 +152,22 @@ def add_controls(window):
     window.sl_mgn_sigmas, window.sl_mgn_weights = [], []
     for index, sigma in enumerate(MGN.sigmas):
         for collection, title, maximum, default, help_text in (
-            (window.sl_mgn_sigmas, 'sigma (native px)', 12800, round(sigma*100), 'Gaussian scale in original-image pixels. Fast preview omits contributions below 0.5 target pixels without increasing the other weights. Native processing uses the specified scales.'),
-            (window.sl_mgn_weights, 'weight', 200, 100, 'Nonnegative weight of this local MGN scale. Zero disables its contribution; normalization still divides by six scales.')):
+            (window.sl_mgn_sigmas, 'sigma (native px)', 12800, round(sigma*100), 'Set the Gaussian width in original-image pixels. A reduced preview skips scales narrower than half a preview pixel. Check at 100% to see every scale.'),
+            (window.sl_mgn_weights, 'weight', 200, 100, 'Set the contribution of this scale. Zero removes it from the mix. The remaining weights keep their original strength.')):
             slider, _ = create_slider_float(f'Scale {index+1} {title}', 25 if collection is window.sl_mgn_sigmas else 0,
                                             maximum, default, 100., window.sec_mgn.content_layout,
                                             tooltip=help_text, on_release_callback=lambda: window.on_filter_slider_released(window.sec_mgn))
             collection.append(slider)
     window.sl_wow_bilateral, _ = create_slider_float('Bilateral intensity scale', 1, 50, 10, 10.,
-        window.sec_wow.content_layout, tooltip='Range sensitivity for the watroo bilateral WOW backend, from 0.1 to 5. Larger values allow more mixing across intensity differences. Does not control AEL guided edge-aware WOW.',
+        window.sec_wow.content_layout, tooltip='In watroo bilateral mode, increase this value to blend across larger brightness differences. Smaller values preserve stronger edges.',
         on_release_callback=lambda: window.on_filter_slider_released(window.sec_wow))
     window.sl_wow_noise_reduction, _ = create_slider_float('Noise reduction', 0, 50, 0, 10.,
         window.sec_wow.content_layout,
-        tooltip='Higher values suppress more noise and may remove faint detail. AEL needs 64 fully supported samples per scale. It tries beyond four disk radii first, then the whole image. If there are too few samples, reduce scales in Expert or set this to zero.',
+        tooltip='Suppress weak variations in AEL edge-aware WOW. Each scale needs 64 fully supported samples. If too few are available, reduce the scale count in Expert or set this to zero.',
         on_release_callback=lambda: window.on_filter_slider_released(window.sec_wow))
     # Retain the hidden widget so existing v4 control snapshots still load.
     window.sl_wow_noise_floor, _ = create_slider_float('AEL noise floor', 0, 100, 30, 10.,
-        window.sec_wow.content_layout, tooltip='Retired compatibility value with no effect. Use Noise reduction for AEL edge-aware WOW.',
+        window.sec_wow.content_layout, tooltip='This saved value is inactive. Adjust Noise reduction for AEL edge-aware WOW.',
         on_release_callback=lambda: window.on_filter_slider_released(window.sec_wow))
 
 
@@ -211,19 +211,19 @@ def set_control_visible(control, visible):
 
 def add_advanced_mode(window, header_layout):
     window.chk_advanced = QCheckBox('Advanced mode')
-    window.chk_advanced.setToolTip('Show full filter and presentation controls, including prominence contrast and negative prominence exposure. Hidden settings remain active. Standard WOW noise edits apply to every scale; Standard Upsilon edits link both tails.')
+    window.chk_advanced.setToolTip('Expert shows individual wavelet thresholds, separate RHEF exponents and the full prominence exposure range. Hidden settings can still affect the image.')
     # Retain the flag for existing recipes; the visible selector has three levels.
     window.chk_advanced.setParent(window)
     window.chk_advanced.hide()
     window.sl_wow_noise, _ = create_slider_float(
         'Noise threshold (all scales, sigma)', 0, 100, 0, 10.,
         window.sec_wow.content_layout,
-        tooltip='Standard/watroo modes: apply this noise threshold to every native wavelet scale. Zero disables thresholding in these backends. Editing replaces individual Expert thresholds. AEL guided WOW uses its separate Noise reduction control.',
+        tooltip='Set one threshold for every Standard or watroo band. This replaces individual Expert values. Zero disables thresholding. AEL has a separate Noise reduction control.',
         on_release_callback=lambda: window.on_filter_slider_released(window.sec_wow))
     window.lbl_advanced_values = QLabel('Individual WOW thresholds or separate RHEF tails remain active. Edit the Standard control to link them again.')
     window.lbl_advanced_values.setWordWrap(True)
     window.lbl_advanced_values.setStyleSheet('color: #aaaaaa; font-size: 10px;')
-    window.lbl_advanced_values.setToolTip('Individual WOW thresholds and separate RHEF tails stay saved. Editing the shared WOW threshold in Standard replaces all bands. Editing Upsilon in Standard links both tails.')
+    window.lbl_advanced_values.setToolTip('Expert settings are still active. Changing the shared WOW threshold replaces all band values. Changing Upsilon in Standard links both RHEF exponents.')
     header_layout.addWidget(window.lbl_advanced_values)
     advanced = [window.sl_mgn_trunc, *window.sl_mgn_sigmas, *window.sl_mgn_weights,
                 window.sl_wow_scales, *window.sl_wow_denoise,
@@ -290,12 +290,12 @@ def add_achf_variants(window):
         layout.setContentsMargins(0,0,0,0)
         controls = dict(panel=panel)
         controls['enabled']=QCheckBox('Include in composition')
-        controls['enabled'].setToolTip('Enable this variant independently of the other ACHF layers; cached results are retained when disabled.')
+        controls['enabled'].setToolTip('Include this variant as a separate layer. Turning it off keeps its settings for later.')
         controls['enabled'].toggled.connect(lambda _: window.on_filter_slider_released(window.sec_achf))
         layout.addWidget(controls['enabled'])
         controls['opacity'], _=create_slider('Opacity (%)',0,100,50,layout,
             slider_class=OpacitySlider,
-            tooltip='Blend this Overlay layer into the image. At 0% the layer is invisible, and 100% uses its full effect. Opacity changes reuse the calculated layer.')
+            tooltip='Blend this Overlay layer with the image. Zero hides the effect and 100% applies it fully. Changing opacity reuses the calculated layer.')
         controls['opacity'].setProperty('mix_only',True)
         controls['opacity'].valueChanged.connect(window.on_layer_mix_changed)
         controls['encoding']=ScrollSafeComboBox()
@@ -303,18 +303,15 @@ def add_achf_variants(window):
         controls['encoding'].addItem('Contrast: Bounded signed (experimental)','bounded')
         controls['encoding'].setAccessibleName(variant+' contrast mapping')
         controls['encoding'].setProperty('bounded_contrast_control',True)
-        contrast_help = ('Follow uses the shared normalization setting. Bounded signed centers contrast '
-                         'on zero detail and limits strong responses.')
+        contrast_help = ('Follow uses the shared normalization. Bounded signed limits strong responses '
+                         'and lets you adjust bright and dark detail together.')
         if 'sigmas' in preset:
-            contrast_help += (' Bounded uses the revised fit with Classic edges. '
-                              'Unbiased keeps its AEL radial fit.')
-        if variant in ('ael_iso_04', 'ael_angular_4'):
-            contrast_help += ' Basic starts with Bounded at 3.'
+            contrast_help += ' In Bounded mode, Classic uses the revised fit and Unbiased keeps its AEL radial fit.'
         controls['encoding'].setToolTip(contrast_help)
         layout.addWidget(controls['encoding'])
         limit=int(10*BOUNDED_CONTRAST_LIMITS[variant])
         controls['contrast'],_=create_slider_float('Detail contrast',10,limit,limit,10.,layout,
-            tooltip=f'Set how strongly this variant displays bright and dark detail in Bounded signed mode. Higher values can bring out noise. The range is 1 to {limit/10:g}. Use Opacity to blend the layer.',
+            tooltip=f'In Bounded signed mode, increase contrast from 1 to {limit/10:g} to reveal stronger detail. Check for noise before raising opacity.',
             on_release_callback=lambda variant=variant: window.on_filter_slider_released(window.sec_achf,variant))
         controls['contrast'].setProperty('bounded_contrast_control',True)
         controls['contrast'].setProperty('achf_variant',variant)
@@ -329,24 +326,24 @@ def add_achf_variants(window):
             edges.addItem('Edges: Unbiased (AEL 1.6.1)', 'unbiased')
             edges.setCurrentIndex(edges.findData('unbiased'))
             edges.setAccessibleName(variant + ' edge treatment')
-            edges.setToolTip('Unbiased (AEL 1.6.1) is the default. It uses shared angles near the limb and a quadratic fit at data edges. Classic is faster and preserves older projects. For AEL ring contrast, choose Compatible and Follow filter normalization.')
+            edges.setToolTip('Unbiased uses shared angles near the limb and a quadratic fit near missing data. Classic is faster and reproduces the edge treatment of older projects.')
             edges.currentIndexChanged.connect(
                 lambda _, key=variant: window.on_filter_slider_released(window.sec_achf, key))
             layout.addWidget(edges)
             controls['sigmas'] = []
             for i, value in enumerate(preset['sigmas']):
                 slider, _ = create_slider_float(f'Scale {i+1} sigma (native px)',1,1280,round(10*value),10.,layout,
-                    tooltip='Gaussian sigma at full source resolution. Fast preview omits bands below 0.5 target pixels.',
+                    tooltip='Set the Gaussian width in native pixels. Check at 100% because fast previews skip scales narrower than half a preview pixel.',
                     on_release_callback=lambda variant=variant: window.on_filter_slider_released(window.sec_achf,variant))
                 slider.setProperty('achf_variant',variant)
                 controls['sigmas'].append(slider)
         else:
             controls['angular_sigma'], _ = create_slider_float('Angular sigma (degrees)',1,300,10,10.,layout,
-                tooltip='Gaussian angular width along circles around the reference center, in degrees.',
+                tooltip='Set the blur width in degrees along circles centered on the Sun. Larger angles include detail over longer arcs.',
                 on_release_callback=lambda variant=variant: window.on_filter_slider_released(window.sec_achf,variant))
         controls['outer_sigma'], _ = create_slider_float('Final smoothing (native px)',0,640,
             round(10*preset['outer_sigma']),10.,layout,
-            tooltip='Smooth the extracted detail using this Gaussian width in native pixels. Higher values soften small features. Zero bypasses smoothing.',
+            tooltip='Smooth the extracted detail in native pixels. Increase the width to soften small features or set zero to skip smoothing.',
             on_release_callback=lambda variant=variant: window.on_filter_slider_released(window.sec_achf,variant))
         for key in ('angular_sigma','outer_sigma'):
             if key in controls:controls[key].setProperty('achf_variant',variant)
@@ -376,15 +373,10 @@ def add_layer_opacities(window):
     for name in ('nrgf','nafe','fnrgf','rhef','mgn','wow','tangential','larson_sekanina','achf'):
         layout=(window.achf_adaptive_panel.layout() if name == 'achf'
                 else getattr(window,'sec_'+name).content_layout)
-        if name == 'larson_sekanina':
-            gain=window.sl_larson_sekanina_str
-            help_text='Gain scales the signed residual before Linear Light clipping; opacity controls the mixture after clipping.'
-            for control in (gain,gain.title_label,gain.value_label):
-                control.setToolTip(help_text)
         mode='Multiply' if name in ('nrgf', 'fnrgf') else 'Linear Light' if name == 'larson_sekanina' else 'Overlay'
         slider,_=create_slider('Opacity (%)',0,100,40 if name == 'nrgf' else 50,layout,
             slider_class=OpacitySlider,
-            tooltip=f'Blend this {mode} layer into the image. At 0% the layer is invisible, and 100% uses its full effect. Opacity changes reuse the calculated layer.')
+            tooltip=f'Blend this {mode} layer with the image. Zero hides the effect and 100% applies it fully. Changing opacity reuses the calculated layer.')
         slider.setProperty('mix_only',True)
         slider.valueChanged.connect(window.on_layer_mix_changed)
         row=slider.parameter_row
@@ -393,7 +385,7 @@ def add_layer_opacities(window):
         setattr(window,'sl_'+name+'_opacity',slider)
     window.sec_wow.content_layout.insertWidget(1,window.sl_wow_noise_reduction.parameter_row)
     window.chk_achf_adaptive=QCheckBox('Include Adaptive in composition')
-    window.chk_achf_adaptive.setToolTip('Include the adaptive ACHF layer; the other variants can be enabled independently.')
+    window.chk_achf_adaptive.setToolTip('Include Adaptive as its own layer. Other ACHF variants remain independent.')
     window.chk_achf_adaptive.setChecked(True)
     window.chk_achf_adaptive.toggled.connect(lambda _: window.on_filter_slider_released(window.sec_achf))
     window.achf_adaptive_panel.layout().insertWidget(0,window.chk_achf_adaptive)

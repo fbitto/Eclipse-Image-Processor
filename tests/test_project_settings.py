@@ -21,6 +21,29 @@ class ProjectSettingsTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):cls.app=QApplication.instance() or QApplication([])
 
+    def test_export_crop_settings_round_trip_and_old_settings_clear_crop(self):
+        from core.export_crop import ExportCrop
+        w = EclipseProcessorApp()
+        try:
+            w.auto_calculate = False
+            w.full_raw_image = w.raw_image = w.preview_image = np.ones((64, 96), np.float32)
+            w.txt_x.setText('48')
+            w.txt_y.setText('32')
+            w.txt_r.setText('10')
+            legacy = capture_settings(w)
+            crop = ExportCrop(8, 7, 80, 46, 'first')
+            w.export_crop.restore((64, 96), crop)
+            saved = json.loads(json.dumps(capture_settings(w)))
+            restore_settings(w, legacy)
+            self.assertIsNone(w.export_crop.selection)
+            restore_settings(w, saved)
+            self.assertEqual(w.export_crop.selection, crop)
+            with self.assertRaises(ValueError):
+                restore_settings(w, saved, source_shape=(32, 32))
+            self.assertEqual(w.export_crop.selection, crop)
+        finally:
+            close_window(w)
+
     def test_ael_161_options_round_trip_independently(self):
         w = EclipseProcessorApp()
         try:
@@ -51,6 +74,23 @@ class ProjectSettingsTests(unittest.TestCase):
             reset_filter_defaults(w)
             self.assertEqual(iso.currentData(), 'unbiased')
             self.assertEqual(other.currentData(), 'unbiased')
+        finally:
+            close_window(w)
+
+    def test_rgb_edge_protection_round_trip_and_legacy_default(self):
+        w = EclipseProcessorApp()
+        try:
+            w.auto_calculate = False
+            w.chk_rgb_alignment.setChecked(True)
+            w.chk_rgb_protect_edge.setChecked(True)
+            saved = json.loads(json.dumps(capture_settings(w)))
+            w.reset_corona_colour()
+            self.assertFalse(w.chk_rgb_protect_edge.isChecked())
+            restore_settings(w, saved)
+            self.assertTrue(w.chk_rgb_protect_edge.isChecked())
+            del saved['controls']['chk_rgb_protect_edge']
+            restore_settings(w, saved)
+            self.assertFalse(w.chk_rgb_protect_edge.isChecked())
         finally:
             close_window(w)
 

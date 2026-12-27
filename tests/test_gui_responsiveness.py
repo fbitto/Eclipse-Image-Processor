@@ -184,7 +184,7 @@ class GuiResponsivenessTests(unittest.TestCase):
         try:
             with tempfile.TemporaryDirectory() as tmp:
                 source = Path(tmp)/'source.tif';tifffile.imwrite(source,np.ones((80,80),np.float32))
-                with patch('gui.app.QFileDialog.getOpenFileName',return_value=(str(source),'')),patch.object(w,'detect_lunar_limb',side_effect=detect):
+                with patch('gui.app.prompt_on_open', return_value=False), patch('gui.app.QFileDialog.getOpenFileName',return_value=(str(source),'')),patch.object(w,'detect_lunar_limb',side_effect=detect):
                     w.btn_disk_overlay.setChecked(False)
                     w.load_image_action()
                     deadline = time.monotonic()+2

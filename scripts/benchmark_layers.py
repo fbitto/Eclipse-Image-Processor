@@ -1,0 +1,111 @@
+"""Run one cold native filter batch. Use a fresh process for every sample.
+
+Example: python scripts/benchmark_layers.py /path/to/226FFT_EIP_aesthetic.fits
+Add --layers nafe wow to measure a pair. The recipe reconstructs the December
+2026 handoff and is independent of saved GUI preferences. Never writes images.
+"""
+import argparse
+from contextlib import suppress
+import hashlib
+import json
+from pathlib import Path
+import sys
+from threading import Event, Thread
+import time
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import main  # Apply the application's CPU settings before importing NumPy.
+import numpy as np
+import psutil
+
+from core.diagnostics import diagnostic_job
+from core.filters import FilterWorker
+from core.layer_engine import LayerEngine, requests
+from core.pipeline import prepare_parameters
+from gui.background_tasks import load_source
+
+
+def recipe(source, selected):
+    x, y, radius = source['circle']
+    p = dict(sx=x, sy=y, sr=radius, normalization_mode='revised',
+             fnrgf_str=100, fnrgf_ord=3, fnrgf_seg=32, fnrgf_cut=0, fnrgf_rad=10,
+             fnrgf_rmax=60, fnrgf_nbins=100, fnrgf_mode='legacy',
+             rhef_str=100, rhef_rad=10, rhef_mode='continuous', rhef_upsilon=35,
+             rhef_bin_px=2., mgn_str=100, mgn_gam=320,
+             mgn_sigmas=(1.25, 2.5, 5., 10., 20., 40.), achf_str=100,
+             wow_mode='ael_bilateral', wow_noise_reduction=3, wow_native_scales=True,
+             wow_scales=8, nrgf_partial_annuli='ael_161')
+    variants = dict(ael_iso_01=dict(edges='unbiased', opacity=50),
+                    ael_iso_04=dict(edges='unbiased'), ael_angular_4={})
+    names = ('rhef', 'mgn', 'fnrgf', 'tangential', 'nrgf', 'nafe', 'wow')
+    selected = set(selected or (*names, *variants))
+    unknown = selected.difference(names, variants)
+    if unknown:
+        raise ValueError(f'Unknown layers: {sorted(unknown)}')
+    for name in names:
+        p[name + '_enabled'] = name in selected
+    for name, options in variants.items():
+        options['enabled'] = name in selected
+    p['achf_enabled'] = bool(selected.intersection(variants))
+    p['achf_variants'] = dict(adaptive=dict(enabled=False), **variants)
+    return p
+
+
+def digest(array):
+    return hashlib.sha256(np.ascontiguousarray(array)).hexdigest()
+
+
+def run():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('source', type=Path)
+    parser.add_argument('--layers', nargs='+')
+    args = parser.parse_args()
+    source = load_source(str(args.source), None, None)
+    a = source['full']
+    control = recipe(source, args.layers)
+    print('RECIPE', json.dumps(control, sort_keys=True))
+    control.update(valid_mask=np.isfinite(a), statistics_mask=source['coverage'])
+    params = prepare_parameters(control, a.shape, source['preview'].shape, a.shape)
+    original = digest(a)
+    engine, worker = LayerEngine(), FilterWorker()
+    process = psutil.Process()
+    stop = Event()
+    initial = peak = process.memory_info().rss
+
+    def sample():
+        nonlocal peak
+        while not stop.wait(.02):
+            peak = max(peak, process.memory_info().rss)
+
+    def report(_, category, message):
+        print(f'[{category}] {message}', flush=True)
+
+    def swap():
+        with suppress(OSError, NotImplementedError):
+            return psutil.swap_memory().used
+
+    before = swap()
+    monitor = Thread(target=sample)
+    with diagnostic_job(report, 'Benchmark'):
+        monitor.start()
+        try:
+            start, cpu = time.perf_counter(), time.process_time()
+            engine.prepare(worker, a, params)
+            elapsed = time.perf_counter() - start
+            cpu = (time.process_time() - cpu) / elapsed / (psutil.cpu_count() or 1)
+        finally:
+            stop.set()
+            monitor.join()
+    print('RESULT', json.dumps(dict(seconds=elapsed, cpu_percent=100*cpu,
+          rss_start=initial, rss_peak=peak, incremental_bytes_per_pixel=(peak-initial)/a.size,
+          swap_before=before, swap_after=swap(), shape=a.shape, missing=int(source['missing']))))
+    for name, variant, settings, _ in requests(params):
+        layer = engine.layer(worker, a, settings, name, variant, calculate=False)
+        print('HASH', variant or name, digest(layer['image']), digest(layer['alpha']))
+    print('FINAL', digest(engine.render(worker, a, params, {})))
+    if digest(a) != original:
+        raise RuntimeError('Filter batch modified the source')
+
+
+if __name__ == '__main__':
+    run()

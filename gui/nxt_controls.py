@@ -7,51 +7,53 @@ from PySide6.QtGui import QImage
 from PySide6.QtWidgets import (QFileDialog, QCheckBox, QDialog, QLabel, QPushButton, QProgressDialog,
                                QScrollArea, QVBoxLayout, QWidget)
 
-from .components import CollapsibleSection
+from .components import CollapsibleSection, InWindowTooltips
 from .factories import create_slider_float
 
 
 def build_nxt(w, layout):
     w.sec_nxt = CollapsibleSection('NOISEXTERMINATOR · EXPERIMENTAL',
                                    has_checkbox=False, is_expanded=False)
-    w.sec_nxt.toggle_btn.setToolTip('Run NXT before enhancement, after enhancement, or both.')
+    w.sec_nxt.toggle_btn.setToolTip('Run local NoiseXTerminator on linear RGB before filtering, on the enhanced image afterward, or at both stages. Inspect removed signal for lost detail.')
     panel = w.sec_nxt.content_layout
     w.nxt_test_thread = None
     w.nxt_post_cache = None
     w.nxt_status = QLabel()
-    w.nxt_status.setToolTip('Local RC-Astro executable or the latest installation test result.')
+    w.nxt_status.setToolTip('Check which local RC-Astro executable EIP will run and whether the installation test passed.')
     w.nxt_status.setWordWrap(True)
     w.nxt_status.setTextFormat(Qt.TextFormat.PlainText)
     panel.addWidget(w.nxt_status)
     for title, action in [('Browse…', browse), ('Test installation', test_cli)]:
         button = QPushButton(title)
-        button.setToolTip('Choose the standalone RC-Astro executable for this computer.' if action is browse
-                          else 'Run NXT 3.1 on a synthetic gradient to check the licence, device and model.')
+        button.setToolTip('Locate the standalone RC-Astro executable on this computer.' if action is browse
+                          else 'Run NXT 3.1 on a synthetic gradient to check the license, device and model without processing your image.')
         button.clicked.connect(lambda checked=False, fn=action: fn(w))
         panel.addWidget(button)
     show_path(w)
     w.nxt_warning = QLabel('Two passes can remove faint coronal structure. Inspect both differences.')
-    w.nxt_warning.setToolTip('Compare the individual passes before using both on faint streamers.')
+    w.nxt_warning.setToolTip('Check the removed signal for each pass. Two passes can erase faint coronal rays.')
     w.nxt_warning.setWordWrap(True)
     w.nxt_warning.hide()
     panel.addWidget(w.nxt_warning)
     for suffix, title in [('', 'Preprocessing · linear RGB'), ('_post', 'Postprocessing · enhanced RGB')]:
         check = QCheckBox(title)
-        check.setToolTip('Denoise the enhanced RGB composite before final colour adjustments.' if suffix
-                         else 'Denoise native linear RGB after background correction and before enhancement.')
+        check.setToolTip('Denoise the enhanced RGB composition before the final color adjustments. Inspect the result separately from preprocessing.' if suffix
+                         else 'Denoise full-resolution linear RGB after background correction. Filters receive the denoised image.')
         setattr(w, 'chk_nxt'+suffix, check)
         panel.addWidget(check)
         callback = post_changed if suffix else invalidate
         check.toggled.connect(lambda checked, fn=callback: fn(w))
         for name in ('Intensity', 'Colour'):
             slider, _ = create_slider_float(name, 0, 100, 50, 100., panel,
-                tooltip='Both strengths at zero bypass this pass. Higher values can remove faint detail.')
+                tooltip=('Reduce brightness noise. Check for lost fine structure.' if name == 'Intensity' else
+                         'Reduce color noise. Check for lost color in faint structures.') +
+                        ' Set both strengths to zero to skip this pass.')
             setattr(w, 'sl_nxt'+suffix+'_'+name.lower(), slider)
             slider.valueChanged.connect(lambda value, fn=callback, box=check: fn(w) if box.isChecked() else None)
         diff = QPushButton('Inspect removed signal')
         setattr(w, 'btn_nxt'+suffix+'_diff', diff)
         panel.addWidget(diff)
-        diff.setToolTip('Compare the input and output of this pass. Grey indicates no change.')
+        diff.setToolTip('Inspect what this pass removed. Gray means unchanged or excluded. Look for lost streamers before increasing the strength.')
         diff.setEnabled(False)
         diff.clicked.connect(lambda checked=False, post=bool(suffix): inspect(w, post))
     layout.addWidget(w.sec_nxt)
@@ -163,6 +165,7 @@ def progress(w, cancel, label='Preparing native NXT image…'):
     dialog = QProgressDialog(label, 'Cancel', 0, 0, w)
     dialog.setWindowModality(Qt.WindowModality.WindowModal)
     dialog.setWindowTitle('NoiseXTerminator')
+    dialog.findChild(QPushButton).setToolTip('Request cancellation of the current NoiseXTerminator pass.')
     dialog.canceled.connect(cancel.set)
     dialog.show()
     return dialog
@@ -202,11 +205,16 @@ def inspect(w, post=False):
     limit = float(np.percentile(finite, 99)) if finite.size else 0
     gain = 112 / (limit or 1)
     dialog = QDialog(w)
+    dialog.in_window_tooltips = InWindowTooltips(dialog)
     dialog.setWindowTitle(f'NXT removed signal · {before.shape[1]} × {before.shape[0]}')
     layout = QVBoxLayout(dialog)
-    layout.addWidget(QLabel(f'Baseline − NXT · grey = unchanged or excluded · ±{127/gain:.4g} source units'))
+    legend = QLabel(f'Baseline − NXT · grey = unchanged or excluded · ±{127/gain:.4g} source units')
+    legend.setToolTip('The display amplifies differences to make faint changes visible. The range is measured in the input units of this pass.')
+    layout.addWidget(legend)
     view = QScrollArea()
-    view.setWidget(Difference(before, after, gain))
+    difference = Difference(before, after, gain)
+    difference.setToolTip('Scroll to inspect removed detail. Gray marks unchanged or excluded pixels. Visible rays here may indicate excessive noise reduction.')
+    view.setWidget(difference)
     layout.addWidget(view)
     dialog.resize(900, 650)
     x, y = w.limb.model['reference'][:2] if w.limb.model else (0, 0)

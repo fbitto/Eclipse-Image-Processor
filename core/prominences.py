@@ -54,9 +54,10 @@ def prominence_settings(rgb, geometry, exposure_ev=-2., saturation=1., contrast=
                 outer_radii=[1.3, 1.5], review_required=True)
 
 
-def prominence_layer(rgb, geometry, settings):
+def prominence_layer(rgb, geometry, settings, *, masked_only=False):
     """Return unmasked RGB16 and mask16 on the same canvas; never modify source.
 
+    Preview callers can skip RGB outside the mask support. Exports retain all RGB.
     Mask is independent of EV/contrast. Contrast 1 retains the original soft curve.
     No geometric lunar-disk exclusion is applied.
     Negative/missing samples cannot contribute. Saturation is a display adjustment; the selection uses original RGB.
@@ -77,12 +78,27 @@ def prominence_layer(rgb, geometry, settings):
     edge_softness = float(settings.get('mask_edge_width_native_px', 3.))
     if not np.isfinite(edge_softness) or not 0 <= edge_softness <= 20:
         raise ValueError('Prominence edge softness must be between 0 and 20 native pixels')
-    image = np.empty(a.shape, np.uint16)
-    mask = np.empty(a.shape[:2], np.uint16)
-    x = np.arange(a.shape[1], dtype=float)[None, :]-cx
-    for first in range(0, a.shape[0], 128):
+    # Work only near the existing selection; no image blur or expansion of mask support.
+    if geometry.get('limb'):
+        radius = max(geometry['limb']['axes'][2:4])
+    y0, y1 = max(0,int(np.floor(cy-1.5*radius))-1), min(a.shape[0],int(np.ceil(cy+1.5*radius))+2)
+    x0, x1 = max(0,int(np.floor(cx-1.5*radius))-1), min(a.shape[1],int(np.ceil(cx+1.5*radius))+2)
+    if masked_only:
+        # The mask vanishes beyond 1.5 radii, even for a rotated ellipse.
+        image = np.zeros(a.shape, np.uint16)
+        mask = np.zeros(a.shape[:2], np.uint16)
+        if x1 <= x0 or y1 <= y0:
+            return image, mask
+        top, bottom, columns = y0, y1, slice(x0, x1)
+    else:
+        image = np.empty(a.shape, np.uint16)
+        mask = np.empty(a.shape[:2], np.uint16)
+        top, bottom, columns = 0, a.shape[0], slice(None)
+    x = np.arange(a.shape[1], dtype=float)[None, columns]-cx
+    for first in range(top, bottom, 128):
         check_cancelled()
-        block = np.asarray(a[first:first+128], dtype=np.float64)
+        rows = slice(first, min(first + 128, bottom))
+        block = np.asarray(a[rows, columns], dtype=np.float64)
         valid = np.isfinite(block).all(axis=-1)
         block = np.where(valid[..., None], np.maximum(block, 0.), 0.)
         peak = np.max(block, axis=-1)
@@ -93,7 +109,7 @@ def prominence_layer(rgb, geometry, settings):
         # shortcut: exclude beyond 1.5 lunar radii; widen only if real prominences require it.
         coverage = 1.-_smooth((r-1.3)/.2)
         coverage *= _smooth((fraction-.05)/.20)*_smooth((peak/reference-.005)/.025)*valid
-        mask[first:first+len(block)] = np.rint(coverage*65535).astype(np.uint16)
+        mask[rows, columns] = np.rint(coverage*65535).astype(np.uint16)
         exposed = block/reference*2.**ev
         luminance = exposed @ np.array([.299, .587, .114])
         exposed = luminance[..., None] + saturation*(exposed-luminance[..., None])
@@ -105,12 +121,7 @@ def prominence_layer(rgb, geometry, settings):
             mapped = power/(1.+power)
             factor = np.divide(mapped,peak_exposed,out=np.zeros_like(peak_exposed),where=peak_exposed>0)
             exposed *= factor[..., None]
-        image[first:first+len(block)] = np.rint(np.clip(exposed, 0., 1.)*65535).astype(np.uint16)
-    # Work only near the existing selection; no image blur or expansion of mask support.
-    if geometry.get('limb'):
-        radius = max(geometry['limb']['axes'][2:4])
-    y0, y1 = max(0,int(np.floor(cy-1.5*radius))-1), min(a.shape[0],int(np.ceil(cy+1.5*radius))+2)
-    x0, x1 = max(0,int(np.floor(cx-1.5*radius))-1), min(a.shape[1],int(np.ceil(cx+1.5*radius))+2)
+        image[rows, columns] = np.rint(np.clip(exposed, 0., 1.)*65535).astype(np.uint16)
     if y1 > y0 and x1 > x0:
         mask[y0:y1,x0:x1] = _soften_mask(mask[y0:y1,x0:x1], edge_softness)
     return image, mask

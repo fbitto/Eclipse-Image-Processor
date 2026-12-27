@@ -211,7 +211,9 @@ class InWindowTooltips(QObject):
         self.hover_timer.timeout.connect(self._show_pending)
         self.pending_widget = None
         self.pending_position = None
-        QApplication.instance().installEventFilter(self)
+        # Hidden dialogs (especially the persistent log) need only their own
+        # Show event. Listen for child hover events while the window is open.
+        window.installEventFilter(self)
 
     def _cancel_hover(self):
         self.hover_timer.stop()
@@ -257,19 +259,30 @@ class InWindowTooltips(QObject):
 
     def detach(self):
         self._cancel_hover()
+        self.window.removeEventFilter(self)
         QApplication.instance().removeEventFilter(self)
 
     def eventFilter(self, watched, event):
-        if not isValid(self.window) or not isValid(self.panel):
+        # Qt can still deliver events while PySide is clearing the wrapper
+        # during dialog destruction.
+        if not hasattr(self, 'window') or not isValid(self.window) or not isValid(self.panel):
             return False
-        belongs = isinstance(watched, QWidget) and (watched is self.window or self.window.isAncestorOf(watched))
         kind = event.type()
-        if kind == QEvent.Type.ToolTip and belongs:
-            QToolTip.hideText()
-            self._schedule(watched, event.pos())
-            event.accept()
-            return True
-        if belongs and kind == QEvent.Type.Enter:
+        if watched is self.window and kind == QEvent.Type.Show:
+            self.window.removeEventFilter(self)
+            QApplication.instance().installEventFilter(self)
+        elif watched is self.window and kind == QEvent.Type.Hide:
+            QApplication.instance().removeEventFilter(self)
+            self.window.installEventFilter(self)
+        if kind in (QEvent.Type.ToolTip, QEvent.Type.Enter):
+            # A parented dialog needs its own overlay, in its own coordinates.
+            if not isinstance(watched, QWidget) or watched.window() is not self.window:
+                return False
+            if kind == QEvent.Type.ToolTip:
+                QToolTip.hideText()
+                self._schedule(watched, event.pos())
+                event.accept()
+                return True
             self._schedule(watched, watched.mapFromGlobal(QCursor.pos()))
         if kind == QEvent.Type.Leave and watched is self.pending_widget:
             self._cancel_hover()
@@ -359,7 +372,7 @@ class CollapsibleSection(QWidget):
         header_layout.setSpacing(6)
 
         self.toggle_btn = QPushButton()
-        self.toggle_btn.setToolTip(f"Expand or collapse {title} controls.")
+        self.toggle_btn.setToolTip(f"Show or hide the controls for {title}.")
         self.toggle_btn.setFlat(True)
         self.toggle_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.toggle_btn.setStyleSheet("QPushButton { color: #dddddd; background: transparent; border: none; text-align: left; font-size: 12px; font-weight: 500; padding: 2px 0; }")
@@ -368,7 +381,7 @@ class CollapsibleSection(QWidget):
 
         if self.has_checkbox:
             self.chk_active = QCheckBox("Active")
-            self.chk_active.setToolTip(f"Enable or bypass {title} without resetting its controls.")
+            self.chk_active.setToolTip(f"Include {title} in the image. Turning it off keeps your settings.")
             self.chk_active.setChecked(is_active)
             self.chk_active.setCursor(Qt.CursorShape.PointingHandCursor)
             self.chk_active.setStyleSheet(CHECKBOX_STYLE)

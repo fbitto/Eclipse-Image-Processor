@@ -1,6 +1,6 @@
 # Validation and evidence boundaries
 
-Updated 2 November 2026. Test counts describe a particular checkout, not a permanent feature guarantee.
+Each result below applies to the checkout and platform tested on that date.
 
 ## Automated checks
 
@@ -10,9 +10,25 @@ From the project root with runtime dependencies installed:
 QT_QPA_PLATFORM=offscreen .venv/bin/python -m unittest discover -s tests -v
 ```
 
-On Windows set the environment variable using PowerShell syntax, or run with a desktop session. The 2 November P3 complete suite passed **394 tests** in 178.151 seconds on the local macOS development environment after current-AEL RHEF precision and immutable ICC-profile fixes. Two subsequent tooltip-only corrections passed 33 GUI interaction tests; the rebuilt macOS app passed its legacy-recipe/export smoke test. See [P3 package evidence](p3-release-validation-20261102.md). The AEL runtime self-test passed 124/124, zero skipped. See the [P0/P1 acceptance report](p0-p1-acceptance-20261102.md) for native and platform evidence.
+On Windows, set the environment variable in PowerShell or run with a desktop session.
 
-Coverage includes numerical independent references and AEL fixtures, missing/statistical support, native/preview scaling, independent layer inputs/order/blends, bounded caches, cancellation, colour preparation, export separation, PSB structure/bytes, optional Color Correction, JSON v4 validation, GUI interaction/responsiveness, zoom and overlay painting. It does not establish astrophysical truth or pixel identity after native Photoshop recomposition.
+### Source check, 27 December 2026
+
+On macOS with Python 3.14 and Qt running offscreen, **93 focused tests passed** in 43.205 seconds. They covered project settings, source and export crops, session diagnostics, layer scheduling, PSB export and presentation. To repeat this subset from the project root on macOS or Linux, run
+
+```bash
+PYTHONPATH=tests QT_QPA_PLATFORM=offscreen .venv/bin/python -m unittest \
+  test_project_settings test_export_crop test_source_crop test_diagnostics \
+  test_layer_scheduler test_psb_export test_psb_presentation
+```
+
+The [version 5 crop example](settings.md#crop-and-sky-sample-coordinates) was also checked in both export modes. The export rectangle returned to its original image coordinates after the working frame was reduced and restored.
+
+See [native scheduling measurements](performance-scheduling-results.md) for peak memory and timings, [merged RGB streaming](performance-scheduling-results.md#streaming-the-merged-rgb) for PSB comparisons and [source cropping](performance-scheduling-results.md#source-cropping) for preview checks. The focused run did not exercise Windows packaging or native Photoshop recomposition.
+
+### Earlier checks, 2 November 2026
+
+The 2 November P3 complete suite passed **394 tests** in 178.151 seconds on the local macOS development environment after current-AEL RHEF precision and immutable ICC-profile fixes. Two subsequent tooltip-only corrections passed 33 GUI interaction tests; the rebuilt macOS app passed its legacy-recipe/export smoke test. See [P3 package evidence](p3-release-validation-20261102.md). The AEL runtime self-test passed 124/124, zero skipped. See the [P0/P1 acceptance report](p0-p1-acceptance-20261102.md) for native and platform evidence.
 
 ## Real-image validation tool
 
@@ -32,11 +48,11 @@ The tool loads supported image input, exercises filters/combined output and writ
 
 An earlier full real-data cleanup check, before the presented-TIFF contract, used a 5608 × 3744 RGB float32 FITS with 273,060 missing pixels. Native and reduced tests exercised eight filter families and combined output; the source-file hash remained unchanged. The GUI-produced RGB16 TIFF matched the expected un-stretched composition pixel for pixel. The native JPEG differed from its expected floating presentation by mean absolute error 1.9881 levels on an 8-bit scale, consistent with lossy storage. Layer export was disabled in that check: it supplies no current native PSB/Photoshop evidence.
 
-After the latest UI changes, 56 focused tests passed for interactions, image painting and responsiveness. Offscreen synthetic captures of Disk overlay on/off confirmed the circle and cross toggle together, without numerical recomputation, and reset visible when loading an image. These captures do not substitute for testing every native desktop/display configuration.
+In the earlier UI check, 56 focused tests passed for interactions, image painting and responsiveness. Offscreen synthetic captures of Disk overlay on/off confirmed the circle and cross toggle together, without numerical recomputation, and reset visible when loading an image. These captures do not substitute for testing every native desktop/display configuration.
 
 ## Historical and unperformed checks
 
-Earlier native Photoshop 2026 tests are preserved in [PSB validation history](psb-validation-history.md) and the [colour-correction report](propuesta-color-atardecer-psb.md). Their measured layer/pixel results belong to those older exports. The 2 November current-output Photoshop recomposition and physical exFAT checks are recorded in the [P0/P1 acceptance report](p0-p1-acceptance-20261102.md); older native results remain historical. Windows execution is still untested.
+Earlier native Photoshop 2026 tests are preserved in [PSB validation history](psb-validation-history.md) and the [colour-correction report](propuesta-color-atardecer-psb.md). Their measured layer/pixel results belong to those older exports. The 2 November Photoshop recomposition and physical exFAT checks are recorded in the [P0/P1 acceptance report](p0-p1-acceptance-20261102.md); older native results remain historical. The [Windows validation report](windows-validation-20261102.md) covers the 2 November build.
 
 The [19 October filter report](filter-validation-20261019.md) and [21 October performance report](performance-optimization-20261021.md) retain historical datasets/timings. They are not benchmarks of the current full pipeline. No new performance benchmark, Windows/macOS package build, signing/notarization, external scientific-link check or native Photoshop run was performed for the documentation update.
 

@@ -5,10 +5,17 @@ from .image_data import resize_observed, observed_bounds
 
 
 def sample_allowed(point,shape,geometry,radius,*,patch_half=None):
+    """Test a native (x, y) pair or parallel arrays of sample coordinates."""
     h,w=shape;cx,cy,sr=geometry;x,y=point
     half=max(2,min(32,int(min(h,w)/200))) if patch_half is None else patch_half
-    return (half<=x<w-half and half<=y<h-half and
-            np.hypot(x-cx,y-cy)-np.sqrt(2)*half>=radius*sr)
+    return ((half <= x) & (x < w-half) & (half <= y) & (y < h-half) &
+            (np.hypot(x-cx,y-cy)-np.sqrt(2)*half >= radius*sr))
+
+
+def minimum_sky_samples(degree):
+    if type(degree) is not int or degree not in (1, 2):
+        raise ValueError('Background degree must be 1 or 2')
+    return 6 if degree == 1 else 12
 
 
 def sample_grid(shape, geometry, radius, count):
@@ -26,9 +33,7 @@ def sample_grid(shape, geometry, radius, count):
 
 def fit_background(image, geometry, radius, grid, points=None, degree=1, *, patch_half=None):
     """Fit sampled sky in normalized pixel-center coordinates. Return points and fit metadata."""
-    if type(degree) is not int or degree not in (1,2):
-        raise ValueError('Background degree must be 1 or 2')
-    minimum=6 if degree==1 else 12
+    minimum = minimum_sky_samples(degree)
     a=np.asarray(image)
     h,w=a.shape[:2];cx,cy,sr=geometry
     if not np.isfinite([cx,cy,sr,radius]).all() or sr<=0 or radius<1:

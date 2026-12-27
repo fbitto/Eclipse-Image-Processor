@@ -1,4 +1,7 @@
 """Capture raw UI ticks, including hidden/advanced controls and ACHF panels."""
+from dataclasses import asdict
+from core.export_crop import ExportCrop
+from core.source_crop import SourceCrop
 import math
 from core.filter_settings import RESET_OPACITIES
 from core.project_settings import normalize_v4
@@ -29,7 +32,15 @@ def capture_settings(window):
         else:values[name]=dict(kind='combo',value=widget.currentIndex(),text=widget.currentText())
     sections={name:dict(active=widget.is_filter_active(),expanded=widget.is_expanded)
         for name,widget in vars(window).items() if isinstance(widget,CollapsibleSection)}
-    return dict(limb=window.limb.snapshot(), background_samples=([list(p) for p in window.background.points] if window.background.points is not None else None),controls=values,sections=sections,
+    crop = window.export_crop.selection
+    paused = window.export_crop.paused
+    source_crop = window.source_crop
+    hidden = window.background.hidden_samples
+    return dict(**({'source_crop': asdict(source_crop)} if source_crop and (hidden or paused or not source_crop.entire) else {}),
+                **({'paused_export_crop': asdict(paused)} if paused else {}),
+                **({'hidden_background_samples': [list(p) for p in hidden]} if hidden else {}),
+                **({'export_crop': asdict(crop)} if crop else {}),
+                limb=window.limb.snapshot(), background_samples=([list(p) for p in window.background.points] if window.background.points is not None else None),controls=values,sections=sections,
                 geometry={key:getattr(window,'txt_'+key).value_text() for key in ('x','y','r')},
                 auto_calculate=window.auto_calculate,ui_mode=window.ui_level.currentData())
 
@@ -133,8 +144,16 @@ def validate_settings(window,settings):
     settings = normalize_v4(settings, background_limits={
         name: getattr(window, name).maximum() for name in ('sl_background_radius', 'sl_background_grid')
     }, input_options={combo.itemData(i): (i, combo.itemText(i)) for i in range(combo.count())})
-    if not isinstance(settings,dict) or set(settings) != {'limb','background_samples','controls','sections','geometry','auto_calculate','ui_mode'}:
+    optional_crops = {'export_crop', 'paused_export_crop', 'source_crop', 'hidden_background_samples'}
+    if not isinstance(settings,dict) or set(settings) - optional_crops != {'limb','background_samples','controls','sections','geometry','auto_calculate','ui_mode'}:
         raise ValueError('Settings do not match the current format')
+    source_crop = SourceCrop.read(settings['source_crop']) if 'source_crop' in settings else None
+    if 'paused_export_crop' in settings:
+        if source_crop is None:
+            raise ValueError('Paused export crop requires source dimensions')
+        source_crop.export_frame(settings)
+    elif 'export_crop' in settings:
+        ExportCrop.read(settings['export_crop'])
     if settings['ui_mode'] not in ('basic','standard','expert'):
         raise ValueError('Unknown interface level')
     widgets=controls(window)
@@ -149,7 +168,7 @@ def validate_settings(window,settings):
     if isinstance(values, dict) and not nxt.intersection(values):
         optional.update(nxt)
     optional.update(('chk_neutral_grade', 'sl_corona_temperature', 'sl_sky_temperature', 'sl_sky_level'))
-    optional.update(('chk_rgb_alignment', 'chk_atmospheric_gradient', 'sl_gradient_strength', 'sl_gradient_angle'))
+    optional.update(('chk_rgb_protect_edge', 'chk_rgb_alignment', 'chk_atmospheric_gradient', 'sl_gradient_strength', 'sl_gradient_angle'))
     optional.update(f'sl_rgb_offsets.{i}' for i in range(4))
     if (not isinstance(values,dict) or set(values)-set(widgets) or
             set(widgets)-set(values)-optional):
@@ -190,6 +209,24 @@ def validate_settings(window,settings):
                 not isinstance(p,(list,tuple)) or len(p)!=2 or any(type(v) is not int or v<0 or v>10**9 for v in p)
                 for p in points)):
             raise ValueError('Invalid background sample coordinates')
+    if 'hidden_background_samples' in settings:
+        hidden = settings['hidden_background_samples']
+        if (source_crop is None or points is None or not isinstance(hidden, list)
+                or len(hidden) + len(points) > 5000):
+            raise ValueError('Invalid hidden sky samples')
+        # Each record stores the original order and absolute native coordinates.
+        used = {(x + source_crop.x, y + source_crop.y) for x, y in points}
+        last = -1
+        for record in hidden:
+            if (not isinstance(record, list) or len(record) != 3 or
+                    any(type(value) is not int for value in record)):
+                raise ValueError('Invalid hidden sky sample record')
+            index, x, y = record
+            if (not last < index < 5000 or (x, y) in used or
+                    not 0 <= x < source_crop.original_width or not 0 <= y < source_crop.original_height):
+                raise ValueError('Invalid hidden sky sample position')
+            used.add((x, y))
+            last = index
     sections=settings.get('sections')
     expected={n for n,w in vars(window).items() if isinstance(w,CollapsibleSection)}
     optional_sections={name for name in expected if name != 'sec_geo'}
@@ -226,6 +263,7 @@ def restore_settings(window,settings, *, source_shape=None):
 
 
 def _apply_settings(window,settings):
+    window.export_crop.restore_project(window._restoring_source_shape, settings)
     widgets=controls(window)
     values={k:v for k,v in settings['controls'].items() if k != 'sl_achf_background'}
     previous=window.auto_calculate
@@ -259,7 +297,7 @@ def _apply_settings(window,settings):
         window.sl_sky_temperature.setValue(0)
         window.sl_sky_level.setValue(100)
         window.reset_corona_colour()
-        window.background.points=([tuple(p) for p in settings['background_samples']] if settings.get('background_samples') is not None else None)
+        window.background.restore_samples(settings)
         window.background.dirty=window.background.base is not None
         window.limb.restore(settings['limb'])
         for key,value in settings['geometry'].items():getattr(window,'txt_'+key).setText(value)

@@ -1,17 +1,21 @@
 """File export has no widgets and reports completion through QThread.finished."""
 import traceback
+from core.diagnostics import diagnostic_job
 import numpy as np
 from threading import Event
-from PySide6.QtCore import QThread, Signal
+from PySide6.QtCore import QThread, Signal, Qt
 from core.export import export_images
 from core.cancellation import ProcessingCancelled, cancellation_scope, check_cancelled
 
 
 class ExportThread(QThread):
+    diagnostic = Signal(object, str, str)
     progress = Signal(int,str)
 
     def __init__(self, request, parent=None, *, snapshot_engine=None):
         super().__init__(parent)
+        if hasattr(parent, 'status_log_window'):
+            self.diagnostic.connect(parent.status_log_window.enqueue, Qt.ConnectionType.QueuedConnection)
         self.request = request
         self.snapshot_engine = snapshot_engine
         self.message = None
@@ -31,8 +35,11 @@ class ExportThread(QThread):
 
     def run(self):
         try:
-            with cancellation_scope(self._cancel_event,check_at_exit=False):
-                if self.snapshot_engine is not None:
+            with diagnostic_job(self.diagnostic.emit, "Export"), cancellation_scope(self._cancel_event,check_at_exit=False):
+                crop = self.request.get('crop')
+                if self.snapshot_engine is not None and crop and crop.mode == 'first':
+                    self.request['layer_cache'] = self.snapshot_engine
+                elif self.snapshot_engine is not None:
                     original = self.request['source']
                     copied = self.snapshot_engine.copy_for_export(original)
                     check_cancelled()
@@ -46,4 +53,9 @@ class ExportThread(QThread):
             self.message='Status: Export cancelled'
         except Exception as error:
             self.error = str(error)
+            crop = self.request.get('crop')
+            if crop and crop.mode == 'full' and isinstance(error, MemoryError):
+                self.error += ' Choose Crop first to calculate filters on the selected area.'
+            if crop and crop.mode == 'first' and isinstance(error, ValueError) and 'full image' not in self.error:
+                self.error += ' Try a larger crop or process the full image.'
             traceback.print_exc()

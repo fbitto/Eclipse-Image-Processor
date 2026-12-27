@@ -8,12 +8,14 @@ token in ``core.cancellation``.
 """
 from contextlib import contextmanager
 from contextvars import ContextVar
+from .diagnostics import progress
 
 _listener = ContextVar('progress_listener', default=None)
 
 
 def report(done, total, detail=''):
     """Announce that ``done`` of ``total`` steps of the current task are finished."""
+    progress(done, total, detail)
     listener = _listener.get()
     if listener is not None:
         listener(done, total, detail)

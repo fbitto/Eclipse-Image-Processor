@@ -17,6 +17,7 @@ class ImageView(QWidget):
         self._spinner_timer = QTimer(self)
         self._spinner_timer.setInterval(40)
         self._spinner_timer.timeout.connect(self._advance_spinner)
+        self.crop_controls = None
         self.zoom = None
         self.native_w = self.native_h = 0
         self.circle_x = self.circle_y = self.circle_r = None
@@ -94,6 +95,8 @@ class ImageView(QWidget):
         self._background_points=points
         self._background_radius=radius
         self._background_edit=editing
+        if self.crop_controls is not None:
+            self.crop_controls.setVisible(self.crop_controls.toggle.isChecked() and not editing)
         self._update_cursor();self.update()
 
     def _update_cursor(self):
@@ -247,6 +250,8 @@ class ImageView(QWidget):
                 for x,y in self._background_points:
                     point=QPointF(rect.x()+(x+.5)*sx,rect.y()+(y+.5)*sy)
                     if self.rect().contains(point.toPoint()):painter.drawRect(QRectF(point.x()-3,point.y()-3,6,6))
+            if self.crop_controls is not None:
+                self.crop_controls.paint(painter)
         if self.zoom is not None and (self.pending or self._native is None):
             message=self.pending_message or ('Updating native view…' if self._native is not None else 'Preparing native resolution…')
             box=QRectF(8,8,min(self.width()-16,280),26)

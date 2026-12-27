@@ -198,6 +198,15 @@ class NAFETests(unittest.TestCase):
         with filter_budget(1):serial,_=nafe(self.a,self.m,.04,n=9)
         np.testing.assert_array_equal(fallback,serial)
 
+    def test_eight_level_workers_preserve_mask_and_order(self):
+        with filter_budget(1):
+            expected, serial = nafe(self.a, self.m, .04, n=9)
+        with filter_budget(10), patch('core.ael_nafe.memory_bounded_workers', return_value=10):
+            actual, parallel = nafe(self.a, self.m, .04, n=9, max_level_workers=8)
+        self.assertEqual(parallel['level_workers'], 8)
+        self.assertEqual(parallel['convolutions'], serial['convolutions'])
+        np.testing.assert_array_equal(actual, expected)
+
     def test_level_buffer_is_bounded_and_partial_consumption_joins_workers(self):
         started=[];lock=Lock();two_started=Event()
         def level(position):

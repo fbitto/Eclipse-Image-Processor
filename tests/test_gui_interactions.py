@@ -425,6 +425,28 @@ class GuiInteractionTests(unittest.TestCase):
                 self.assertGreaterEqual(tips.label.height(), tips.label.heightForWidth(tips.label.width()), text)
         self.assertGreater(len(checked), 100)
 
+    def test_log_tooltips_stay_in_the_dialog_after_reopening(self):
+        from PySide6.QtCore import QEvent
+        from PySide6.QtGui import QHelpEvent
+        w = self.window
+        w.show()
+        dialog = w.status_log_window
+        tips = dialog.in_window_tooltips
+        for control in (dialog.follow, dialog.view.viewport()):
+            dialog.show()
+            self.application.processEvents()
+            point = control.rect().center()
+            self.application.sendEvent(control, QHelpEvent(QEvent.Type.ToolTip, point, control.mapToGlobal(point)))
+            self.assertIs(tips.pending_widget, control)
+            self.assertIsNot(w.in_window_tooltips.pending_widget, control)
+            tips._show_pending()
+            self.assertTrue(tips.panel.isVisible())
+            self.assertTrue(dialog.rect().contains(tips.panel.geometry()))
+            self.assertEqual(tips.label.text(), control.toolTip())
+            dialog.hide()
+            self.assertIsNone(tips.pending_widget)
+            self.assertFalse(tips.hover_timer.isActive())
+
     def test_tooltip_is_opaque_wrapped_and_contained_in_main_window(self):
         from PySide6.QtCore import QEvent
         from PySide6.QtGui import QHelpEvent

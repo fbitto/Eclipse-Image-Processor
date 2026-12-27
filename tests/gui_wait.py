@@ -5,12 +5,16 @@ from PySide6.QtTest import QTest
 
 def wait_for_gui(window, timeout=10000):
     deadline = time.monotonic() + timeout/1000
-    while (getattr(window, '_load_thread', None) is not None or
+    while (getattr(window, '_source_dialog', None) is not None or
+           getattr(window, '_load_thread', None) is not None or
            getattr(window, '_geometry_thread', None) is not None or
            getattr(window, '_half_thread', None) is not None or
            getattr(getattr(window,'background',None),'thread',None) is not None or
            getattr(window, '_presentation_thread', None) is not None or
            getattr(window, '_presentation_request', None) is not None):
+        dialog = getattr(window, '_source_dialog', None)
+        if dialog is not None and dialog.current is None:
+            dialog.use_full()
         if time.monotonic() > deadline:
             raise AssertionError('GUI background task did not finish')
         QTest.qWait(10)

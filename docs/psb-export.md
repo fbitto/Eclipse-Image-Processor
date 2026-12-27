@@ -2,7 +2,7 @@
 
 The application uses independent encoded layers for fast/native preview and export. **The main TIFF/JPEG and PSB share the presentation base.** No installed AEL runtime is required. The PSB writer adapts AEL 1.3.3 by Pere Guerra Serra under MIT and uses pinned psd-tools 1.26.0; see [attribution](../ATTRIBUTIONS.md).
 
-When Warm is enabled and sky samples support a mask, an editable **Warmth - enhanced corona** Normal layer follows the RGB Color layer, before Edge Antialias and original prominences. Its separate 16-bit mask follows enhanced streamer contrast above sampled sky noise without a radial cutoff. TIFF layer packages include `WARMTH_MASK.tif`; PSB stores the same mask natively. Moving Warm changes this presentation layer, not the linear reference or working source products. See [streamer warmth](streamer-warmth-20261102.md).
+For a smaller working image throughout processing, use a [source crop](processing.md#source-crop). To keep your current working area and trim only the exported files, use [Crop for export](#crop-for-export).
 
 ## Output contracts
 
@@ -11,8 +11,8 @@ When Warm is enabled and sky samples support a mask, an editable **Warmth - enha
 | Main full-resolution TIFF | RGB16 PSB presentation plus active filter layers, exposure and optional prominences; embedded sRGB |
 | Preview JPEG | Same presented RGB composition; native dimensions, 8-bit, quality 95, embedded sRGB |
 | PSB or TIFF layer package | PSB presentation base plus active filter layers, independent of preview toggle |
-| Hidden scaled input preview | Working RGB/mono scaled for 16-bit storage; quantized preview only, not a linear master |
-| Working float source and validity | Numerical working mono units, missing samples zero plus separate support |
+| Hidden scaled input preview | Working RGB or mono scaled and quantized to 16 bits for inspection |
+| Working float source and validity | Float32 mono and available RGB before NXT, with missing samples stored as zero and a separate validity mask |
 
 The main TIFF is an enhanced composition, not a photometric linear master. JPEG has no additional gamma transform. PSB Exposure changes the presented TIFF/JPEG and layer export. The preview toggle affects only the viewport. GUI exports always add a float32 working-source package; layer exports through the numerical API include it too. Direct image-only API callers can omit that companion explicitly.
 
@@ -35,28 +35,36 @@ Positive values above scale are not pre-clipped. A shared shoulder preserves the
 
 ## Package and layers
 
-Enable Also export editable Photoshop layers and select PSB (the default) or the TIFF package. The stack contains:
+Enable **Also export editable Photoshop layers** and select PSB (the default) or the TIFF package. The following list runs from the bottom of the Photoshop stack to the top.
 
 1. Opaque **00_BACKGROUND_Black**.
-2. Hidden **Linear reference / receipt scale**.
+2. Hidden **Scaled input preview (16-bit)**.
 3. Visible **Display base**.
 4. Active filter layers in [fixed order](layer-composition.md), with their modes, opacity and alpha.
 5. RGB Color layer when applicable.
-6. Editable **Sky grade** and **Corona grade** layers when Neutral color grade is active.
-7. Display-only **Edge Antialias** when needed.
-8. Optional **Prominences and chromosphere**, Normal at 100%, with an editable 16-bit pixel mask. Its RGB comes from the original loaded file, before working-source preparation or color grading.
+6. **NXT Postprocessing** when the optional postprocessing pass runs.
+7. Editable **Sky grade** and **Corona grade** layers when Neutral color grade is active.
+8. **Dark structures (DSE)** when enabled.
+9. **Edge Antialias** when needed.
+10. Optional **Prominences and chromosphere**, Normal at 100%, with an editable 16-bit pixel mask. Its RGB comes from the original loaded file, before working-source preparation or color grading.
 
-Prominence image and mask previews run in the presentation worker. Selection always runs at native resolution before reducing the mask and premultiplied RGB for the fast view, so narrow red features are not erased by averaging RGB with neutral neighbours before selection. The native original supplies a shared P99.5 peak-RGB reference in red candidates between 0.9 and 1.5 lunar radii (fallback: all positive observed pixels in that annulus). Exposure multiplies original RGB independently of corona exposure, followed by a shared soft shoulder after saturation adjustment. Advanced contrast c changes the mapped peak x to `x**c / (1 + x**c)`, scaling all RGB channels together; c=1 retains `RGB / (1 + peak RGB)` exactly. This keeps bright intensity differences instead of normalizing every over-range pixel to the same peak. The initial mask uses smooth red-excess fractions 0.05–0.25 and peak/reference levels 0.005–0.03 and fades out from 1.3 to 1.5 lunar radii. It applies no geometric lunar-disk exclusion: valid pixels inside the fitted circle are retained according to their original colour and intensity, while missing pixels remain excluded. A margin already removed from the loaded HDR cannot be recovered. These are presentation heuristics requiring review on real images. The mask does not change with EV or contrast. Its existing support is blended inward over up to three native pixels; local thickness limits that width so isolated one-pixel chromosphere features retain opacity. No image blur, mask expansion or missing-data filling is applied.
+NXT Postprocessing and DSE are Normal layers containing snapshots of the image at their respective stages. Hide them to see changes to layers underneath. Recalculate in EIP to update the snapshots. The [NXT preprocessing pass](noisexterminator.md) changes the filter input. The separate `_sources/` folder keeps the working data before denoising, including any background equalization.
 
-Basic prominence exposure is 0…+5 EV; Advanced also allows −3…0 EV. New sessions start at 0 EV. A negative saved value remains active in Basic mode with an explanatory notice rather than being silently clamped. Advanced prominence contrast is 0.5…2.0 in 0.05 steps, default 1.0; missing old recipe values default to 1.0. Higher contrast can exaggerate noise, and bright exposure can still compress visible highlight differences.
+### Original prominences
+
+Prominence image and mask previews run in the presentation worker. Selection always runs at native resolution before reducing the mask and premultiplied RGB for the fast view, so narrow red features are not erased by averaging RGB with neutral neighbours before selection. The native original supplies a shared P99.5 peak-RGB reference in red candidates between 0.9 and 1.5 lunar radii (fallback: all positive observed pixels in that annulus). Exposure multiplies original RGB independently of corona exposure, followed by a shared soft shoulder after saturation adjustment. Expert contrast c changes the mapped peak x to `x**c / (1 + x**c)`, scaling all RGB channels together; c=1 retains `RGB / (1 + peak RGB)` exactly. This keeps bright intensity differences instead of normalizing every over-range pixel to the same peak. The initial mask uses smooth red-excess fractions 0.05–0.25 and peak/reference levels 0.005–0.03 and fades out from 1.3 to 1.5 lunar radii. It applies no geometric lunar-disk exclusion: valid pixels inside the fitted circle are retained according to their original colour and intensity, while missing pixels remain excluded. A margin already removed from the loaded HDR cannot be recovered. These are presentation heuristics requiring review on real images. The mask does not change with EV or contrast. The mask softens inward by 3 native pixels by default. Local thickness limits the width to protect thin features. No image blur, mask expansion or missing-data filling is applied.
+
+Basic and Standard allow 0 to +5 EV. Expert allows −3 to +5 EV. New sessions start at 0 EV. A negative saved value remains active in Basic mode with an explanatory notice rather than being silently clamped. Advanced prominence contrast is 0.5…2.0 in 0.05 steps, default 1.0; missing old recipe values default to 1.0. Higher contrast can exaggerate noise, and bright exposure can still compress visible highlight differences.
 
 The TIFF layer package stores unmasked RGB and a separate mask; its JSX imports that mask as an editable Photoshop layer mask. The separate `PROMINENCES.tif` is instead composited onto black for viewing. PSB verification checks mask bounds, enabled/non-inverted flags and exact 16-bit mask bytes as well as RGB and transparency. Presented TIFF/JPEG and PSB include the selected prominence layer; the preview toggle affects only the viewport.
 
 The mask's red score is `(R - max(G,B) - max(G-B,0)) / peak(RGB)`. The extra green-minus-blue term discounts yellow/orange continuum, which otherwise passes a simple red-dominance test and creates a dark Normal-blend ring around a warm corona. This score only selects pixels; the shared shoulder preserves the saturation-adjusted RGB channel ratios. The same score supplies reference candidates and the native mask, with the existing 0.05–0.25 smooth transition. Strong pure red and pink signals remain selected in synthetic controls; this is not a calibrated emission-line measurement.
 
-The working linear reference includes enabled background correction. Its positive observed maximum is divided by 0.98 to obtain the recorded storage scale. Mono is repeated into RGB when needed. Negative values clip in this 16-bit reference; it is not an untouched original or a replacement for floating input.
+### Reference and companion files
 
-The TIFF package includes `01_LINEAR_REFERENCE_Normal.tif`, numbered base/filter files, `REFERENCE_COMBINED.tif` (the PSB presentation), `SOURCE_float32.tif` (working mono), `VALID.tif`, `STATISTICS_SUPPORT.tif`, `recipe.json`, `Load_layers_Photoshop.jsx` and `Layers.md`. Missing float samples store zero; VALID distinguishes missing observations from measured black. GUI export always adds the matching `_sources` folder with float32 mono/RGB, a validity mask and preprocessing receipt. The original source remains unchanged; numerical source files do not carry a display profile.
+The hidden scaled input preview includes enabled background correction and NXT preprocessing. Its positive observed maximum is divided by 0.98 to obtain the recorded storage scale. Mono is repeated into RGB when needed. Negative values clip in this 16-bit reference; it is not an untouched original or a replacement for floating input.
+
+The TIFF package includes `01_LINEAR_REFERENCE_Normal.tif`, numbered base/filter files, `REFERENCE_COMBINED.tif` (the PSB presentation), `SOURCE_float32.tif` (working mono), `VALID.tif`, `STATISTICS_SUPPORT.tif`, `recipe.json`, `Load_layers_Photoshop.jsx` and `Layers.md`. Missing float samples store zero; VALID distinguishes missing observations from measured black. GUI export always adds the matching `_sources` folder with float32 mono, available RGB, a validity mask and `sources.json`. This receipt records preprocessing and any crop origins. The original source remains unchanged; numerical source files do not carry a display profile.
 
 The PSB route keeps the layers in memory and writes no temporary TIFF package; a selected TIFF directory persists. The PSB pixels, layer order, names, modes and opacities are the same on both routes. Without layer files, each recipe row in the PSB metadata records the sha256 of its uint16 pixels (`layer_sha256` in the recipe says how), not of a TIFF file. The layer package and the main TIFF/JPEG use the same presentation, so the export computes the 16-bit presentation base once for both. Hide the black background to inspect transparency; original layer alpha remains separate.
 
@@ -66,16 +74,33 @@ TIFF, JPEG and PSB display exports embed **sRGB**. EIP assigns that profile to i
 
 ## Verification and publication
 
+EIP streams the merged RGB16 image into the PSB one channel at a time through a reusable buffer of up to 4 MiB. It checks for cancellation between row blocks. Reopening still loads the merged image through psd-tools. EIP checks its exact byte length and compares each block against the prepared RGB pixels before publication. See the [memory measurements](performance-scheduling-results.md#streaming-the-merged-rgb).
+
 The writer creates PSB version 2, RGB16, full-canvas layers, separate 16-bit alpha and Lr16 records; its current opaque merged RGB needs no Mt16 merged-transparency block. Recipe metadata is embedded in XMP. Reopening verifies dimensions, names, modes, visibility, byte opacity, original channel bytes, hashes when supplied, background and cached reference. Every distinct channel plane is compressed once, on helper threads (zlib releases the GIL), with the same row prediction and zlib call as psd-tools, so the file is byte-identical to adding the layers one at a time. Verification decompresses each distinct stored channel once, on threads, by blocks of rows; thread counts are bounded by an eighth of physical memory. Optional adjustment/profile structures are verified separately. This is structural/pixel verification, not proof of Photoshop colour-managed recomposition.
 
-Layers are generated/verified before final TIFF/JPEG. A layer failure prevents new final images; a later image/JSON failure can leave earlier completed outputs. PSB publication prefers an atomic same-directory hard link. Filesystems without hard links use exclusive creation and a copy of the verified temporary PSB, followed by fsync; failed copies are removed and existing destinations are never overwritten. This fallback is not atomic to external readers.
+### What happens if an export stops
 
-Exports containing layers, source packages or prominence products choose one unused stem for the entire bundle: if any requested companion exists, `<name>_2.tif`, `<name>_2_preview.jpg`, `<name>_2.json` and `<name>_2_PS_layers.psb` (or the TIFF layer directory) are selected together. Earlier exports are preserved. TIFF/JPEG/JSON-only exports may replace their selected destinations after confirmation. Settings JSON is published atomically last; the overall multi-file export is not atomic.
+EIP stages all requested files and folders beside the destination. It verifies the PSB before publishing any part of the bundle. If preparation, encoding or verification fails, the temporary bundle is discarded. **Cancel export** requests a stop at the next safe checkpoint. A write in progress may finish first.
 
-Progress reports completed stages rather than remaining time. Filter timings overlap when prepared in parallel; PSB/package totals include nested stages. Memory and disk demands can be substantial. Files above 2 GB and the 300,000-pixel dimension limit have not been stress-tested.
+For GUI exports, a name conflict on any requested file or folder makes EIP choose one unused stem for the entire bundle. For example, `eclipse_2.tif`, `eclipse_2_preview.jpg`, `eclipse_2.json` and `eclipse_2_PS_layers.psb` belong together. Existing exports remain intact.
 
-## Validation boundary
+Once publication begins, EIP disables cancellation. It moves the staged items into place and attempts to undo completed moves on ordinary I/O errors. If rollback fails, check the error for affected files and any recovery copies. A crash or power loss during publication can leave an incomplete bundle.
 
-Current automated tests cover writer bytes, masks, blend modes, cancellation, output separation, settings and optional adjustments. Historical full real-image checks predate the presented-TIFF contract. Current synthetic export tests verify TIFF/PSB pixel equality, profiles and preserved float32 sources. Earlier exports opened successfully in Photoshop 2026, but those measurements predate the current automatic presentation and hidden reference. **The current presentation/reference combination has not been revalidated by opening it in Photoshop.** See [current validation](validation.md) and [archived native measurements](psb-validation-history.md).
+### Memory and validation
 
-Export cancellation is cooperative. Cancel export remains available beside the viewport while settings are locked; closing also requests cancellation. Operators and export stages stop at safe checkpoints. A compression/write call finishes before the next checkpoint. All requested files and companion folders are staged before publication. Cancellation before publication leaves existing files intact and removes staged outputs. Once publication starts, cancel is disabled. A publication error rolls back moves already made and restores replaced files. If recovery fails, the export error gives the location of available recovery copies. A process interruption during publication can still leave an incomplete bundle.
+The progress bar tracks completed work. Open **Log** to distinguish a long filter from PSB encoding or verification. EIP reserves memory separately for assembling layers, encoding channels and reopening the staged file. Reopening can need more memory than writing because the file contains repeated channels and the full merged image. See [diagnostic fields and recovery options](processing.md#diagnosing-a-slow-or-failed-job).
+
+The [writer comparisons](performance-scheduling-results.md#streaming-the-merged-rgb) produced byte-identical files on a synthetic 10242 × 7169 image and a real 5810 × 4587 FITS image. A separate synthetic 2.20 GB PSB passed export and verification. Both crop modes produced merged pixels matching the corresponding RGB16 TIFF in the real-image check. The full ten-filter combination at 10242 × 7169 and the 300,000-pixel dimension limit remain untested.
+
+These checks cover file structure and stored pixels. Photoshop can produce small differences when it recomposes layers. The latest writer has not been checked in Photoshop. See [validation](validation.md) and [earlier native measurements](psb-validation-history.md).
+
+## Crop for export
+
+Select **Crop for export** above the image. Drag to draw a rectangle, move it from the interior or resize it by an edge or corner. X and Y count native pixels from the top left of the current working image, starting at zero. Width and Height specify the output size. Middle-drag pans a zoomed image. **Center on Sun** keeps the rectangle inside the source. **Reset** clears the export rectangle, including a [paused selection](processing.md#combine-source-and-export-crops). It keeps the source crop.
+
+When exporting a selection, EIP asks which area to process. The displayed memory estimate covers output assembly. The estimate excludes resident images, filter workspaces, PSB encoding and verification. These also draw on the shared image budget.
+
+- **Process the full working image, then crop** reuses compatible cached layers and preserves full-frame statistics, presentation and adjustment masks. Use this for an off-center detail that excludes the Sun. Filter memory requirements stay the same.
+- **Crop first, then calculate filters** starts from the prepared working source and runs the filters at native pixel scale in the selection. Keep the solar and lunar centers inside the rectangle. Automatic sky grids follow the new frame. Manual samples outside the crop are excluded. If there are too few samples, enlarge the crop or use full-image processing. Edge detail, exposure, color and radial contrast can change.
+
+All exported images, layers, masks and float source copies use the same bounds. The [project JSON](settings.md#crop-and-sky-sample-coordinates) keeps the original source path, working geometry, both crop selections when present and the most recent processing choice. Reopening restores the selection. Each export prompts again with full-image processing selected.

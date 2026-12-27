@@ -2,7 +2,7 @@
 import cv2
 import numpy as np
 from PySide6.QtCore import Signal
-from .components import ScrollSafeComboBox, _scroll_sidebar
+from .components import InWindowTooltips, ScrollSafeComboBox, _scroll_sidebar
 from PySide6.QtWidgets import (QCheckBox, QDoubleSpinBox, QGridLayout,
                                QHBoxLayout, QPushButton, QLabel, QVBoxLayout, QWidget)
 
@@ -25,14 +25,14 @@ class LimbControls(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         self.summary = QLabel('Open an image to measure the lunar boundary.')
         self.summary.setWordWrap(True)
-        self.summary.setToolTip('The measured gap follows missing pixels and already reflects any stacking margin. Radii are in native pixels. Set the solar reference separately.')
+        self.summary.setToolTip('Check the measured gap in native pixels. It includes any margin added during stacking. Set the solar radius separately.')
         layout.addWidget(self.summary)
         self.expert = QWidget()
         layout.addWidget(self.expert)
         controls = QVBoxLayout(self.expert)
         controls.setContentsMargins(0, 0, 0, 0)
         self.mode = ScrollSafeComboBox()
-        self.mode.setToolTip('Automatic limits corona filters to the observed contour when available, otherwise it uses the reference Moon circle. RGB estimation uses the fitted ellipse for a contour. After switching boundaries, run Estimate from image again.')
+        self.mode.setToolTip('Automatic follows the missing area when available and otherwise uses the Moon circle. RGB alignment uses a fitted ellipse for a contour. Repeat Estimate from image after changing the boundary.')
         for name, key in [('Automatic boundary', 'auto'), ('Observed contour', 'contour'),
                           ('Fitted ellipse', 'ellipse'), ('Manual ellipse', 'manual'),
                           ('Reference Moon circle', 'circle'), ('CoronaHDR conservative circle', 'conservative')]:
@@ -53,8 +53,13 @@ class LimbControls(QWidget):
             self.fields.append(field)
             row, col = divmod(i, 2)
             caption = QLabel(label)
-            tip = ('Rotate semi-axis A clockwise from horizontal. This changes the lunar boundary used by filters and the next RGB estimate.' if i == 4 else
-                   f'{label} of the manual lunar ellipse in native pixels. Used by corona filters and the next RGB estimate.')
+            tip = (
+                'Position the Moon’s center in native pixels from the left edge of the working image.',
+                'Position the Moon’s center in native pixels from the top edge of the working image.',
+                'Set the distance from the Moon’s center to the ellipse along axis A in native pixels.',
+                'Set the radius perpendicular to axis A in native pixels. Use the same length as A for a circle.',
+                'Rotate axis A clockwise from horizontal in degrees. Run Estimate from image again to update RGB offsets.',
+            )[i]
             caption.setToolTip(tip)
             field.setToolTip(tip)
             field.lineEdit().setToolTip(tip)
@@ -63,23 +68,24 @@ class LimbControls(QWidget):
         controls.addWidget(self.manual)
         self.protection = None
         self.protect = QCheckBox('Protect emission (experimental)')
-        self.protect.setToolTip('Use one native map for corona filters. Linear RGB detects red emission. Mono detects only the rim and bright beads.')
+        self.protect.setToolTip('Protect the inner edge across corona filters using a shared native map. Linear RGB can identify red emission. Monochrome data supports the rim and bright beads.')
         controls.addWidget(self.protect)
         self.inspect = QPushButton('Inspect inner limit')
-        self.inspect.setToolTip('Show the detected zones and advisory quality checks after a native calculation.')
+        self.inspect.setToolTip('Inspect the detected zones and filter warnings at native resolution. Calculate a full-resolution preview to update the checks.')
         self.inspect.setEnabled(False)
         controls.addWidget(self.inspect)
         self.protect.toggled.connect(self.inspect.setEnabled)
         self.protect.toggled.connect(self._edited)
         self.use_coverage = QCheckBox('Use CoronaHDR coverage for statistics')
-        self.use_coverage.setToolTip('Require coverage by at least half the accepted frames for statistics. Original RGB remains available.')
+        self.use_coverage.setToolTip('Use pixels covered by at least half the accepted frames for statistics. When available, the moving-limb mask also excludes partly occulted pixels. The original RGB stays intact.')
         controls.addWidget(self.use_coverage)
         self.use_coverage.toggled.connect(self._edited)
         row = QHBoxLayout()
         self.overlays = {}
-        for label in ('Sun', 'Moon', 'Contour', 'Ellipse'):
+        for label, guide in (('Sun', 'yellow solar reference circle'), ('Moon', 'blue lunar reference circle'),
+                             ('Contour', 'white outline of missing pixels'), ('Ellipse', 'cyan ellipse for the selected boundary')):
             button = QCheckBox(label)
-            button.setToolTip(f'Show the {label.lower()} overlay in the viewport. The ellipse shows the selected boundary approximation.')
+            button.setToolTip(f'Show the {guide} when Disk overlay is on. This guide appears only in the preview.')
             button.setChecked(label != 'Moon')
             button.toggled.connect(self.overlays_changed)
             self.overlays[label] = button
@@ -157,6 +163,11 @@ class LimbControls(QWidget):
             text.append('Experimental emission protection · inspect before export')
         if 'sha256' in meta:
             text.append('CoronaHDR · verified' + (' · shared Sun/Moon estimate' if meta['sun'] == meta['moon'] else ''))
+            if meta.get('swept_pixels'):
+                action = 'excluded from statistics' if self.use_coverage.isChecked() else 'coverage check off'
+                text.append(f"{meta['swept_pixels']:,} moving-limb pixels · {action} · original RGB retained")
+                if meta.get('single_pixels'):
+                    text.append(f"{meta['single_pixels']:,} have one contributing frame · inspect at 100%")
             if meta['stacking_margin'] is not None:
                 text.append(f"Stack margin {meta['stacking_margin']:+d} px already applied")
             if meta['filter_margin'] is not None:
@@ -189,12 +200,13 @@ class LimbControls(QWidget):
         from core.ael_inner import zones_preview
 
         dialog = QDialog(self)
+        dialog.in_window_tooltips = InWindowTooltips(dialog)
         dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         dialog.setWindowTitle('Inner limit · native pixels')
         layout = QVBoxLayout(dialog)
         view = QScrollArea()
         picture = QLabel()
-        picture.setToolTip('Black missing or excluded, grey corona, white rim, pink chromosphere, red prominence, cyan bead, brown cleaned corona.')
+        picture.setToolTip('Black marks missing or excluded pixels, gray the corona and white the rim. Pink marks chromosphere, red prominences, cyan beads and brown cleaned corona.')
         pixels = zones_preview(protection.zones)
         h, w = pixels.shape[:2]
         picture.setPixmap(QPixmap.fromImage(QImage(pixels.data, w, h, pixels.strides[0],
@@ -212,7 +224,8 @@ class LimbControls(QWidget):
             lines.append('Calculate at native resolution to check ' + ', '.join(report['pending']))
         notes = QPlainTextEdit('\n'.join(lines))
         notes.setReadOnly(True)
-        notes.setToolTip('Advisory measurements on native layers before opacity and blending. Review warnings before export.')
+        notes.setToolTip('Review native layer checks before export. The measurements apply before opacity and blending, so inspect the final mix separately.')
+        notes.viewport().setToolTip(notes.toolTip())
         layout.addWidget(notes)
         dialog.resize(850, 760)
         dialog.show()

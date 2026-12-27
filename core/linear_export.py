@@ -49,7 +49,8 @@ def split_source_channels(image):
     return mono.astype(np.float32), rgb
 
 
-def export_linear_sources(mono, rgb, original_path, destination, input_state='unknown', preprocessing=None):
+def export_linear_sources(mono, rgb, original_path, destination, input_state='unknown', preprocessing=None, *,
+                          source_crop=None, export_crop=None):
     """Export original working units, no normalization/filter/stretch or inversion.
 
     LINEAR is used only for an explicitly declared linear input. An unknown or
@@ -72,6 +73,10 @@ def export_linear_sources(mono, rgb, original_path, destination, input_state='un
                     filters='none', stretch='none', units='Original loaded pixel units',
                     colour='Source RGB retained without colour calibration or ICC assignment',
                     missing_samples='Stored as zero; VALID identifies missing observations')
+    if source_crop:
+        metadata['source_crop'] = source_crop
+    if export_crop:
+        metadata['export_crop'] = export_crop
     try:
         name = f'{stem}_{label}_L_float32.tif'
         tifffile.imwrite(stage/name, zero_missing(mono,valid).astype(np.float32), photometric='minisblack',
@@ -93,6 +98,8 @@ def export_linear_sources(mono, rgb, original_path, destination, input_state='un
             missing_pixels=int((~valid).sum())), indent=2), encoding='utf-8')
         note = ('The input was declared linear.' if input_state == 'linear' else
                 'The input was not declared linear: INPUT files retain their original transfer function.')
+        if source_crop or export_crop:
+            note += ' Crop origins in sources.json use original pixels for source_crop and working pixels for export_crop.'
         if preprocessing is not None:
             note += '\nThese are prepared working sources with background slopes equalized; see sources.json for the model.'
         (stage/'README.txt').write_text(note + '\nRGB and luminance without filtering, stretching or normalization. '

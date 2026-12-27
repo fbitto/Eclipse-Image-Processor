@@ -32,6 +32,40 @@ def fixture():
 
 
 class EclipseGeometryTests(unittest.TestCase):
+    def test_open_portable_coronahdr_json_resolves_verified_master(self):
+        from core.project_settings import read_settings
+        image, _ = fixture()
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)/'demo_EIP_aesthetic.tiff'
+            sidecar = Path(tmp)/'demo_EIP_settings.json'
+            tifffile.imwrite(path, image)
+            packed = np.packbits(np.isfinite(image)).tobytes()
+            context = dict(coverage_bits=base64.b64encode(zlib.compress(packed)).decode(),
+                           coverage_shape=list(image.shape), sun=[155, 106, 62], moon=[144, 99, 60])
+            record = dict(sha256=hashlib.sha256(path.read_bytes()).hexdigest(), context=context)
+
+            def save(name):
+                sidecar.write_text(json.dumps(dict(format='coronahdr-eip', version=1,
+                                                   filter_data={name: record})))
+
+            save(path.name)
+            source, controls = read_settings(sidecar, allow_companion=True)
+            self.assertIsNone(controls)
+            result = load_source(str(source), None, None)
+            self.assertEqual(result['source_path'], str(path))
+            self.assertEqual(result['circle'], context['sun'])
+            np.testing.assert_array_equal(result['coverage'], np.isfinite(image))
+            save('../' + path.name)
+            with self.assertRaisesRegex(ValueError, 'names must match'):
+                load_source(str(sidecar), None, None)
+            record['sha256'] = '0'*64
+            save(path.name)
+            with self.assertRaisesRegex(ValueError, 'checksum'):
+                load_source(str(sidecar), None, None)
+            path.unlink()
+            with self.assertRaisesRegex(FileNotFoundError, path.name):
+                load_source(str(sidecar), None, None)
+
     def test_rotated_gap_is_independent_of_solar_disk(self):
         image, p = fixture()
         fit, contour = fit_gap(image)
@@ -189,6 +223,32 @@ class EclipseGeometryTests(unittest.TestCase):
             window.background.base = None
         finally:
             close_window(window)
+
+    def test_moving_limb_retains_source_and_changes_only_statistics(self):
+        image, _ = fixture()
+        swept = np.zeros_like(image, bool)
+        swept[105, [80, 207]] = True
+        def encode(a):
+            return base64.b64encode(zlib.compress(np.packbits(a).tobytes())).decode()
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)/'limb_scientific.tiff'
+            tifffile.imwrite(path, image)
+            limb = dict(version=1, swept_bits=encode(swept), swept_pixels=2)
+            context = dict(coverage_shape=list(image.shape), coverage_bits=encode(~np.zeros_like(swept)),
+                           moon=[144, 99, 60], sun=[155, 106, 62], margin=9., limb=limb)
+            record = dict(sha256=hashlib.sha256(path.read_bytes()).hexdigest(), context=context)
+            sidecar = Path(tmp)/'limb_settings.json'
+            sidecar.write_text(json.dumps(dict(filter_data={path.name: record})))
+            data = load_source(str(path), None, lambda _: (130, 102, 55))
+            self.assertEqual(data['model']['metadata']['swept_pixels'], 2)
+            np.testing.assert_array_equal(data['coverage'], ~swept)
+            np.testing.assert_array_equal(data['full'][swept], image[swept])
+            limb['swept_bits'] = 'broken'
+            sidecar.write_text(json.dumps(dict(filter_data={path.name: record})))
+            info, coverage = coronahdr_context(path, image.shape)
+            self.assertIn('warning', info)
+            self.assertIsNone(coverage)
+            self.assertEqual(info['moon'], context['moon'])
 
     def test_verified_sidecar_and_optional_conservative_exclusion(self):
         app = QApplication.instance() or QApplication([])

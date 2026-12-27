@@ -8,7 +8,7 @@ Run `PYTHONPATH=/path/to/Agentic-Eclipse-Library .venv/bin/python scripts/compar
 
 The Expert NRGF selector now offers **Multi-anchor chain (AEL 1.6.1)**. It applies the upstream correction to both the radial profile and the spread. New projects and resets use Multi-anchor. Recipes with no selector retain Legacy.
 
-Each isotropic ACHF card now offers **Edges: Unbiased (AEL 1.6.1)**. For the upstream display, select Compatible normalization, Follow filter normalization and the original sigma presets. Revised and Bounded still apply their own display curves. New projects and resets use Unbiased for both ISO cards. Older version 4 projects without edge settings load Classic even after using Unbiased. These choices enter the per-layer cache, saved project controls and export metadata. They require no new runtime packages.
+Each isotropic ACHF card now offers **Edges: Unbiased (AEL 1.6.1)**. For the upstream display, select Compatible normalization, Follow filter normalization and the original sigma presets. Revised and Bounded still apply their own display curves. New projects and resets use Unbiased for both ISO cards. [Version 5 projects](settings.md) without edge settings load Classic even after using Unbiased. These choices enter the per-layer cache, saved project controls and export metadata. They require no new runtime packages.
 
 The comparison script asserts exact equality for the new ISO modes on four synthetic fixtures and for the new NRGF mode on both large gap fixtures below. The historical measurements below describe the unchanged original options.
 

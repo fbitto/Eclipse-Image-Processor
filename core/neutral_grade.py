@@ -4,6 +4,7 @@ import numpy as np
 
 from .background import fit_background, sample_grid
 from .cancellation import check_cancelled
+from .parallelism import map_in_threads, memory_bounded_workers
 from .presentation import quantize_u16, row_strips
 
 _LUMA = np.array([.2126, .7152, .0722], np.float32)
@@ -71,7 +72,7 @@ def grade_layers(rgb, guide_rgb, grade, background, *, native_shape=None, valid=
     sx, sy = w / nw, h / nh
     if 'rgb_offsets' in grade:
         from .corona_colour import align_channels
-        align_channels(a, grade['rgb_offsets'], sx, sy)
+        align_channels(a, grade['rgb_offsets'], sx, sy, protect_edge=grade.get('rgb_protect_edge', False))
     native_geometry = background['geometry']
     exclusion = background['radius']
     grid = background['grid']
@@ -125,7 +126,8 @@ def grade_layers(rgb, guide_rgb, grade, background, *, native_shape=None, valid=
     sky_layer = np.empty(a.shape, np.uint16)
     corona_layer = np.empty_like(sky_layer)
     alpha = np.empty((h, w), np.uint16)
-    for first, last in row_strips(h):
+    def grade_strip(bounds):
+        first, last = bounds
         check_cancelled()
         sky = sky_rows(first,last)
         corona = a[first:last]-sky
@@ -144,4 +146,8 @@ def grade_layers(rgb, guide_rgb, grade, background, *, native_shape=None, valid=
         sky_layer[first:last] = quantize_u16(.5 + .5*np.where(mask[...,None], sky_delta, 0.))
         corona_layer[first:last] = quantize_u16(.5 + .5*np.where(mask[...,None], corona_delta, 0.))
         alpha[first:last] = mask.astype(np.uint16)*65535
+    # Keep the original 256-row working set across all simultaneous strips.
+    rows = 64
+    workers = min(4, memory_bounded_workers(192 * rows * w))
+    map_in_threads(grade_strip, row_strips(h, rows), workers)
     return [('grade_sky', (sky_layer, alpha)), ('grade_corona', (corona_layer, alpha))]

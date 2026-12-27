@@ -7,6 +7,7 @@ import cv2
 import numpy as np
 
 from .cancellation import check_cancelled
+from .parallelism import map_in_threads, memory_bounded_workers
 
 
 def gaussian_kernel(sigma: float) -> np.ndarray:
@@ -54,8 +55,15 @@ def local_fit(img: np.ndarray, valid: np.ndarray, kernel, order: int = 2, *, ker
     kx = _kernel_powers(kernel, 2 * order); ky = kx if kernel_y is None else _kernel_powers(kernel_y, 2 * order)
     m = np.asarray(valid, bool) & np.isfinite(img)
     mf = m.astype(np.float64); iz = np.where(m, img, 0).astype(np.float64)
-    s00 = cv2.sepFilter2D(mf, cv2.CV_64F, kx[0], ky[0], borderType=cv2.BORDER_CONSTANT)
-    raw = cv2.sepFilter2D(iz, cv2.CV_64F, kx[0], ky[0], borderType=cv2.BORDER_CONSTANT)
+    # Each worker owns one halo and one solve. Small frames stay serial.
+    halo = (256 + len(ky[0])-1) * (512 + len(kx[0])-1)
+    workspace = 56 * 1024**2 + 32 * halo
+    workers = min(4, memory_bounded_workers(workspace), 1 + (32 * m.size) // workspace)
+
+    def convolve(source):
+        return cv2.sepFilter2D(source, cv2.CV_64F, kx[0], ky[0], borderType=cv2.BORDER_CONSTANT)
+
+    s00, raw = map_in_threads(convolve, (mf, iz), workers)
     out = raw / np.maximum(s00, 1e-12)
     if order == 0:
         return out, s00
@@ -64,7 +72,7 @@ def local_fit(img: np.ndarray, valid: np.ndarray, kernel, order: int = 2, *, ker
     # Where the kernel is whole the answer is the plain mean, exactly (see above): the polynomial is solved only where
     # an edge cuts the kernel, tile by tile, so the moments never fill the memory of a whole large canvas.
     powers = {(x+i, y+j) for x, y in exps for i, j in exps}
-    for sel, bounds in _cut_tiles(s00, m, kx, ky):
+    def solve(sel, bounds):
         cache = _moments(mf, s00, powers, kx, ky, sel, bounds)
         signal = _moments(iz, raw, exps, kx, ky, sel, bounds)
         t = [signal[e] for e in exps]
@@ -83,6 +91,14 @@ def local_fit(img: np.ndarray, valid: np.ndarray, kernel, order: int = 2, *, ker
             # mean of the polynomial over the whole kernel: a + c20·E[ux²] + c02·E[uy²] (both 1 in units of the
             # kernel's own spread; the odd and the cross terms average to zero)
             out[sel[0][c0:c1], sel[1][c0:c1]] = x[:, 0] + ((x[:, 3] + x[:, 5]) if order == 2 else 0)
+
+    # Disjoint destination bands share read-only halo pixels. Generate tile
+    # indices inside each worker so queued tasks retain only row offsets.
+    def band(top):
+        for sel, bounds in _cut_tiles(s00, m, kx, ky, top):
+            solve(sel, bounds)
+
+    map_in_threads(band, range(0, m.shape[0], 256), workers)
     return out, s00
 
 
@@ -93,23 +109,22 @@ def _kernel_powers(kernel, top: int):
     return [k * (u / sd) ** p for p in range(top + 1)]
 
 
-def _cut_tiles(support, observed, kx, ky):
+def _cut_tiles(support, observed, kx, ky, top):
     """Select at most 131072 edge samples, retaining the full kernel halo."""
     h, w = observed.shape
     hx, hy = len(kx[0]) // 2, len(ky[0]) // 2
-    for top in range(0, h, 256):
-        check_cancelled()
-        band = support[top:top+256]
-        cut = (band < 1 - 1e-7) & (band > 1e-9) & observed[top:top+256]
-        for left in range(0, w, 512):
-            y, x = np.nonzero(cut[:, left:left+512])
-            if not y.size:
-                continue
-            y += top
-            x += left
-            rows = slice(max(0, y.min()-hy), min(h, y.max()+hy+1))
-            cols = slice(max(0, x.min()-hx), min(w, x.max()+hx+1))
-            yield (y, x), (rows, cols)
+    check_cancelled()
+    band = support[top:top+256]
+    cut = (band < 1 - 1e-7) & (band > 1e-9) & observed[top:top+256]
+    for left in range(0, w, 512):
+        y, x = np.nonzero(cut[:, left:left+512])
+        if not y.size:
+            continue
+        y += top
+        x += left
+        rows = slice(max(0, y.min()-hy), min(h, y.max()+hy+1))
+        cols = slice(max(0, x.min()-hx), min(w, x.max()+hx+1))
+        yield (y, x), (rows, cols)
 
 
 def _moments(source, zeroth, powers, kx, ky, sel, bounds):

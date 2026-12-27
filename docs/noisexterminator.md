@@ -11,12 +11,16 @@ Open **Expert → Preparation → NoiseXTerminator**. Both passes start disabled
 ## Choosing the passes
 
 - **Preprocessing** runs at native resolution on linear RGB after optional background correction, before enhancement. It requires a measured lunar boundary. Layer edits, zoom and export reuse the prepared image. Original RGB and automatic exposure retain their existing references.
-- **Postprocessing** runs on the enhanced RGB composite after base tone mapping and RGB reconstruction, before final colour grading, warmth, dark structures, edge treatment and prominence recovery. Fast previews run at preview resolution. Use full-resolution PSB preview to assess the native result. EIP reuses the most recent matching preview when only later adjustments change. Exports compute the pass at native resolution.
+- **Postprocessing** runs on the enhanced RGB composite after base tone mapping and RGB reconstruction, before final colour grading, dark structures, edge treatment and prominence recovery. Fast previews run at preview resolution. Use full-resolution PSB preview to assess the native result. EIP reuses the most recent matching preview when only later adjustments change. Exports compute the pass at native resolution.
 - **Both** runs the two passes in sequence. Check for loss of fine streamers and colour. For a gentler starting point, try one pass with Intensity 0.00 and Colour 0.10.
 
 Use **Calculate** when Auto Calculate is off. Choose **Inspect removed signal** under either stage to compare that stage's input and output. Grey means unchanged or excluded. Brighter values show what was removed and darker values show what was added. The viewer scales differences using the sampled 99th percentile. It never changes export.
 
-Projects retain both sets of controls. Existing preprocessing-only projects retain their saved values with postprocessing off. A fresh image resets both stages. An active section remains accessible at other control levels.
+## Source crops and saved projects
+
+The [source crop editor](processing.md#source-crop) skips both external passes when calculating a new preview. Apply the crop to assess the enabled passes on the new working area. **View Original** bypasses postprocessing and keeps any preprocessing already applied.
+
+[Version 5 projects](settings.md) retain both sets of controls. If postprocessing settings are absent, that pass defaults to off. The executable path stays on the local computer. Opening a fresh image resets both stages. An active section remains accessible at other control levels.
 
 ## Protection and output
 

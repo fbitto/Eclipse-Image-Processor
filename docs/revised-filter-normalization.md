@@ -2,7 +2,7 @@
 
 The **Filter normalization** selector in Filter Statistics & Normalization, above Radial Enhancement, offers **Compatible** (the default) and **Revised (experimental)**. It is visible in Standard and Expert; Basic hides the control while retaining the selected value. Compatible retains current output and existing recipes. Revised applies the local corrections below to ACHF, Tangential and continuous FNRGF. Other filters, including both NAFE modes and WOW, are unchanged. Reference-compatible FNRGF remains the original path.
 
-This is an EIP extension, not an upstream AEL algorithm update. The original AEL attribution and license remain in place. The selector is saved in v4 settings; missing selectors reset to Compatible. Switching modes invalidates only affected numerical layer caches; opacity still reuses calculated layers. Export receipts identify the local revision and mapping units.
+This is an EIP extension, not an upstream AEL algorithm update. The original AEL attribution and license remain in place. EIP saves the selector in [version 5 projects](settings.md). An omitted selector defaults to Compatible. Switching modes invalidates only affected numerical layer caches; opacity still reuses calculated layers. Export receipts identify the local revision and mapping units.
 
 ## Signed detail without fitted display levels
 

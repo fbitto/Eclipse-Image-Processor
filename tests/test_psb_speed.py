@@ -5,6 +5,7 @@ from pathlib import Path
 import re
 import tempfile
 import unittest
+from unittest.mock import patch
 from xml.sax.saxutils import unescape
 import zlib
 
@@ -13,13 +14,15 @@ from psd_tools import PSDImage
 from psd_tools.compression import compress
 from psd_tools.constants import Compression
 
+from core.cancellation import ProcessingCancelled
 from core.filters import FilterWorker
 from core.layer_export import export_layer_package
 from core.layer_package import build_layer_package
-from core.parallelism import filter_budget
+from core.memory import MemoryBudget
+from core.parallelism import filter_budget, filter_cpu_budget
 from core.presentation import psb_presentation_settings
 from core.prominences import prominence_settings, prominence_layer
-from core.psb_export import (_append_layer, _compress_plane, _zip_prediction_matches, add_layer, encode_layers,
+from core.psb_export import (_append_layer, _compress_plane, _write_merged_rgb, _zip_prediction_matches, add_layer, encode_layers,
                              export_psb_layers, export_psb_package, new_document, verify_psb_package)
 
 
@@ -50,6 +53,12 @@ class PlaneCompressionTests(unittest.TestCase):
                 self.assertEqual(_compress_plane(plane), expected)
                 self.assertTrue(_zip_prediction_matches(expected, plane))
 
+    def test_prediction_with_partial_last_block_is_byte_identical(self):
+        plane = np.random.default_rng(42).integers(65536, size=(213, 203), dtype=np.uint16)
+        expected = _compress_plane(plane)
+        with patch('core.psb_export.VERIFY_INPUT_BYTES', 7 * plane.strides[0]):
+            self.assertEqual(_compress_plane(plane), expected)
+
     def test_short_long_corrupt_or_different_streams_do_not_match(self):
         plane = np.arange(48*31, dtype=np.uint16).reshape(48, 31)*37
         data = _compress_plane(plane)
@@ -61,6 +70,34 @@ class PlaneCompressionTests(unittest.TestCase):
         self.assertFalse(_zip_prediction_matches(data[:10]+b'\x00'*8+data[18:], plane))
         longer = zlib.compress(np.zeros((49, 31), '>u2'))
         self.assertFalse(_zip_prediction_matches(longer, np.zeros((48, 31), np.uint16)))
+
+
+class MergedRGBTests(unittest.TestCase):
+    def test_strided_crop_is_planar_big_endian_with_partial_last_block(self):
+        source = np.random.default_rng(42).integers(65536, size=(9, 23, 3), dtype=np.uint16)
+        crop = source[1:8, 3:21:2]
+        expected = np.ascontiguousarray(crop.transpose(2, 0, 1), dtype='>u2').tobytes()
+        for limit in (1, 3 * crop.shape[1] * 2, 4096):
+            stream = io.BytesIO()
+            with self.subTest(limit=limit), patch('core.psb_export.VERIFY_INPUT_BYTES', limit):
+                _write_merged_rgb(stream, crop)
+                self.assertEqual(stream.getvalue(), expected)
+
+    def test_merged_write_stops_between_row_blocks(self):
+        stream = io.BytesIO()
+        with patch('core.psb_export.VERIFY_INPUT_BYTES', 8), \
+                patch('core.psb_export.check_cancelled', side_effect=[None, ProcessingCancelled]):
+            with self.assertRaises(ProcessingCancelled):
+                _write_merged_rgb(stream, np.zeros((5, 2, 3), np.uint16))
+        self.assertEqual(stream.tell(), 8)
+
+    def test_merged_write_rejects_short_write(self):
+        class ShortWriter:
+            def write(self, data):
+                return len(data) - 1
+
+        with self.assertRaisesRegex(OSError, 'Incomplete write'):
+            _write_merged_rgb(ShortWriter(), np.zeros((1, 1, 3), np.uint16))
 
 
 class ParallelEncodingTests(unittest.TestCase):
@@ -116,6 +153,36 @@ class MemoryRouteTests(unittest.TestCase):
 
     def tearDown(self):
         self.tmp.cleanup()
+
+    def test_psb_worker_limit_and_separate_verify_reservation(self):
+        from core.psb_export import _workspace
+        package = build_layer_package(FilterWorker(), self.source, self.params, self.display,
+                                      'eclipse.tif', rgb=self.rgb)
+        memory = MemoryBudget(limit=100 * self.source.size)
+        with filter_budget(10):
+            with _workspace(memory, package, False):
+                self.assertGreaterEqual(filter_cpu_budget(), 1)
+                self.assertLess(filter_cpu_budget(), 10)
+                self.assertLessEqual(memory.reserved, memory.limit)
+            self.assertEqual(memory.reserved, 0)
+            self.assertEqual(filter_cpu_budget(), 10)
+            with _workspace(memory, package, False, written=32 * self.source.size):
+                self.assertEqual(filter_cpu_budget(), 1)
+        self.assertEqual(memory.reserved, 0)
+
+    def test_verification_denied_removes_temporary_and_releases_budget(self):
+        package = build_layer_package(FilterWorker(), self.source, self.params, self.display,
+                                      'eclipse.tif', rgb=self.rgb)
+        memory = MemoryBudget(limit=200 * self.source.size)
+        from core.psb_export import _write_document
+        def write_then_lose_headroom(*args):
+            _write_document(*args)
+            memory.limit = 1
+        with patch('core.psb_export._write_document', side_effect=write_then_lose_headroom):
+            with self.assertRaisesRegex(MemoryError, 'PSB verification'):
+                export_psb_layers(package, self.root/'blocked.psb', memory=memory)
+        self.assertEqual(memory.reserved, 0)
+        self.assertEqual(list(self.root.iterdir()), [])
 
     def _both(self, name, prominences=None, color_correction=False):
         folder = self.root/f'{name}_layers'
@@ -184,6 +251,23 @@ class MemoryRouteTests(unittest.TestCase):
             doc._record.write(stream)
         with self.assertRaisesRegex(ValueError, 'PSB pixel mismatch'):
             verify_psb_package(damaged, package)
+
+    def test_raw_composite_matches_reference_and_rejects_damaged_tail(self):
+        _, _, new, package, _ = self._both('merged')
+        image = PSDImage.open(new)._record.image_data
+        self.assertEqual(image.compression, Compression.RAW)
+        self.assertEqual(image.data, np.ascontiguousarray(package.combined.transpose(2, 0, 1),
+                                                         dtype='>u2').tobytes())
+        data = new.read_bytes()
+        damaged = self.root/'damaged.psb'
+        for tail in (data[:-1], data + b'x'):
+            damaged.write_bytes(tail)
+            with self.assertRaisesRegex(ValueError, 'merged RGB length'):
+                verify_psb_package(damaged, package)
+        damaged.write_bytes(data[:-1] + bytes([data[-1] ^ 1]))
+        with patch('core.psb_export.VERIFY_INPUT_BYTES', 1024):
+            with self.assertRaisesRegex(ValueError, 'merged channel mismatch: 2'):
+                verify_psb_package(damaged, package)
 
 
 if __name__ == '__main__':

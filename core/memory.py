@@ -1,12 +1,16 @@
 """Admission control for image jobs. Estimates are bytes, not a hard RSS cap."""
 from collections import Counter
 from contextlib import contextmanager
-from threading import RLock
+from threading import Condition, RLock
+import time
 from weakref import WeakSet, WeakValueDictionary
 
 import numpy as np
+import psutil
 
 from .parallelism import physical_memory_bytes
+from .diagnostics import log, size
+from .cancellation import check_cancelled
 
 
 class MemoryBudget:
@@ -18,14 +22,16 @@ class MemoryBudget:
     """
 
     def __init__(self, limit=None):
-        installed = physical_memory_bytes()
-        self.limit = int(limit if limit is not None else
-                         (installed // 2 if installed else 2 * 1024**3))
+        self.installed = physical_memory_bytes() if limit is None else None
+        self.limit = int(limit if limit is not None else 2 * 1024**3)
+        if self.installed:
+            self.limit = self.installed * 4 // 5
         self.lock = RLock()
         self.arrays = WeakValueDictionary()
         self.caches = WeakSet()
         self.pins = Counter()
         self.reserved = 0
+        self.changed = Condition(self.lock)
 
     def track(self, *arrays):
         with self.lock:
@@ -54,30 +60,131 @@ class MemoryBudget:
                 if not self.pins[key]:
                     del self.pins[key]
 
+    def _current_limit(self):
+        if not self.installed:
+            return self.limit
+        try:
+            available = psutil.virtual_memory().available
+        except (OSError, RuntimeError, NotImplementedError):
+            return self.installed // 2
+        # Tracked buffers already occupy RAM. Outstanding reservations may
+        # still allocate their full workspace, so charge them against headroom.
+        tracked = self.used - self.reserved
+        return min(self.limit, tracked + available * 9 // 10)
+
+    def _available(self, label, minimum):
+        """Check admission with the budget lock held, evicting inactive entries first."""
+        limit = self._current_limit()
+        for cache in list(self.caches):
+            if self.used + minimum <= limit:
+                break
+            before = self.used
+            cache.evict_inactive(minimum + self.limit - limit)
+            freed = before - self.used
+            if freed > 0:
+                log('MEMORY', f'{label} | Released {size(freed)} from inactive cache')
+            limit = self._current_limit()
+        available = limit - self.used
+        if minimum > available:
+            log('WARNING', f'{label} | Requested {size(minimum)}, available {size(max(0, available))} '
+                f'under effective budget {size(limit)} | Tracked {size(self.used-self.reserved)} | '
+                f'Reserved {size(self.reserved)}')
+            raise MemoryError(
+                f'{label} needs an estimated {minimum / 2**20:.1f} MiB, '
+                f'{max(0, available) / 2**20:.1f} MiB available under the '
+                f'{limit / 2**20:.1f} MiB image budget. '
+                'Use a smaller image, disable layers or wait for other jobs.')
+        return available
+
+    def _wait_for_room(self, label, amount, owned=0):
+        """Under lock, allow a competing job to release memory. Bound circular waits."""
+        deadline = time.monotonic() + 2
+        announced = False
+        while self.reserved > owned and self._current_limit() - self.used < amount:
+            check_cancelled()
+            if time.monotonic() >= deadline:
+                break
+            if not announced:
+                log('SCHEDULER', f'{label} waiting for another reservation | Needs {size(amount)}')
+                announced = True
+            self.changed.wait(.1)
+        check_cancelled()
+        return self._available(label, amount)
+
+    @contextmanager
+    def reserve_layers(self, label, fixed, minimum):
+        """Preflight the largest serial workspace. Claim scratch only on dispatch."""
+        batch = LayerReservation(self, fixed)
+        with self.lock:
+            self._wait_for_room(label, fixed + minimum)
+            self.reserved += fixed
+        try:
+            log('MEMORY', f'{label} | Shared preparation and outputs {size(fixed)}')
+            yield batch
+        finally:
+            # The executor has joined, including failed submissions and cancellation.
+            with self.lock:
+                self.reserved -= batch.fixed + batch.scratch
+                self.changed.notify_all()
+
     @contextmanager
     def reserve(self, label, scratch, *, workers=1, fixed=0):
         """Reserve a batch before submission, reducing concurrency if necessary."""
         with self.lock:
             minimum = fixed + scratch
-            for cache in list(self.caches):
-                if self.used + minimum <= self.limit:
-                    break
-                cache.evict_inactive(minimum)
-            available = self.limit - self.used
-            if minimum > available:
-                raise MemoryError(
-                    f'{label} needs an estimated {minimum / 2**20:.1f} MiB, '
-                    f'{max(0, available) / 2**20:.1f} MiB available under the '
-                    f'{self.limit / 2**20:.1f} MiB image budget. '
-                    'Use a smaller image, disable layers or wait for other jobs.')
+            available = self._available(label, minimum)
             count = min(workers, (available - fixed) // max(1, scratch))
             amount = fixed + count * scratch
             self.reserved += amount
+            if count < workers:
+                log('WARNING', f'{label} | Memory limited workers from {workers} to {count}')
+            log('MEMORY', f'{label} | Estimated reservation {size(amount)} | '
+                f'Remaining {size(available-amount)}')
         try:
             yield count
         finally:
             with self.lock:
                 self.reserved -= amount
+                self.changed.notify_all()
+
+
+class LayerReservation:
+    """One batch's share of the process budget, guarded by the budget lock."""
+
+    def __init__(self, budget, fixed):
+        self.budget = budget
+        self.fixed = fixed
+        self.scratch = 0
+
+    def track(self, *arrays):
+        """Convert reserved preparation/output bytes to tracked storage once."""
+        with self.budget.lock:
+            before = self.budget.used
+            self.budget.track(*arrays)
+            transferred = min(self.fixed, max(0, self.budget.used - before))
+            self.fixed -= transferred
+            self.budget.reserved -= transferred
+
+    def claim(self, choose, minimum=0, label='Filter'):
+        """Choose and charge a group atomically. Only wait with no active layers."""
+        with self.budget.lock:
+            if minimum:
+                available = self.budget._wait_for_room(label, minimum, self.fixed)
+            else:
+                available = max(0, self.budget._current_limit() - self.budget.used)
+            selected = choose(available)
+            amount = sum(item.scratch for item in selected)
+            if amount > available:
+                raise MemoryError('Layer selection exceeded available scratch')
+            self.scratch += amount
+            self.budget.reserved += amount
+            return selected, available - amount
+
+    def release(self, amount):
+        with self.budget.lock:
+            self.scratch -= amount
+            self.budget.reserved -= amount
+            self.budget.changed.notify_all()
 
 
 IMAGE_MEMORY = MemoryBudget()

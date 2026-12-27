@@ -28,6 +28,13 @@ LIGHTROOM_QSS = '''
         color: #ffffff;
     }
     
+    QPlainTextEdit#diagnosticLog {
+        background-color: #202124;
+        font-size: 13px;
+        padding: 6px;
+        border: 1px solid #494b50;
+    }
+
     QSlider::groove:horizontal {
         background: #444444;
         height: 4px;
@@ -92,6 +99,11 @@ LIGHTROOM_QSS = '''
         border: none;
     }
     
+    QSpinBox[cropCoordinate="true"]::up-button,
+    QSpinBox[cropCoordinate="true"]::down-button {
+        width: 0px;
+    }
+
     QComboBox {
         font-size: 11px;
         background-color: #444444;
@@ -128,6 +140,11 @@ LIGHTROOM_QSS = '''
     QCheckBox::indicator:checked {
         background-color: #666666;
         border: 1px solid #777777;
+    }
+
+    SourceDialog QCheckBox::indicator:checked {
+        background-color: #e5a00d;
+        border: 1px solid #f5b025;
     }
     
     QGroupBox {
