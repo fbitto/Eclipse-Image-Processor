@@ -1,18 +1,18 @@
 # Eclipse Image Processor
 
-**Francisco Bitto** · [Documentation](docs/README.md) · [MIT license](LICENSE)
+**Francisco Bitto** · **0.7.4 preview** · [Documentation](docs/README.md) · [MIT license](LICENSE)
 
-Eclipse Image Processor (EIP) brings out detail in photographs of the solar corona. Combine independent filter layers, inspect the result at full resolution, and export a 16-bit TIFF or an editable Photoshop document.
+Eclipse Image Processor (EIP) brings out faint streamers and fine structure in photographs of the solar corona. Start with a stacked image, blend independent filter layers and export a 16-bit TIFF or an editable Photoshop document.
 
-[Run the app](#run-from-a-terminal) · [Process an image](#process-an-image) · [Crop](#choose-what-to-crop) · [Export](#settings-and-export) · [Troubleshooting](#troubleshooting)
+[Run EIP](#run-from-a-terminal) · [First image](#process-an-image) · [Cropping](#choose-what-to-crop) · [Export](#settings-and-export) · [Troubleshooting](#troubleshooting) · [Papers](#scientific-papers) · [Credits](#software-credits)
 
-This guide covers the current source tree. The [v0.7.3 release notes](docs/release-notes-0.7.3.md) describe the last tagged build. Newer features include reversible source crops, a separate export crop, lower-memory PSB writing, session diagnostics and expanded tooltips.
+| View Original | Six Basic layers and a neutral color grade |
+| :---: | :---: |
+| [![Prepared eclipse image with a bright halo around the Moon](docs/images/0.7.4/original.png)](docs/images/0.7.4/original.png) | [![Same frame showing fine rays, long diagonal streamers and a pink prominence on the left limb](docs/images/0.7.4/processed.png)](docs/images/0.7.4/processed.png) |
 
-| View Original | Six filters and color grade |
-| --- | --- |
-| <img src="docs/images/before.png" alt="The working input with a bright halo around the lunar disk" width="400" height="400"> | <img src="docs/images/after.png" alt="The same view with radial streamers and fine detail visible against a blue sky" width="400" height="400"> |
+*Two Fit previews of the same 4,000 × 2,800 pixel area of a CoronaHDR FITS master at +0.70 EV. Follow the long streamer toward the upper left. Open either image for a larger view.*
 
-*The same crop at 0 EV, before and after applying the six Basic filters and the color grade.*
+This guide previews changes since [v0.7.3](docs/release-notes-0.7.3.md). You can now revise the working crop, trim an export separately and inspect filter timings and memory use in the session log. EIP schedules filters according to available memory and streams the merged PSB image to reduce temporary allocations.
 
 ## Run from a terminal
 
@@ -32,25 +32,46 @@ If you already have the source, run just the last command from the project folde
 
 Start with a linear master to preserve faint detail and highlights. If you have bracketed exposures, combine them first with [CoronaHDR](https://github.com/fbitto/CoronaHDR) or [Agentic Eclipse Library](https://github.com/PeterWar/Agentic-Eclipse-Library). Keep the matching CoronaHDR `_settings.json` beside the image. You can [open the companion JSON directly](docs/settings.md#opening-a-coronahdr-master) when it identifies a single matching master.
 
-1. Choose **Open Image / Settings** or drag in a single-page TIFF, FITS, XISF, PNG, JPEG or BMP. In **Prepare Image**, draw a [source crop](docs/processing.md#source-crop) or choose **Use Full Image**. Set **Input type** to **Linear** or **Non-linear (stretched)** to match the source.
+1. Choose **Open Image / Settings** or drag in a single-page TIFF, FITS, XISF, PNG, JPEG or BMP. In **Prepare Image**, select a working area or choose **Use Full Image**. Set **Input type** to **Linear** or **Non-linear (stretched)** to match the source.
 2. Enable **Disk overlay**. Check the yellow solar center and radius, then check the lunar boundary separately. A small centering error can produce a ring. [Geometry guide](docs/processing.md#solar-coordinates-and-the-lunar-boundary)
-3. **Basic** starts with [six active layers](docs/processing.md#basic-starting-preset) on the first direct image load. Toggle **Active** to compare filters and adjust **Opacity** to blend them. **Standard** exposes all filters and **Expert** adds detailed settings. Save your settings before switching back to Basic because it disables some filters.
-4. Use **Fit** for quick edits. At **100%**, wait for native processing to finish and inspect the limb, streamers and sky. **View Original** shows the prepared working image with filters and grading bypassed. Background correction and the selected presentation can still affect the comparison.
+3. In **Basic**, switch one layer off with **Active** and turn it back on. Adjust **Opacity** to see how much it contributes. Each filter starts from the same prepared image.
+4. Use **Fit** for quick edits. At **100%**, wait for native processing to finish and inspect the limb, streamers and sky. **View Original** bypasses the filters and grade. Source preparation and the selected presentation can still affect the comparison.
 
-Hover over a control for help with its effects and units. Double-click a parameter slider to reset it, or type a value and press Enter. See the [processing guide](docs/processing.md) for preview modes and filter settings.
+![Basic mode with a solar center marker, lunar boundary and the six active filter cards beside the corona](docs/images/0.7.4/geometry.png)
 
-![Basic mode with six active layers](docs/images/basic-overview.png)
+*The [Basic starter](docs/processing.md#basic-starting-preset) uses NRGF and NAFE at 40% opacity each. ACHF ISO 04, ACHF Angular, guided WOW and Tangential Detail each contribute at 10% opacity.*
+
+**Standard** exposes all filters. **Expert** adds numerical settings. Save your project before switching back to Basic because it disables some filters. Hover for help with units, double-click a parameter slider to reset it, or type a value and press Enter.
+
+<details>
+<summary>Inside Expert mode · Reading the NAFE controls</summary>
+
+![NAFE panel showing the AEL original method, 40% opacity, automatic noise sigma and a 129 × 129 native-pixel window](docs/images/0.7.4/nafe.png)
+
+**Opacity** blends the finished layer. **Window** sets the neighborhood used to calculate it. With **Automatic noise sigma**, EIP estimates noise from the outer part of the image. Compare faint rays and sky grain at 100% before increasing opacity. [NAFE controls and units](docs/nafe-ael.md)
+
+</details>
 
 ## Choose what to crop
 
-| Goal | Action |
-| --- | --- |
-| Reduce memory use throughout processing | Choose a **source crop** in **Prepare Image**. EIP works on the selected pixels and keeps the decoded original available for later edits. |
-| Revise the working area | Open **Edit Source Crop**. The previous filtered view stays visible while you drag. Pause for a new preview or choose **Restore Full Image**. |
-| Export a detail with the same full-frame rendering | Enable **Crop for export** and choose **Process the full working image, then crop** at export time. This also works for a detail away from the Sun. |
-| Reduce filter memory for one export | Choose **Crop first, then calculate filters**. Include both disk centers and enough sky. Contrast, color and edge detail can change. |
+| Prepare Image | Edit Source Crop |
+| :---: | :---: |
+| [![Grayscale source preview with a yellow 4,000 × 2,800 selection on the original 5,810 × 4,587 master](docs/images/0.7.4/prepare.png)](docs/images/0.7.4/prepare.png) | [![Revised filtered view with a yellow working rectangle around the dashed blue export frame](docs/images/0.7.4/revision.png)](docs/images/0.7.4/revision.png) |
 
-You can use both crops together. The source rectangle uses the original image as its reference. The export rectangle uses the working image. If a source edit pauses the export crop, EIP exports the whole working image until you restore or replace the selection. [Source crop controls](docs/processing.md#source-crop) · [Export crop options](docs/psb-export.md#crop-for-export)
+**Source crop** defines the working image. Here, selecting 4,000 × 2,800 pixels from the 5,810 × 4,587 original reduces the pixel count by 58%. EIP keeps the decoded original in RAM, so total memory savings vary. **Preview brightness** helps you find the faint outer corona without changing the saved image.
+
+**Edit Source Crop** keeps the filtered result in place while you drag. Pause for a new approximate preview. The yellow frame marks the proposed working area and the dashed blue frame marks the export crop. Choose **Restore Full Image** to start again from the entire original. [Source crop controls](docs/processing.md#source-crop)
+
+**Crop for export** trims just the files you produce. If you move the working area so it no longer contains the export frame, EIP pauses the export crop and uses the whole working image. [Restore a paused crop](docs/settings.md#crop-and-sky-sample-coordinates)
+
+![Export dialog for a 3,200 × 2,000 crop comparing full-image and crop-first assembly memory estimates](docs/images/0.7.4/choice.png)
+
+For the same 3,200 × 2,000 output, the dialog offers two ways to process the 4,000 × 2,800 working image.
+
+- **Process the full working image, then crop** preserves the full-frame rendering. Use it for matching details or a crop away from the Sun.
+- **Crop first, then calculate filters** reduces the filter workspace. Include both disk centers and enough sky. Contrast, radial detail and edges can change.
+
+The two memory figures estimate assembly alone. Filters, PSB encoding and verification have separate requirements. [Export crop options](docs/psb-export.md#crop-for-export)
 
 ## Presentation
 
@@ -79,13 +100,50 @@ For Photoshop, enable **Also export editable Photoshop layers** and select a for
 | **Photoshop · PSB (16-bit layers)** | Open `_PS_layers.psb` directly in Photoshop. |
 | **TIFF layers + Photoshop script** | Run `Load_layers_Photoshop.jsx` from the exported layer folder in Photoshop. |
 
+![Illustrated 16-bit Photoshop layer stack with enhancement layers highlighted and the exported composite beside it](docs/images/Photoshop_Layers.png)
+
+*Photoshop example from a separate 2,750 × 2,084 export. Read from the bottom up. The six highlighted layers add detail above the display base. Color, edge treatment and prominences sit above them.*
+
 When prominences are enabled, EIP also exports a separate image and mask. Photoshop can produce slight differences when it blends the layers again. [PSB export details](docs/psb-export.md)
 
 ## Troubleshooting
 
+![Color-coded session log showing scheduler updates, memory samples, completed filter timings and preview status](docs/images/0.7.4/log.png)
+
+*In this preview, NAFE took about 31 seconds, WOW 13 seconds and NRGF 8 seconds. Their work overlapped. Read the wall time to see how long the job took.*
+
 - **Unexpected rings or fine detail** — Compare with the original at 100%, toggle one layer at a time and recheck the disk geometry. [How to check a feature](docs/processing.md#challenge-a-suspicious-feature)
 - **Slow or failed export** — Open **Log** to see which filters are waiting, memory shortfalls, disk space and errors. Long jobs report resource usage every 15 seconds. [Read the memory figures](docs/processing.md#diagnosing-a-slow-or-failed-job) before deciding whether to crop.
 - **Reporting a problem** — Use **Save Log…** before closing EIP. Review the log for local file paths, then include relevant lines and steps to reproduce in a [GitHub issue](https://github.com/fbitto/Eclipse-Image-Processor/issues).
+
+## Algorithm credits, scientific references and acknowledgments
+
+### Scientific papers
+
+These papers describe the methods behind the controls. The [full bibliography](docs/credits.md#scientific-methods) explains how EIP and the Agentic Eclipse Library (AEL) adapt them. Enhancement changes local contrast and can amplify noise. Keep the linear master for brightness measurements.
+
+| Method | What to look for | Original paper |
+| --- | --- | --- |
+| NRGF | Structure across a steep radial falloff in brightness | [Morgan, Habbal & Woo (2006)](https://doi.org/10.1007/s11207-006-0113-6) |
+| FNRGF | Broad changes around the Sun modeled with Fourier terms | [Druckmüllerová, Morgan & Habbal (2011)](https://doi.org/10.1088/0004-637X/737/2/88) |
+| RHEF and Upsilon | Contrast from pixel ranks within annuli and redistribution of tones | [Gilly & Cranmer (2025)](https://doi.org/10.1007/s11207-025-02578-x) |
+| NAFE | Local detail with a noise-dependent response | [Druckmüller (2013)](https://doi.org/10.1088/0067-0049/207/2/25) |
+| MGN | Fine rays and large-scale structure at several Gaussian scales | [Morgan & Druckmüller (2014)](https://doi.org/10.1007/s11207-014-0523-9) |
+| WOW | Wavelet detail balanced across positions and scales | [Auchère et al. (2023)](https://doi.org/10.1051/0004-6361/202245345) |
+| Adaptive ACHF | Local high-pass detail with a variable kernel | [Druckmüller, Rušin & Minarovjech (2006), §4.2](https://cygnus.ta3.sk/caosp/Eedition/FullTexts/vol36no3/pp131-148.pdf) |
+| Larson–Sekanina | Differences between nearby angles around the solar center | [Larson & Sekanina (1984)](https://articles.adsabs.harvard.edu/pdf/1984AJ.....89..571L) |
+
+### Software credits
+
+**Pere Guerra Serra’s [Agentic Eclipse Library](https://github.com/PeterWar/Agentic-Eclipse-Library)** supplies MIT-licensed code copied and adapted for NRGF, continuous RHEF, NAFE, guided WOW, ACHF ISO 01, ISO 04 and Angular, the presentation curve and the 16-bit PSB writer. Credit Guerra Serra for the ISO and Angular variants. The 2006 paper describes the variable-kernel approach behind adaptive ACHF. [Component versions and local changes](ATTRIBUTIONS.md#agentic-eclipse-library-ael) · [AEL license](docs/third-party/AEL-MIT.txt)
+
+- The **SunPy community** provided numerical references for MGN, FNRGF, RHEF and Upsilon through [sunkit-image](https://github.com/sunpy/sunkit-image). The [watroo](https://github.com/frederic-auchere/wavelets) library by **Frédéric Auchère and contributors** supplies the standard and bilateral WOW backend.
+- **Samuli Vuorinen’s [eclipsetools](https://github.com/naavis/eclipsetools)** supplied the percentile-based RGB gain calculation adapted for the export API. The GUI’s neutral grade samples the sky and inner corona separately. [MIT notice](docs/third-party/eclipsetools-MIT.txt)
+- **Laurent Voillot’s [Eclipse_HDR](https://github.com/LaurentVoillot/Eclipse_HDR)** informed Tangential Detail. EIP’s DSE draws on PixInsight’s DarkStructureEnhance by **Carlos Sonnenstein and Oriol Lehmkuhl**. [Additional credits and comparisons](docs/credits.md#other-processing-and-presentation-credits)
+
+### Citing a processed image
+
+Credit the photographer and the tools used to build the master. Cite **Francisco Bitto, [Eclipse Image Processor](https://github.com/fbitto/Eclipse-Image-Processor)** with the version or commit you ran, the relevant papers and any upstream implementations you used. Record the active variants and keep the settings JSON with the original. [Citation guide](docs/credits.md#how-to-cite-a-workflow) · [Third-party notices](ATTRIBUTIONS.md)
 
 ## Development
 
@@ -96,9 +154,3 @@ python -m unittest discover -s tests -v
 ```
 
 [Architecture](docs/architecture.md) · [Technical documentation](docs/README.md) · [Build instructions](docs/setup.md#build-a-standalone-application)
-
-## Algorithm credits, scientific references and acknowledgments
-
-EIP includes MIT-licensed code adapted from Pere Guerra Serra’s **Agentic Eclipse Library**. When publishing results, cite Francisco Bitto, *Eclipse Image Processor*, the version or commit used, the [repository](https://github.com/fbitto/Eclipse-Image-Processor) and the methods you applied.
-
-[Scientific references and software credits](docs/credits.md) · [Third-party attributions and licenses](ATTRIBUTIONS.md)

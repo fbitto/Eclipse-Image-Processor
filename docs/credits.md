@@ -2,33 +2,98 @@
 
 [Back to Eclipse Image Processor](../README.md)
 
-Eclipse Image Processor is developed by Francisco Bitto. Its enhancement tools build on the scientific work and software projects credited below. Credit for an algorithm belongs to its original authors; the application adds its own interface, parameter handling, masking, blending and export workflow. Please cite the relevant methods as well as this application when publishing processed images. Copied/adapted third-party code retains its original authorship; see [third-party attributions](../ATTRIBUTIONS.md).
+[Citing a workflow](#how-to-cite-a-workflow) · [Software sources](#software-and-implementation-sources) · [Papers by method](#scientific-methods) · [Other credits](#other-processing-and-presentation-credits)
 
-**AEL credit** goes to Pere Guerra Serra (2026), *Agentic Eclipse Library*. The application includes copied and adapted MIT-licensed code from versions 1.3.3 through 1.6.1. See [component origins and local changes](../ATTRIBUTIONS.md).
+## How to cite a workflow
+
+**Francisco Bitto** develops Eclipse Image Processor. EIP provides the desktop interface, geometry and crop handling, filter composition, project settings and export workflow. The scientific methods and software implementations have their own authors.
+
+1. Credit the photographer or observing team, the data source and the calibration and stacking software. Record the eclipse date and location when known.
+2. Cite Bitto, Francisco. *[Eclipse Image Processor](https://github.com/fbitto/Eclipse-Image-Processor)*. Include the version you ran, or the commit ID for an unreleased checkout.
+3. Name the active variants and cite the papers below that apply to them. Include the implementation source when using adapted code. For AEL, use [Pere Guerra Serra’s software citation](../ATTRIBUTIONS.md#citation) and the component versions listed in the [attribution record](../ATTRIBUTIONS.md#agentic-eclipse-library-ael).
+4. Retain the original master and the [settings JSON](settings.md). Record the working area, export mode and any edits made after export. Check the JSON for local paths before sharing it.
+
+For example, the README’s [Basic comparison](../README.md#process-an-image) uses a CoronaHDR FITS master, a 4,000 × 2,800 working area and a PSB preview at +0.70 EV. The grade uses corona temperature +12, sky temperature −42 and sky level 95%. The six layers include AEL’s multi-anchor NRGF, original NAFE, guided WOW, ISO 04 and Angular ACHF, plus EIP’s source-relative Tangential Detail. The adaptive ACHF variant was off.
 
 ## Software and implementation sources
+
+### Agentic Eclipse Library
+
+**Pere Guerra Serra (2026), [Agentic Eclipse Library](https://github.com/PeterWar/Agentic-Eclipse-Library)**, also credited as Peter War or PeterWar. EIP bundles code copied and adapted from several AEL releases under the [MIT license](third-party/AEL-MIT.txt). Copyright © 2026 Pere Guerra Serra. The upstream Python package is only needed for the optional [historical PSB probe](psb-writer-probe.md).
+
+| EIP component | AEL source and scope | EIP integration |
+| --- | --- | --- |
+| [ACHF ISO 01, ISO 04 and Angular](achf-ael.md) | 1.3.3 filter and polar routines, classic checks against 1.4.1, 1.6.1 chained radial fit and unbiased edges | Tiled angular evaluation, per-variant settings and optional bounded contrast |
+| [NRGF](../core/nrgf.py) | 1.4.1 shared-angle statistics and 1.6.1 multi-anchor correction | Independent Multiply layer and selectable partial-ring handling |
+| [Continuous RHEF](rhef-continuous.md) | 1.4.1 global quantile interpolation and inversion | Adjustable ring width and support, plus an independent float64 numerical path |
+| [NAFE](nafe-ael.md) | 1.4.2 fuzzy equalization and residual-noise estimate | Memory-aware level scheduling, cancellation and an optional limb-aware response |
+| [Guided WOW](wow-noise-reduction.md) | Edge-aware starlet implementation verified through 1.4.1 | Optional per-band noise suppression and layer controls |
+| [Inner limit](../core/ael_inner.py) | 1.6.1 zone classification and gates L and D | Separate solar coordinates and lunar boundary |
+| [PSB presentation and writer](psb-export.md) | 1.3.3 Asinh tone curve and low-level RGB16 document and layer routines | Automatic scale, parallel plane encoding, streamed merged image and staged verification |
+
+See the [component history and source revisions](../ATTRIBUTIONS.md), [earlier AEL 1.3.2 research](ael-filter-review.md) and [1.6.1 comparison](ael-parity-1.6.1.md).
+
+### Other software and research references
 
 | Project / authors | Contribution to this application |
 | --- | --- |
 | [sunkit-image](https://github.com/sunpy/sunkit-image), the SunPy community and contributors | Numerical implementation reference for MGN, FNRGF, RHEF and Upsilon, including the 0.7.0 numerical reference for MGN. The array implementations here follow the documented conventions with application-specific masks, mappings and layer encoding. SunPy and sunkit-image are reference projects, not application runtime dependencies. See their [documentation](https://docs.sunpy.org/projects/sunkit-image/en/stable/) and [license](https://github.com/sunpy/sunkit-image/blob/main/LICENSE). |
 | [watroo / wavelets](https://github.com/frederic-auchere/wavelets), Frédéric Auchère and contributors | Direct runtime backend for standard and bilateral WOW, B3-spline à trous decomposition and wavelet noise tools; pinned to `watroo==0.0.4`. The explicit-mask path is an application-specific normalized-starlet variant, not an identical implementation. See the upstream [MIT license](https://github.com/frederic-auchere/wavelets/blob/master/LICENSE.rst). |
 | [tse-tools / eclipsetools](https://github.com/naavis/eclipsetools), Samuli Vuorinen (`naavis`) | The export API’s [gain-only RGB helper](../core/colour.py) derives its P1/P99 span estimates from `color_calibrate` at [revision `14ae3f7`](https://github.com/naavis/eclipsetools/blob/14ae3f7d823d0ac66688a32bf27d0c4b9b8a0391/src/eclipsetools/commands/utils.py), adding explicit nonfinite-data handling and application integration. The helper omits upstream background subtraction and pedestal shifts. The GUI’s **Neutral color grade** uses a separate sky and inner-corona sampling method. Copyright © 2025 Samuli Vuorinen; the [MIT notice is retained locally](third-party/eclipsetools-MIT.txt). The upstream package is not required at runtime. |
-| [Agentic Eclipse Library (AEL)](https://github.com/PeterWar/Agentic-Eclipse-Library), **Pere Guerra Serra** (`PeterWar` / Peter War) | **Source code copied and adapted from AEL 1.3.3** for ACHF **ISO 01, ISO 04 and Angular** in `core/ael_achf.py`: radial log-profile fitting, Gaussian/support routines, angular/polar processing and MAD/tanh layer encoding. NAFE (`core/ael_nafe.py`) copies and adapts the AEL 1.4.2 operator and residual-noise estimator. AEL 1.6.1 supplies the multi-anchor NRGF correction in `core/nrgf.py` and the chained radial fit and quadratic edge means in `core/ael_achf.py` and `core/ael_edges.py`. Guided edge-aware WOW in `core/ael_wow.py` was verified against AEL 1.4.1. Global continuous RHEF (`core/radial_continuous.py`) adapts AEL 1.4.1 reference arithmetic. Its numerical API retains the independent float64 path. The presentation tone curve (`core/presentation.py`) follows 1.3.3. The production PSB writer in `core/psb_export.py` copies and adapts AEL’s low-level 16-bit document/layer routines. The research probe directly imports the installed AEL writer. Copyright © 2026 Pere Guerra Serra, MIT; [full attribution](../ATTRIBUTIONS.md) and [retained license](third-party/AEL-MIT.txt). Earlier research on continuous RHEF used AEL 1.3.2 as a reference; see [historical comparison](ael-filter-review.md). The adapted ACHF and PSB code is bundled; the upstream package is not required for the application, but is required by the opt-in PSB probe. |
 | [EclipseForgeHDR](https://github.com/naugustin77/EclipseForgeHDR), `naugustin77` and contributors | Source-available research reference, reviewed at [revision `8d68626`](https://github.com/naugustin77/EclipseForgeHDR/tree/8d68626077bff056c8b8773a210b0226325b8699). Comparative reference for support-aware radial models and native-layer preview architecture. The new continuous FNRGF and verification workflow are independently implemented; no upstream source is bundled. See the [research notes](external-filter-ideas-20261019.md) and [implementation checks](filter-controls-20261019.md). |
 | [Eclipse_HDR](https://github.com/LaurentVoillot/Eclipse_HDR), Laurent Voillot | Reviewed at [revision `1d5b9b1`](https://github.com/LaurentVoillot/Eclipse_HDR/tree/1d5b9b10ce0320ad7a331fab65763d50fd3827c0). Comparative reference for radial-model continuity, tangential angular detail, processing masks and optional RHEF noise confidence. The application implements these ideas independently and does not bundle the upstream GPL scripts; see the [research notes](external-filter-ideas-20261019.md). |
 
 ## Scientific methods
 
-| Method | Original scientific reference and relationship to this application |
-| --- | --- |
-| FNRGF | **Hana Druckmüllerová, Huw Morgan and Shadia Rifai Habbal (2011)**, *Enhancing Coronal Structures with the Fourier Normalizing-radial-graded Filter*, The Astrophysical Journal **737**, 88. [DOI: 10.1088/0004-637X/737/2/88](https://doi.org/10.1088/0004-637X/737/2/88). Fourier radial normalization; numerical conventions also informed by [sunkit-image FNRGF](https://docs.sunpy.org/projects/sunkit-image/en/stable/api/sunkit_image.radial.fnrgf.html), which also cites Hana Druckmüllerová’s doctoral thesis, [*Application of Adaptive Filters in Processing of Solar Corona Images*](https://www.vut.cz/studenti/zav-prace?zp_id=69016). |
-| NAFE | **Miloslav Druckmüller (2013)**, [*A Noise Adaptive Fuzzy Equalization Method for Processing Solar Extreme Ultraviolet Images*](https://doi.org/10.1088/0067-0049/207/2/25), The Astrophysical Journal Supplement Series **207**, 25. Equations 11–14 describe the method. [The bundled implementation](../core/ael_nafe.py) adapts Pere Guerra Serra’s AEL 1.4.2 operator and noise estimator. The limb-aware response is an Eclipse Image Processor extension. |
-| MGN | **Huw Morgan and Miloslav Druckmüller (2014)**, *Multi-scale Gaussian normalization for solar image processing*, Solar Physics **289**, 2945–2955. [DOI: 10.1007/s11207-014-0523-9](https://doi.org/10.1007/s11207-014-0523-9); [author preprint](https://arxiv.org/abs/1403.6613). Scientific basis of the multiscale Gaussian normalization core. |
-| WOW | **Frédéric Auchère, Elie Soubrié, Gabriel Pelouze and Éric Buchlin (2023)**, *Image enhancement with wavelet-optimized whitening*, Astronomy & Astrophysics **670**, A66. [DOI: 10.1051/0004-6361/202245345](https://doi.org/10.1051/0004-6361/202245345); [open-access paper](https://www.aanda.org/articles/aa/full_html/2023/02/aa45345-22/aa45345-22.html); [author preprint](https://arxiv.org/abs/2212.10134). Scientific basis of standard/bilateral whitening and significance-based denoising supplied by watroo. |
-| RHEF and Upsilon | **Chris R. Gilly and Steven R. Cranmer (2025)**, *Visualization of High Dynamic Range Solar Imagery and the Radial Histogram Equalizing Filter*, Solar Physics **300**, 174. [DOI: 10.1007/s11207-025-02578-x](https://doi.org/10.1007/s11207-025-02578-x); [author preprint](https://arxiv.org/abs/2511.02798). Credit for radial histogram equalization and the Upsilon redistribution function. The compatible mode follows sunkit-image's ranking/branch conventions; the continuous mode uses interpolation adapted from AEL 1.4.1 for reference precision. |
-| Larson–Sekanina | **S. M. Larson and Z. Sekanina (1984)**, *Coma morphology and dust-emission pattern of periodic Comet Halley. I. High-resolution images taken at Mount Wilson in 1910*, The Astronomical Journal **89**, 571–578. [DOI: 10.1086/113551](https://doi.org/10.1086/113551); [original paper via NASA ADS](https://articles.adsabs.harvard.edu/pdf/1984AJ.....89..571L). Credit for the radial/rotational shift-difference method. This application implements a symmetric signed-difference operator for solar-corona enhancement, with its own sampling, support masks, gain control and Photoshop layer encoding; it does not reproduce PixInsight-specific extensions. |
-| ACHF / adaptive circular high-pass | **Miloslav Druckmüller, Vojtech Rušin and Milan Minarovjech (2006)**, *A new numerical method of total solar eclipse photography processing*, Contributions of the Astronomical Observatory Skalnaté Pleso **36**, 131–148. [Original paper](https://www.astro.sk/caosp/Eedition/FullTexts/vol36no3/pp131-148.pdf), §4.2, equation (7). The adaptive variant independently implements variable-kernel principles with its own symmetric acceptance, gain and background parameters; it does not reproduce Corona 3.0. The separate AEL ISO 01, ISO 04 and Angular variants contain code copied and adapted from Pere Guerra Serra’s AEL implementation, as credited above. |
-| NRGF | **Huw Morgan, Shadia Rifai Habbal and Richard Woo (2006)**, *The Depiction of Coronal Structure in White Light Images*, Solar Physics **236**, 263–272. [DOI: 10.1007/s11207-006-0113-6](https://doi.org/10.1007/s11207-006-0113-6); [author preprint](https://arxiv.org/abs/astro-ph/0602174). Foundational radial-normalization reference used in the research review; the application exposes NRGF as an independent Multiply layer. |
+The links below lead to the journal articles, author manuscripts or original scans. Each entry describes which part of the method carries over to EIP. Filter variants, masking, blending and display choices can all affect the final pixels.
+
+### NRGF
+
+Huw Morgan, Shadia Rifai Habbal and Richard Woo (2006). [*The Depiction of Coronal Structure in White-Light Images*](https://doi.org/10.1007/s11207-006-0113-6). *Solar Physics* **236**, 263–272. [Author preprint](https://arxiv.org/abs/astro-ph/0602174)
+
+The normalizing radial graded filter compares brightness at similar distances from the Sun to reveal structure across a steep radial gradient. EIP’s [NRGF layer](../core/nrgf.py) uses robust radial statistics. The AEL multi-anchor option addresses incomplete rings, which can occur near the edges of a crop.
+
+### FNRGF
+
+Hana Druckmüllerová, Huw Morgan and Shadia R. Habbal (2011). [*Enhancing Coronal Structures with the Fourier Normalizing-Radial-Graded Filter*](https://doi.org/10.1088/0004-637X/737/2/88). *The Astrophysical Journal* **737**, 88. [Author-hosted article](https://project.ifa.hawaii.edu/solarwindsherpas/wp-content/uploads/sites/2/2017/07/Druckmu%CC%88llerova%CC%81_2011_ApJ_737_88_small.pdf)
+
+Fourier terms describe how the brightness distribution varies with angle around each ring. EIP draws on [sunkit-image’s conventions](https://docs.sunpy.org/projects/sunkit-image/en/stable/api/sunkit_image.radial.fnrgf.html) and offers [continuous radial interpolation](revised-filter-normalization.md). For further background see Druckmüllerová’s doctoral thesis, [*Application of Adaptive Filters in Processing of Solar Corona Images*](https://www.vut.cz/studenti/zav-prace?zp_id=69016).
+
+### RHEF and Upsilon
+
+Chris R. Gilly and Steven R. Cranmer (2025). [*Visualization of High Dynamic Range Solar Imagery and the Radial Histogram Equalizing Filter*](https://doi.org/10.1007/s11207-025-02578-x). *Solar Physics* **300**, 174. [Author preprint](https://arxiv.org/abs/2511.02798)
+
+RHEF ranks intensities in radial bins. Upsilon redistributes the resulting tones. EIP’s compatible implementation follows sunkit-image ranking conventions. Its [continuous mode](rhef-continuous.md) uses AEL’s interpolation between neighboring distributions.
+
+### NAFE
+
+Miloslav Druckmüller (2013). [*A Noise Adaptive Fuzzy Equalization Method for Processing Solar Extreme Ultraviolet Images*](https://doi.org/10.1088/0067-0049/207/2/25). *The Astrophysical Journal Supplement Series* **207**, 25, equations 11–14.
+
+The paper describes local intensity comparisons that account for noise in solar EUV images. EIP applies [AEL’s implementation](nafe-ael.md) to a prepared linear master. The automatic estimate depends on image content. A different crop can change the estimate even where the two frames overlap. The limb-aware response is an EIP extension.
+
+### MGN
+
+Huw Morgan and Miloslav Druckmüller (2014). [*Multi-Scale Gaussian Normalization for Solar Image Processing*](https://doi.org/10.1007/s11207-014-0523-9). *Solar Physics* **289**, 2945–2955. [Author preprint](https://arxiv.org/abs/1403.6613)
+
+MGN combines local contrast measured at several Gaussian scales. The EIP numerical reference is sunkit-image 0.7.0. EIP scales the Gaussian widths for previews and accounts for missing pixels in the [masked calculation](../core/filters.py).
+
+### WOW
+
+Frédéric Auchère, Elie Soubrié, Gabriel Pelouze and Éric Buchlin (2023). [*Image enhancement with wavelet-optimized whitening*](https://doi.org/10.1051/0004-6361/202245345). *Astronomy & Astrophysics* **670**, A66. [Open-access article](https://www.aanda.org/articles/aa/full_html/2023/02/aa45345-22/aa45345-22.html) · [Author preprint](https://arxiv.org/abs/2212.10134)
+
+WOW balances wavelet detail across locations and scales. Standard and bilateral modes draw on watroo. The Basic starter uses AEL’s guided edge-aware implementation. EIP adds [optional noise suppression](wow-noise-reduction.md) to that variant.
+
+### Adaptive ACHF
+
+Miloslav Druckmüller, Vojtech Rušin and Milan Minarovjech (2006). [*A new numerical method of total solar eclipse photography processing*](https://cygnus.ta3.sk/caosp/Eedition/FullTexts/vol36no3/pp131-148.pdf). *Contributions of the Astronomical Observatory Skalnaté Pleso* **36**, 131–148, §4.2, equation (7).
+
+The adaptive circular high-pass variant draws on the paper’s variable-kernel convolution. EIP implements its own symmetric acceptance and gain handling. The separate [ISO 01, ISO 04 and Angular variants](achf-ael.md) use code adapted from Pere Guerra Serra’s AEL. Credit those implementations when using them.
+
+### Larson–Sekanina
+
+S. M. Larson and Z. Sekanina (1984). [*Coma morphology and dust-emission pattern of periodic Comet Halley. I. High-resolution images taken at Mount Wilson in 1910*](https://doi.org/10.1086/113551). *The Astronomical Journal* **89**, 571–578. [Original paper via NASA ADS](https://articles.adsabs.harvard.edu/pdf/1984AJ.....89..571L)
+
+Originally developed for comet imagery, this shift-difference technique emphasizes angular structure. EIP’s [rotational detail operator](larson-sekanina.md) takes symmetric differences around the solar center with zero radial shift. It encodes the signed response for a Linear Light layer.
 
 ## Other processing and presentation credits
 

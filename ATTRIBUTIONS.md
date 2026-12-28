@@ -1,6 +1,6 @@
 # Third-party code and implementation attributions
 
-Eclipse Image Processor 0.7.3 is developed by Francisco Bitto. Third-party implementation authors retain credit and copyright for their contributions. The application's MIT license does not replace the notices retained for those components. Scientific-method references and other software acknowledgments are listed in the [scientific references and credits](docs/credits.md).
+Francisco Bitto develops Eclipse Image Processor. Third-party implementation authors retain credit and copyright for their contributions. The application's MIT license does not replace the notices retained for those components. Scientific-method references and other software acknowledgments are listed in the [scientific references and credits](docs/credits.md).
 
 ## Agentic Eclipse Library (AEL)
 
@@ -13,7 +13,7 @@ Eclipse Image Processor 0.7.3 is developed by Francisco Bitto. Third-party imple
 - **Experimental inner limit** in [core/ael_inner.py](core/ael_inner.py) adapts AEL 1.6.1 `zones.py` and gates L and D from `gates.py` at revision 13d946a4, Copyright (c) 2026 Pere Guerra Serra, [MIT](docs/third-party/AEL-MIT.txt). EIP uses the selected lunar boundary for classification and gate L. Gate D uses the independent solar coordinates.
 - **AEL 1.6.1 algorithms:** [revision 13d946a4](https://github.com/PeterWar/Agentic-Eclipse-Library/tree/13d946a4bdc28e4944c6a3ed5fc36fefcc5f7153), Copyright (c) 2026 Pere Guerra Serra, MIT. [core/ael_edges.py](core/ael_edges.py) and [core/ael_achf.py](core/ael_achf.py) adapt the local polynomial Gaussian means from `filters.py` and the chained radial fit from `filterbank.py`. [core/nrgf.py](core/nrgf.py) adapts the multiple-anchor correction from `radial.py`. Local changes include bounded working buffers, cancellation checks, display options and project integration.
 - **Updated NRGF partial-annulus statistics:** AEL 1.4.1 `radial.py`, commit `17029c9284748c087adcd0d40241f7e3faf8d778` (2026-10-31), including shared-angle chaining and its cut-corona regression control.
-- **NAFE operator and residual-noise estimator:** AEL 1.4.2 `filters.py` (`nafe_neighbourhood`, `nafe`) and `filterbank.py` (`nafe_noise_sigma`), from the installed plugin 1.1.6 runtime. Local changes add validation, stable input-unit scaling, cooperative cancellation, bounded two-level concurrency with shared FFT budgets and independent-layer integration.
+- **NAFE operator and residual-noise estimator:** AEL 1.4.2 `filters.py` (`nafe_neighbourhood`, `nafe`) and `filterbank.py` (`nafe_noise_sigma`), from the installed plugin 1.1.6 runtime. Local changes add validation, stable input-unit scaling, cooperative cancellation, [memory-aware level scheduling](docs/nafe-ael.md#runtime-settings-and-export) with shared FFT budgets and independent-layer integration.
 - **Copyright:** Copyright (c) 2026 Pere Guerra Serra.
 - **License:** MIT. The original full copyright, permission and disclaimer text is retained in [docs/third-party/AEL-MIT.txt](docs/third-party/AEL-MIT.txt).
 
