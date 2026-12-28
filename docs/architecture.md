@@ -1,6 +1,6 @@
 # Application architecture
 
-This guide describes the current source tree, including changes since the v0.7.3 tag. See the [documentation index](README.md) for algorithm and export details.
+This guide describes the implementation in v0.7.4. See the [documentation index](README.md) for algorithm and export details.
 
 ## Entry point and responsibilities
 

@@ -1,6 +1,6 @@
 # Technical documentation
 
-These guides follow the current source tree. See the [v0.7.3 release notes](release-notes-0.7.3.md) for the last tagged build.
+These guides follow the current source tree. See the [v0.7.4 release notes](release-notes-0.7.4.md) for downloads and project compatibility.
 
 ## Common tasks
 
@@ -44,6 +44,7 @@ Each report describes the build that was tested. Use the current guides above fo
 
 | Report | Scope |
 | --- | --- |
+| [v0.7.4 release notes](release-notes-0.7.4.md) | Reversible crops, filter scheduling, PSB memory, diagnostics and NoiseXTerminator |
 | [v0.7.3 release notes](release-notes-0.7.3.md) | Solar and lunar geometry, RGB alignment, gradient correction and preview feedback |
 | [v0.7.2 release notes](release-notes-0.7.2.md) | AEL defaults, color grading, CPU and export changes, and migration advice |
 | [v0.7.1 release notes](release-notes-0.7.1.md) | Basic starter, contrast mappings, color controls and UI changes |

@@ -1,6 +1,6 @@
 # Eclipse Image Processor
 
-**Francisco Bitto** · **0.7.4 preview** · [Documentation](docs/README.md) · [MIT license](LICENSE)
+**Francisco Bitto** · [**Download v0.7.4 for macOS or Windows**](https://github.com/fbitto/Eclipse-Image-Processor/releases/tag/v0.7.4) · [Documentation](docs/README.md) · [MIT license](LICENSE)
 
 Eclipse Image Processor (EIP) brings out faint streamers and fine structure in photographs of the solar corona. Start with a stacked image, blend independent filter layers and export a 16-bit TIFF or an editable Photoshop document.
 
@@ -12,7 +12,7 @@ Eclipse Image Processor (EIP) brings out faint streamers and fine structure in p
 
 *Two Fit previews of the same 4,000 × 2,800 pixel area of a CoronaHDR FITS master at +0.70 EV. Follow the long streamer toward the upper left. Open either image for a larger view.*
 
-This guide previews changes since [v0.7.3](docs/release-notes-0.7.3.md). You can now revise the working crop, trim an export separately and inspect filter timings and memory use in the session log. EIP schedules filters according to available memory and streams the merged PSB image to reduce temporary allocations.
+In [v0.7.4](docs/release-notes-0.7.4.md), you can revise the working crop, trim an export separately and inspect filter timings and memory use in the session log. EIP schedules filters according to available memory and streams the merged PSB image to reduce temporary allocations.
 
 ## Run from a terminal
 

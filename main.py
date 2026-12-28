@@ -15,7 +15,7 @@
 # ]
 # ///
 """
-Eclipse Image Processor v0.7.3 - Application entry point
+Eclipse Image Processor v0.7.4 - Application entry point
 CPU threading limits are installed before loading numerical libraries.
 """
 
