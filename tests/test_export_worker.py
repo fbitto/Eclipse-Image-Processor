@@ -10,7 +10,7 @@ import unittest
 from unittest.mock import patch
 import numpy as np
 from PySide6.QtWidgets import QApplication
-from PySide6.QtTest import QTest
+from PySide6.QtTest import QTest, QSignalSpy
 from PySide6.QtCore import QTimer
 from gui.app import EclipseProcessorApp
 
@@ -121,6 +121,24 @@ class ExportWorkerTests(unittest.TestCase):
             w._export_thread=None
             close_window(w)
 
+    def test_editable_layer_export_uses_format_keys(self):
+        w = EclipseProcessorApp()
+        self.addCleanup(close_window, w)
+        w.auto_calculate = False
+        w.full_raw_image = w.raw_image = w.preview_image = np.ones((32, 40), np.float32)
+        with tempfile.TemporaryDirectory() as tmp, \
+                patch('gui.app.QFileDialog.getSaveFileName', return_value=(str(Path(tmp)/'out.tif'), '')), \
+                patch('gui.export_worker.export_images', return_value='Exported') as export:
+            for index, key in enumerate(('psb', 'tiff')):
+                w.combo_layers_format.setCurrentIndex(index)
+                w.export_image_action()
+                thread = w._export_thread
+                self.assertTrue(thread.wait(3000))
+                self.app.processEvents()
+                self.assertIsNone(thread.error)
+                self.assertTrue(export.call_args.kwargs['export_layers'])
+                self.assertEqual(export.call_args.kwargs['layers_format'], key)
+
     def test_snapshot_copy_is_off_thread_and_keeps_the_captured_source(self):
         from core.layer_engine import LayerEngine
         from gui.export_worker import ExportThread
@@ -178,18 +196,33 @@ class ExportWorkerTests(unittest.TestCase):
                     raise OSError('simulated write failure')
                 return 'Status: Exported test.tiff + preview'
             try:
+                w.resize(1250, 690)
+                w.show()
+                self.app.processEvents()
                 with tempfile.TemporaryDirectory() as tmp, \
                      patch('gui.app.QFileDialog.getSaveFileName', return_value=(str(Path(tmp)/'test.tiff'), '')), \
                      patch('gui.export_worker.export_images', side_effect=export):
+                    w.export_panel.delay.setInterval(20)
                     w.export_image_action()
+                    self.assertFalse(w.export_progress.isVisible())
+                    self.assertTrue(w.image_label._spinner_timer.isActive())
+                    self.assertTrue(w.export_panel.timer.isActive())
                     self.assertTrue(entered.wait(3))
                     self.assertFalse(w.control_sidebar.isEnabled())
                     ticks = []
                     QTimer.singleShot(0, lambda: ticks.append('responsive'))
-                    QTest.qWait(30)
+                    self.assertTrue(QSignalSpy(w.export_panel.delay.timeout).wait(500))
+                    self.assertFalse(w.image_label._spinner_timer.isActive())
+                    self.assertTrue(w.export_progress.isVisible())
                     self.assertEqual(ticks, ['responsive'])
                     self.assertEqual(w.export_progress.value(),35)
                     self.assertIn('Calculating filters',w.export_progress.format())
+                    self.assertFalse(w.export_progress.visibleRegion().isEmpty())
+                    self.assertTrue(w.export_progress.isEnabled())
+                    self.assertFalse(w.control_sidebar.isAncestorOf(w.export_progress))
+                    self.assertEqual(w.export_panel.stage.text(), 'Calculating filters')
+                    self.assertIn('35%', w.export_panel.summary.text())
+                    self.assertTrue(w.btn_cancel_export.isEnabled())
                     # Work owns a source copy and a captured recipe.
                     a[:] = 9
                     np.testing.assert_array_equal(captured[0]['source'], 1)
@@ -202,9 +235,80 @@ class ExportWorkerTests(unittest.TestCase):
                     self.app.processEvents()
                     self.assertIsNone(w._export_thread)
                     self.assertEqual(w.export_progress.format(),'Export failed' if fail else 'Export complete')
+                    self.assertFalse(w.export_progress.isVisible())
+                    self.assertFalse(w.export_panel.timer.isActive())
+                    self.assertTrue(w.zoom_toolbar.isVisible())
                     self.assertTrue(w.control_sidebar.isEnabled())
                     self.assertIn('simulated write failure' if fail else 'Exported test.tiff', w.status_label.text())
                     self.assertIn('simulated write failure' if fail else 'Exported test.tiff', w.status_label.toolTip())
             finally:
                 release.set()
                 close_window(w)
+
+    def test_progress_during_snapshot_and_cancellation(self):
+        from core.layer_engine import LayerEngine
+        w = EclipseProcessorApp()
+        w.auto_calculate = False
+        w.full_raw_image = w.raw_image = w.preview_image = np.ones((32, 40), np.float32)
+        entered, release = Event(), Event()
+
+        def delayed_copy(source):
+            entered.set()
+            release.wait(5)
+            return source.copy()
+
+        try:
+            w.show()
+            with tempfile.TemporaryDirectory() as tmp, \
+                    patch('gui.app.QFileDialog.getSaveFileName', return_value=(str(Path(tmp)/'test.tif'), '')), \
+                    patch.object(LayerEngine, 'copy_for_export', side_effect=delayed_copy):
+                w.export_panel.delay.setInterval(20)
+                w.export_image_action()
+                self.assertTrue(entered.wait(3))
+                self.assertTrue(QSignalSpy(w.export_panel.delay.timeout).wait(500))
+                self.assertTrue(w.export_panel.isVisible())
+                self.assertEqual(w.export_progress.maximum(), 0)
+                self.assertIn('Preparing', w.export_panel.stage.text())
+                w.btn_cancel_export.click()
+                w._export_thread.report_progress(10, 'Calculating filters')
+                self.app.processEvents()
+                self.assertIn('Cancelling', w.export_panel.stage.text())
+                self.assertFalse(w.btn_cancel_export.isEnabled())
+                release.set()
+                self.assertTrue(w._export_thread.wait(3000))
+                self.app.processEvents()
+                self.assertEqual(w.export_progress.format(), 'Export cancelled')
+                self.assertFalse(w.export_panel.isVisible())
+                self.assertTrue(w.zoom_toolbar.isVisible())
+        finally:
+            release.set()
+            close_window(w)
+
+    def test_preparation_indicator_clears_on_background_failure(self):
+        w = EclipseProcessorApp()
+        w.auto_calculate = False
+        w.full_raw_image = w.raw_image = w.preview_image = np.ones((32, 40), np.float32)
+        w.txt_r.setText('4')
+        w.background.dirty = True
+        try:
+            w.show()
+            # A queued preview can legitimately restart the shared spinner after export fails.
+            w.presentation_timer.stop()
+            with patch('gui.background_controls.equalize_background', side_effect=ValueError('bad fit')), \
+                    patch('gui.app.QFileDialog.getSaveFileName') as save:
+                w.export_image_action()
+                self.assertEqual(w.export_panel.delay.interval(), 3000)
+                self.assertTrue(w.image_label._spinner_timer.isActive())
+                self.assertFalse(w.export_progress.isVisible())
+                self.assertFalse(w.btn_cancel_export.isVisible())
+                self.assertTrue(w.background.thread.wait(3000))
+                self.app.processEvents()
+                self.assertFalse(w.export_panel.timer.isActive())
+                self.assertFalse(w.export_panel.delay.isActive())
+                self.assertFalse(w.image_label._spinner_timer.isActive())
+                self.assertFalse(w.export_panel.isVisible())
+                self.assertTrue(w.zoom_toolbar.isVisible())
+                self.assertIn('bad fit', w.status_label.text())
+                save.assert_not_called()
+        finally:
+            close_window(w)

@@ -7,7 +7,7 @@ import tempfile
 import numpy as np
 import tifffile
 
-from .image_data import observed_image, zero_missing
+from .image_data import observed_image
 
 
 def split_source_channels(image):
@@ -43,10 +43,14 @@ def split_source_channels(image):
         raise ValueError('Expected a 2D mono or 3D RGB image')
     if alpha is not None:
         valid &= np.isfinite(alpha) & (alpha > 0)
-    mono, valid = observed_image(mono, valid)
     if rgb is not None:
-        rgb = np.where(valid[..., None], rgb, np.nan).astype(np.float32)
-    return mono.astype(np.float32), rgb
+        # Luminance already has float32 precision. Keep one private RGB copy.
+        mono, valid = observed_image(mono, valid, dtype=np.float32)
+        # Preserve the planar FITS layout. Interleaving changes float32 grade rounding.
+        rgb = np.where(valid[..., None], rgb, np.float32(np.nan))
+        return mono, rgb
+    mono, valid = observed_image(mono, valid)
+    return mono.astype(np.float32), None
 
 
 def export_linear_sources(mono, rgb, original_path, destination, input_state='unknown', preprocessing=None, *,
@@ -79,16 +83,22 @@ def export_linear_sources(mono, rgb, original_path, destination, input_state='un
         metadata['export_crop'] = export_crop
     try:
         name = f'{stem}_{label}_L_float32.tif'
-        tifffile.imwrite(stage/name, zero_missing(mono,valid).astype(np.float32), photometric='minisblack',
+        mono[~valid] = 0
+        tifffile.imwrite(stage/name, mono.astype(np.float32), photometric='minisblack',
                          compression='zlib', metadata=metadata)
+        del mono
         files.append(name)
         if rgb is not None:
-            rgb = np.asarray(rgb, dtype=np.float32)
-            if rgb.shape != (*mono.shape, 3) or not np.isfinite(rgb[valid]).all():
+            if np.shape(rgb) != (*valid.shape, 3):
+                raise ValueError('RGB must match source luminance and validity')
+            rgb = np.array(rgb, dtype=np.float32, order='C', copy=True)
+            rgb[~valid] = 0
+            if not np.isfinite(rgb).all():
                 raise ValueError('RGB must match source luminance and validity')
             name = f'{stem}_{label}_RGB_float32.tif'
-            tifffile.imwrite(stage/name, zero_missing(rgb,valid),
+            tifffile.imwrite(stage/name, rgb,
                              photometric='rgb', compression='zlib', metadata=metadata)
+            del rgb
             files.append(name)
         name = f'{stem}_VALID.tif'
         tifffile.imwrite(stage/name, valid.astype(np.uint8)*255, compression='zlib', metadata=None)

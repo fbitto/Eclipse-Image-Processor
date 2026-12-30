@@ -14,8 +14,8 @@ The build embeds `assets/Eclipse_Image_Processor.ico` in the executable for Expl
 
 `scripts/build_windows.py` generates `build/windows/version_info.txt` from `config.APP_VERSION`, including file/product versions and author metadata, and passes it to PyInstaller. There is no version file to maintain manually. The builder also bundles the runtime icons, attribution file and retained third-party licenses. Work files, generated spec, caches and version resource stay under `build/windows`; final output goes under `dist`.
 
-This is a local unsigned build. Authenticode signing and an installer are separate release tasks. Build on Windows; the macOS script cannot produce a Windows executable. Target architecture follows the Windows Python interpreter and available dependencies.
+The [GitHub workflow](../.github/workflows/build.yml) uses Windows 2025 and x64 Python 3.14 for the distribution executable. It checks the product version against `config.APP_VERSION`, records the SHA-256 digest and checks that the versioned window opens and closes cleanly. The executable is unsigned. Record packaged Windows launch and export checks separately from editor compatibility in the [release checklist](roadmap/06-release-readiness.md).
 
 Rebuilding replaces the previous output. Existing pinned shortcuts may retain a cached icon; recreate the shortcut if it still shows an older icon after replacing the application. Source runs use the same Qt icon resources but do not replace the Python executable's Explorer icon.
 
-Use Python 3.14 or later with platform-compatible dependencies. Consult the [technical index](README.md) and [validation record](validation.md) for current scope. Packaging was not rerun during the 26 October documentation update.
+Consult the [technical index](README.md) and [validation record](validation.md) for current scope.

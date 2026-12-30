@@ -284,12 +284,70 @@ class GuiInteractionTests(unittest.TestCase):
         w = self.window
         timer = w.image_label._spinner_timer
         self.assertFalse(timer.isActive())
+        self.assertEqual(w.preview_panel.delay.interval(), 3000)
         for finish in (w.on_processing_cancelled, lambda: w.on_processing_failed('test'),
                        lambda: w.on_processing_finished(w.raw_image.copy())):
             w.dispatch_pipeline_request()
             self.assertTrue(timer.isActive())
+            self.assertIs(w.view_header.currentWidget(), w.zoom_toolbar)
             finish()
+            wait_for_gui(w)
+            self.assertFalse(w.preview_panel.delay.isActive())
             self.assertFalse(timer.isActive())
+            self.assertIs(w.view_header.currentWidget(), w.zoom_toolbar)
+
+    def test_long_preview_shows_progress_and_can_be_cancelled(self):
+        w = self.window
+        panel = w.preview_panel
+        w.preview_panel.delay.setInterval(20)
+        w.dispatch_pipeline_request()
+        w.filter_worker.progress.emit(25, 'Filters calculated (1/3)')
+        self.assertTrue(QSignalSpy(w.preview_panel.delay.timeout).wait(500))
+        self.assertIs(w.view_header.currentWidget(), panel)
+        self.assertFalse(w.image_label._spinner_timer.isActive())
+        self.assertIn('25%', panel.summary.text())
+        self.assertIn('1/3', panel.stage.text())
+        with patch.object(w.filter_worker, 'cancel') as cancel:
+            panel.cancel.click()
+            cancel.assert_called_once()
+        w._on_preview_progress(50, 'Filters calculated (2/3)')
+        self.assertIn('Cancelling', panel.stage.text())
+        w.on_processing_cancelled()
+        self.assertIn('Preview cancelled', w.status_label.text())
+        self.assertIs(w.view_header.currentWidget(), w.zoom_toolbar)
+        self.assertFalse(panel.timer.isActive())
+
+    def test_preview_render_retains_progress_and_yields_to_export(self):
+        w = self.window
+        w.preview_panel.delay.setInterval(20)
+        w.dispatch_pipeline_request()
+        self.assertTrue(QSignalSpy(w.preview_panel.delay.timeout).wait(500))
+        w._on_preview_progress(75, 'Filters calculated (3/3)')
+        w.on_processing_finished(w.raw_image.copy())
+        self.assertIs(w.view_header.currentWidget(), w.preview_panel)
+        self.assertTrue(w.preview_panel.cancel.isHidden())
+        self.assertEqual(w.preview_panel.bar.value(), 75)
+        self.assertIn('Rendering', w.preview_panel.stage.text())
+        w.export_panel.delay.setInterval(20)
+        w.show_export_progress('Preparing export', cancellable=True)
+        self.assertTrue(w.image_label._spinner_timer.isActive())
+        self.assertIs(w.view_header.currentWidget(), w.zoom_toolbar)
+        self.assertTrue(QSignalSpy(w.export_panel.delay.timeout).wait(500))
+        wait_for_gui(w)
+        self.assertFalse(w.image_label._spinner_timer.isActive())
+        self.assertIs(w.view_header.currentWidget(), w.export_panel)
+        self.assertFalse(w.preview_panel.timer.isActive())
+        w.hide_export_progress('Export complete')
+        self.assertIs(w.view_header.currentWidget(), w.zoom_toolbar)
+
+    def test_failed_preview_clears_long_running_indicator(self):
+        w = self.window
+        w.preview_panel.delay.setInterval(20)
+        w.dispatch_pipeline_request()
+        self.assertTrue(QSignalSpy(w.preview_panel.delay.timeout).wait(500))
+        w.on_processing_failed('test')
+        self.assertIs(w.view_header.currentWidget(), w.zoom_toolbar)
+        self.assertFalse(w.preview_panel.timer.isActive())
 
     def test_invalid_recipe_does_not_leave_pipeline_busy(self):
         from unittest.mock import patch
@@ -369,7 +427,7 @@ class GuiInteractionTests(unittest.TestCase):
     def test_version_and_layer_model_tooltips_match_current_behavior(self):
         from config import APP_VERSION
         w=self.window
-        self.assertEqual(APP_VERSION,'0.7.4')
+        self.assertEqual(APP_VERSION,'0.7.5')
         self.assertIn('v'+APP_VERSION,w.windowTitle())
         self.assertFalse(hasattr(w,'combo_stretch_mode'))
         self.assertTrue(w.btn_psb_preview.isChecked())
@@ -391,6 +449,22 @@ class GuiInteractionTests(unittest.TestCase):
                 self.assertTrue(help_text, "User control has no tooltip")
                 self.assertIsNone(re.search(r"[áéíóúñ¿¡]|\b(entrada|imagen|calibrar|exportar|guardar|filtro|seleccionar)\b", help_text, re.I))
                 self.assertNotIn("tse-tools", help_text)
+
+    def test_editable_layer_choices_explain_direct_psb_and_photoshop_script(self):
+        w = self.window
+        self.assertEqual(w.chk_export_layers.text(), 'Also export editable layers')
+        self.assertTrue(w.chk_export_layers.isChecked())
+        self.assertIn('main TIFF', w.chk_export_layers.toolTip())
+        combo = w.combo_layers_format
+        self.assertEqual(combo.accessibleName(), 'Editable layer format')
+        self.assertEqual(combo.focusPolicy(), Qt.FocusPolicy.StrongFocus)
+        self.assertEqual(combo.currentData(), 'psb')
+        self.assertEqual([combo.itemText(i) for i in range(combo.count())],
+                         ['PSB · Photoshop and Affinity (16-bit)', 'TIFF layers + Photoshop script'])
+        for phrase in ('16-bit PSB', 'directly', 'Affinity', 'mask', 'Save As', 'JSX', 'Photoshop only'):
+            self.assertIn(phrase, combo.toolTip())
+        QTest.keyClick(combo, Qt.Key.Key_Down)
+        self.assertEqual(combo.currentData(), 'tiff')
 
     def test_tooltips_follow_status_and_filter_modes(self):
         w = self.window

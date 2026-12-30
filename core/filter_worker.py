@@ -7,12 +7,14 @@ from PySide6.QtCore import QObject, Signal, Slot
 
 from .cancellation import ProcessingCancelled, cancellation_scope
 from .filters import NumericalFilters
+from .progress import stage_progress
 
 
 class FilterWorker(QObject, NumericalFilters):
     """Run a numerical job under a cancellable Qt worker lifecycle."""
 
     diagnostic = Signal(object, str, str)
+    progress = Signal(int, str)
     finished = Signal(np.ndarray)
     failed = Signal(str)
     cancelled = Signal()
@@ -35,7 +37,8 @@ class FilterWorker(QObject, NumericalFilters):
         try:
             if raw_image is None:
                 raise ValueError("No image supplied")
-            with diagnostic_job(self.diagnostic.emit, "Preview"), cancellation_scope(self._cancel_event):
+            with (diagnostic_job(self.diagnostic.emit, "Preview"), cancellation_scope(self._cancel_event),
+                  stage_progress(self.progress.emit, 0, 100, filters=True, remaining=1)):
                 result = self._process_pipeline(raw_image, params)
             self.finished.emit(result)
         except ProcessingCancelled:

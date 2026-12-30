@@ -1,7 +1,12 @@
 """Export-only rectangles in native pixel edges. Right and bottom are exclusive."""
 from dataclasses import asdict, dataclass
+from math import ceil
 
 import numpy as np
+
+# At this size the 1024² exposure sample occupies at most a quarter of the
+# frame. The 2048² prominence sample needs twice this area for its allowance.
+MIN_STRIP_PIXELS = 4 * 1024**2
 
 
 @dataclass(frozen=True)
@@ -115,11 +120,62 @@ class ExportCrop:
                                 if self.x <= x < self.x+self.width and self.y <= y < self.y+self.height]
         return result
 
+    def export_background(self, background, original_shape, *, neutral_grade):
+        """Check the same sky samples during estimation and crop-first export."""
+        result = self.background(background, original_shape)
+        if neutral_grade and len((result or {}).get('points') or []) < 6:
+            raise ValueError('Neutral color grade requires at least six sky samples in the crop. Enlarge the crop or process the full image.')
+        return result
+
     def recipe(self, recipe):
         recipe.update(shape=[self.height, self.width], export_crop=asdict(self),
                       parameters=self.parameters(recipe['parameters']))
 
 
-def assembly_bytes(pixels, rgb, psb, post=False):
-    """Output assembly only. Filter and codec workspaces are admitted separately."""
-    return pixels * ((208 if rgb else 128) + (8 * (5 + int(post)) if psb else 0))
+def compact_psb(shape, rgb, layers, *, post=False, dark=False, correction=False, calibrate=False):
+    """The bounded RGB16 path needs at least four 256-row strips."""
+    return (layers == 'psb' and rgb and shape[0] >= 1024
+            and sum(map(bool, (post, dark, correction, calibrate))) <= 1)
+
+
+def prepared_rgb_bytes(pixels, prominences, calibrate=False):
+    """Planes already tracked when compact PSB assembly starts, including edge coverage."""
+    # Original prominences retain unmasked RGB16 and a separate mask16.
+    return pixels * (16 + 8 * bool(prominences) + 12 * bool(calibrate))
+
+
+def assembly_bytes(pixels, rgb, psb, post=False, *, compact=False, masks=0, grades=0, prominences=False,
+                   dark=False, calibrate=False, correction=False, room=0, grade_radius=None):
+    """Prefer regular assembly if it fits. Zero room requests the minimum."""
+    mask_bytes = 2 * pixels * (masks if psb else int(bool(masks)))
+    if compact:
+        # 16 B/px for prepared planes and edge coverage, plus 128 B/px for
+        # reference, layer alphas, two float64 RGB canvases and bounded row work.
+        # Grading uses a private float32 guide and fitting/strip scratch.
+        # Allow RGB16 + mask16 per layer, even if the two grades share a mask.
+        grading = 24 + 8 * grades if grades else 0
+        # NXT's 88 B/px or single-channel B3 scratch fits alongside the 24 B/px
+        # composite and 11 B/px reference/coverage within the 128 B/px stage.
+        snapshot = 8 * (bool(post) + bool(dark))
+        # Full-resolution correction masks coexist with retained RGB16 composites.
+        workspace = 128 + grading + snapshot + 48 * bool(correction)
+        regular = prepared_rgb_bytes(pixels, prominences, calibrate) + pixels * workspace + mask_bytes
+        neutral = grades == 2 and grade_radius is not None and 0 < grade_radius <= pixels**.5
+        if (regular > room and pixels >= MIN_STRIP_PIXELS * (2 if prominences else 1)
+                and not any((post, dark, calibrate, correction)) and (not grades or neutral)):
+            # Mono fusion holds 18 B/px (edge, base, colour, unit) plus 40 scratch.
+            # Assembly retains prepared planes (16), reference + validity (9),
+            # TIFF + JPEG (9), row scratch (6), optional shared-mask grades (14)
+            # and original prominences with a pre-prominence RGB16 merge (14).
+            fusion = 58 + 8 * bool(prominences)
+            assembly = 40 + 14 * bool(grades) + 14 * bool(prominences)
+            strips = pixels * max(fusion, assembly)
+            if neutral:
+                # Cropping keeps the solar radius. Above the included tenth
+                # of the frame, charge the full gradient fit workspace per
+                # extra pixel (RGB, coordinates, sorting and sector samples).
+                fit = (ceil(6 * grade_radius) + 1) * (ceil(3.3 * grade_radius) + 1)
+                strips += 256 * max(0, fit - pixels // 10)
+            return min(regular, strips)
+        return regular
+    return pixels * ((208 if rgb else 128) + (8 * (5 + int(post)) if psb else 0)) + mask_bytes

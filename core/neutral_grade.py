@@ -44,13 +44,14 @@ def _limit_highlights(block, sky_delta, corona_delta):
     corona_delta[bright] = bounded - np.clip(block[bright]+sky_delta[bright], 0, 1)
 
 
-def grade_layers(rgb, guide_rgb, grade, background, *, native_shape=None, valid=None):
+def grade_layers(rgb, guide_rgb, grade, background, *, native_shape=None, valid=None, colour16=None):
     """Return two signed RGB16 deltas and their shared uint16 observed mask.
 
     Sample coordinates are native pixels. The fit and neutral reference use the
     ungraded RGB guide, before the presentation curve distorts channel ratios.
     Component luminances are then scaled to the enhanced display luminance.
-    Grade level multiplies the sky component only.
+    Grade level multiplies the sky component only. With colour16, rgb holds
+    the composed mono luminance and Color blending is deferred to each strip.
     """
     if background is None or background.get('points') is None:
         raise ValueError('Generate or restore Background Gradient sky samples first')
@@ -60,9 +61,15 @@ def grade_layers(rgb, guide_rgb, grade, background, *, native_shape=None, valid=
         raise ValueError('Neutral grade values are outside the slider ranges')
     display = np.asarray(rgb)
     a = np.array(guide_rgb, dtype=np.float32, copy=True)
-    if a.shape != display.shape:
+    if colour16 is None:
+        if a.shape != display.shape:
+            raise ValueError('Neutral grade requires matching source and display RGB')
+        observed = np.isfinite(display).all(axis=-1)
+    elif a.shape == colour16.shape and a.shape[:2] == display.shape:
+        observed = np.isfinite(display)
+    else:
         raise ValueError('Neutral grade requires matching source and display RGB')
-    observed = np.isfinite(a).all(axis=-1) & np.isfinite(display).all(axis=-1)
+    observed &= np.isfinite(a).all(axis=-1)
     if valid is not None:
         observed &= valid
     np.maximum(a, 0., out=a)
@@ -115,11 +122,24 @@ def grade_layers(rgb, guide_rgb, grade, background, *, native_shape=None, valid=
     last = min(h, int(np.ceil(cy + 1.6*radius)) + 1)
     if last <= first:
         raise ValueError('The corona reference annulus is outside the image')
-    rr = np.hypot(xx[None, :]-cx, np.arange(first, last)[:, None]-cy)
-    ring = observed[first:last] & (rr >= 1.05*radius) & (rr < 1.6*radius)
-    if np.count_nonzero(ring) < 32:
+    # Keep only observed annulus samples. A native display can be many times
+    # wider than the reference ring, especially with a wide-field telescope.
+    columns = slice(max(0, int(np.floor(cx - 1.6*radius))),
+                    max(0, min(w, int(np.ceil(cx + 1.6*radius)) + 1)))
+    samples = []
+    for start in range(first, last, 64):
+        check_cancelled()
+        end = min(start + 64, last)
+        rr = np.hypot(xx[None, columns]-cx, np.arange(start, end)[:, None]-cy)
+        ring = observed[start:end, columns] & (rr >= 1.05*radius) & (rr < 1.6*radius)
+        if ring.any():
+            samples.append((a[start:end, columns] - sky_rows(start, end, columns))[ring])
+    if sum(map(len, samples)) < 32:
         raise ValueError('The corona reference annulus needs at least 32 observed samples')
-    reference = np.median((a[first:last]-sky_rows(first,last))[ring], axis=0)
+    selected = np.concatenate(samples)
+    del samples, rr, ring
+    reference = np.median(selected, axis=0, overwrite_input=True)
+    del selected
     corona_gain = _gain(reference, corona_temperature)
 
     corrected = any(grade.get('rgb_offsets', ())) or grade.get('atmospheric_gradient', {}).get('strength', 0)
@@ -131,7 +151,11 @@ def grade_layers(rgb, guide_rgb, grade, background, *, native_shape=None, valid=
         check_cancelled()
         sky = sky_rows(first,last)
         corona = a[first:last]-sky
-        block = np.asarray(display[first:last], dtype=np.float32)
+        block = display[first:last]
+        if colour16 is not None:
+            from .colour import set_luminosity
+            block = set_luminosity(colour16[first:last], block, rgb16=True)
+        block = np.asarray(block, dtype=np.float32)
         source_luma = a[first:last] @ _LUMA
         factor = np.divide(block @ _LUMA, source_luma, out=np.zeros_like(source_luma), where=source_luma > 0)
         sky_fraction = np.divide(sky @ _LUMA, source_luma,
@@ -147,7 +171,7 @@ def grade_layers(rgb, guide_rgb, grade, background, *, native_shape=None, valid=
         corona_layer[first:last] = quantize_u16(.5 + .5*np.where(mask[...,None], corona_delta, 0.))
         alpha[first:last] = mask.astype(np.uint16)*65535
     # Keep the original 256-row working set across all simultaneous strips.
-    rows = 64
+    rows = 64 if colour16 is None else min(64, max(1, h // 64))
     workers = min(4, memory_bounded_workers(192 * rows * w))
     map_in_threads(grade_strip, row_strips(h, rows), workers)
     return [('grade_sky', (sky_layer, alpha)), ('grade_corona', (corona_layer, alpha))]

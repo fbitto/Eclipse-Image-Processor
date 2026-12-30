@@ -1,5 +1,6 @@
 """Fit/native image viewport; zoom and pan only repaint the visible source ROI."""
 import math
+from config import PROGRESS_COLOR
 from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QImage, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import QApplication, QSizePolicy, QWidget
@@ -13,6 +14,7 @@ class ImageView(QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
+        self.radial_editor = None
         self._spinner_angle = 0
         self._spinner_timer = QTimer(self)
         self._spinner_timer.setInterval(40)
@@ -224,7 +226,7 @@ class ImageView(QWidget):
         painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.setPen(QPen(QColor(255, 255, 255, 65), 3))
         painter.drawEllipse(ring)
-        pen = QPen(QColor('#ffbf40'), 3)
+        pen = QPen(QColor(PROGRESS_COLOR), 3)
         pen.setCapStyle(Qt.PenCapStyle.RoundCap)
         painter.setPen(pen)
         painter.drawArc(ring, self._spinner_angle * 16, 110 * 16)
@@ -252,6 +254,8 @@ class ImageView(QWidget):
                     if self.rect().contains(point.toPoint()):painter.drawRect(QRectF(point.x()-3,point.y()-3,6,6))
             if self.crop_controls is not None:
                 self.crop_controls.paint(painter)
+            if self.radial_editor:
+                self.radial_editor.paint_guides(painter, self)
         if self.zoom is not None and (self.pending or self._native is None):
             message=self.pending_message or ('Updating native view…' if self._native is not None else 'Preparing native resolution…')
             box=QRectF(8,8,min(self.width()-16,280),26)

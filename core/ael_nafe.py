@@ -221,20 +221,46 @@ def nafe(image, valid, sigma, *, n=129, level_step=.005, target_valid=None, kern
     np.clip(k, 0, len(t)-2, out=k)
     order = np.argsort(k,kind='stable')
     idx = idx[order]
-    cuts = np.searchsorted(k[order], np.arange(len(t)))
+    # Stable sorting groups equal indices. Avoid materializing k[order].
+    cuts = np.empty(len(t), dtype=np.intp)
+    cuts[0] = 0
+    np.cumsum(np.bincount(k, minlength=len(t)-1), out=cuts[1:])
     del order, k
     flat = a0.ravel()
     out = np.full(h*w,np.nan,np.float32)
 
-    def level(tj):
+    def level(index):
+        tj = t[index]
         dtype = np.float64 if gate < np.finfo(np.float32).tiny else np.float32
         d = np.subtract(tj,a0,dtype=dtype)
         d /= gate
-        ndtr(d,out=d)
+        # ndtr(6) rounds to exactly one in float32. At bright levels
+        # most of the sky is saturated, avoiding millions of CDF evaluations.
+        if dtype == np.float32 and tj >= 6*gate:
+            saturated = d >= 6
+            np.copyto(d, 1, where=saturated)
+            np.logical_not(saturated, out=saturated)
+            ndtr(d, out=d, where=saturated)
+            del saturated
+        else:
+            ndtr(d, out=d)
         weighted = d.astype(np.float32, copy=False)
         del d
         weighted *= mf
-        return (conv(weighted) / norm).ravel()
+        response = conv(weighted)
+        del weighted
+        # Level i contributes only to targets in bins i-1 and i. Gather
+        # before normalizing so queued results hold no full FFT planes.
+        start = cuts[max(index-1, 0)]
+        end = cuts[min(index+1, len(cuts)-1)]
+        samples = np.empty(end-start, np.float32)
+        for offset in range(0, len(samples), 262144):
+            check_cancelled()
+            block = samples[offset:offset+262144]
+            positions = idx[start+offset:start+offset+len(block)]
+            rows, cols = np.divmod(positions, w)
+            np.divide(response[rows, cols], norm[rows, cols], out=block)
+        return start, samples
 
     plan = []
     previous = False
@@ -246,8 +272,8 @@ def nafe(image, valid, sigma, *, n=129, level_step=.005, target_valid=None, kern
             previous = False
             continue
         if not previous:
-            plan.append(t[j-1])
-        plan.append(t[j])
+            plan.append(j-1)
+        plan.append(j)
         previous = True
     level_bytes = 32 if a.size < NATIVE_PIXELS or ph*pw > 2*a.size else LEVEL_BYTES_PER_PIXEL
     workers = min(max_level_workers, memory_bounded_workers(level_bytes * ph * pw))
@@ -272,7 +298,9 @@ def nafe(image, valid, sigma, *, n=129, level_step=.005, target_valid=None, kern
                 check_cancelled()
                 p = idx[start:min(start + 262144, hi_j)]
                 f = (flat[p].astype(np.float64) - t[j-1]) / (t[j] - t[j-1])
-                out[p] = prev[p] + f * (cur[p] - prev[p])
+                left = prev[1][start-prev[0]:start-prev[0]+len(p)]
+                right = cur[1][start-cur[0]:start-cur[0]+len(p)]
+                out[p] = left + f * (right - left)
             prev = cur
     check_cancelled()
     out = out.reshape(h,w)

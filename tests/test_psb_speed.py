@@ -39,6 +39,82 @@ def _recipe(doc):
 
 
 class PlaneCompressionTests(unittest.TestCase):
+    def test_staged_plane_reads_and_compresses_only_the_requested_native_rows(self):
+        from core.export_crop import ExportCrop
+        from core.psb_stream import RowPlane
+
+        source = np.arange(577 * 337, dtype=np.uint16).reshape(577, 337)[:, ::2]
+        with tempfile.TemporaryDirectory() as tmp:
+            plane = RowPlane.stage(tmp, source)
+            np.testing.assert_array_equal(plane[4:2], source[4:2])
+            np.testing.assert_array_equal(plane[-8:, :3][:], source[-8:, :3])
+            with self.assertRaises(ValueError):
+                plane[:, ::2]
+            crop = ExportCrop(37, 19, 51, 451)
+            for expected, stored in ((source, plane), (crop.cut(source), crop.cut(plane))):
+                np.testing.assert_array_equal(stored[131:309], expected[131:309])
+                self.assertEqual(_compress_plane(stored), _compress_plane(expected))
+                self.assertTrue(_zip_prediction_matches(_compress_plane(expected), stored))
+            next(Path(tmp).iterdir()).write_bytes(b'truncated')
+            with self.assertRaisesRegex(ValueError, 'Truncated'):
+                plane[:128]
+
+    def test_large_disk_backed_planes_use_bounded_worker_scratch(self):
+        from core.psb_export import _scratch_bytes, _workers
+        plane = 10242 * 7169 * 2
+        with filter_budget(10), patch('core.parallelism.physical_memory_bytes', return_value=24 << 30):
+            self.assertEqual(_workers(_scratch_bytes(plane)), 5)
+            self.assertEqual(_workers(_scratch_bytes(plane, spool=True)), 10)
+            self.assertEqual(_workers(_scratch_bytes(plane, verify=True)), 10)
+        with filter_budget(10), patch('core.parallelism.physical_memory_bytes', return_value=2 << 30):
+            self.assertEqual(_workers(_scratch_bytes(plane, verify=True)), 4)
+
+    def test_repeated_channels_read_once_and_reject_same_length_damage(self):
+        from core.psb_export import _check_channel_group
+        from core.psb_stream import DiskChannel, FileSlice
+        plane = np.random.default_rng(42).integers(65536, size=(101, 79), dtype=np.uint16)
+        encoded = _compress_plane(plane)
+        starts = []
+
+        class CountedSlice(FileSlice):
+            def blocks(self, chunk):
+                starts.append(self.start)
+                yield from super().blocks(chunk)
+
+        with tempfile.TemporaryDirectory() as tmp, patch('core.psb_export.VERIFY_INPUT_BYTES', 521), \
+                patch('core.psb_export.VERIFY_BLOCK_BYTES', 2 * plane.strides[0]):
+            path = Path(tmp)/'channels'
+            path.write_bytes(encoded * 3)
+            group = [(f'channel {i}', DiskChannel(Compression.ZIP_WITH_PREDICTION,
+                      CountedSlice(path, i * len(encoded), len(encoded))), plane) for i in range(3)]
+            with patch('core.psb_export._zip_prediction_matches', wraps=_zip_prediction_matches) as decode:
+                _check_channel_group(group)
+                self.assertEqual(decode.call_count, 1)
+            self.assertEqual(starts, [0, len(encoded), 2 * len(encoded)])
+            path.write_bytes(encoded * 2 + encoded[:-1] + bytes([encoded[-1] ^ 1]))
+            with self.assertRaisesRegex(ValueError, 'channel 2'):
+                _check_channel_group(group)
+
+    def test_cancellation_releases_open_channel_before_cleanup(self):
+        from core.psb_stream import FileSlice
+        closed = []
+
+        class Interrupted(FileSlice):
+            def blocks(self, chunk):
+                try:
+                    yield _compress_plane(np.zeros((80, 90), np.uint16))
+                finally:
+                    closed.append(True)
+
+        with patch('core.psb_export.VERIFY_BLOCK_BYTES', 180), \
+                patch('core.psb_export.check_cancelled', side_effect=[None, ProcessingCancelled]):
+            try:
+                _zip_prediction_matches(Interrupted(None, 0, 100), np.zeros((80, 90), np.uint16))
+            except ProcessingCancelled:
+                self.assertEqual(closed, [True])
+            else:
+                self.fail('Expected cancellation during verification')
+
     def test_compressed_plane_is_psd_tools_zip_with_prediction(self):
         rng = np.random.default_rng(7)
         planes = [rng.integers(0, 65536, size, dtype=np.uint16) for size in ((1, 1), (1, 9), (9, 1), (37, 53))]
@@ -118,11 +194,18 @@ class ParallelEncodingTests(unittest.TestCase):
             dict(name='edge', rgb=(zeros,)*3, alpha=alpha, mode='normal', opacity=1., visible=True)]
 
     def test_document_is_identical_to_adding_layers_one_by_one_with_any_thread_count(self):
+        from core.color_correction import _mask
         shape, specs = self._specs()
+        mask = np.arange(np.prod(shape), dtype=np.uint16).reshape(shape)
+        specs[1]['mask'] = mask
+        specs[2]['mask'] = mask.copy()
+        specs[3]['mask'] = specs[1]['alpha']
         reference = new_document(shape[1], shape[0])
         for spec in specs:
-            add_layer(reference, spec['name'], np.dstack(spec['rgb']), spec['alpha'], mode=spec['mode'],
-                      opacity=spec['opacity'], visible=spec['visible'])
+            layer = add_layer(reference, spec['name'], np.dstack(spec['rgb']), spec['alpha'],
+                              mode=spec['mode'], opacity=spec['opacity'], visible=spec['visible'])
+            if 'mask' in spec:
+                _mask(layer, spec['mask'])
         expected = _document_bytes(reference)
         for workers in (1, 8):
             doc = new_document(shape[1], shape[0])
@@ -132,8 +215,9 @@ class ParallelEncodingTests(unittest.TestCase):
                 _append_layer(doc, spec['name'], spec['mode'], spec['opacity'], spec['visible'], channels)
             with self.subTest(workers=workers):
                 self.assertEqual(_document_bytes(doc), expected)
-                # Background zeros, one opaque alpha, the grey plane and its alpha, three RGB planes.
-                self.assertEqual(counts['compressed'], 7)
+                self.assertEqual(counts['planes'], 23)
+                # The three editable masks add only one distinct plane.
+                self.assertEqual(counts['compressed'], 8)
 
 
 class MemoryRouteTests(unittest.TestCase):
@@ -153,6 +237,33 @@ class MemoryRouteTests(unittest.TestCase):
 
     def tearDown(self):
         self.tmp.cleanup()
+
+    def test_spooled_channels_radial_masks_and_tiff_round_trip(self):
+        points = [[1., 1.], [1.9841, .7452], [3.95, .342], [5.75, .2]]
+        self.params['radial_profiles'] = {name:dict(enabled=True, points=points)
+                                          for name in ('mgn', 'tangential')}
+        folder, old, new, package, _ = self._both('corona radial · 日食')
+        spooled = self.root/'spooled.psb'
+        with patch.object(PSDImage, 'open', side_effect=AssertionError('full document read')):
+            export_psb_layers(package, spooled, disk_backed=True)
+        self._assert_same_psb(new, spooled)
+        self._assert_same_psb(old, spooled)
+        masked = [layer for layer in package.layers if layer.mask is not None]
+        self.assertEqual(len(masked), 2)
+        import tifffile
+        for layer in masked:
+            np.testing.assert_array_equal(tifffile.imread(folder/layer.record['mask_file']), layer.mask)
+            self.assertEqual(layer.alpha[32, 40], 0)
+            self.assertEqual(layer.mask[32, 40], 65535)
+        self.assertFalse(list(self.root.glob('.psb-planes-*')))
+
+    def test_spool_failure_removes_partial_output(self):
+        package = build_layer_package(FilterWorker(), self.source, self.params, self.display,
+                                      'eclipse.tif', rgb=self.rgb)
+        with patch('core.psb_export._write_merged_rgb', side_effect=OSError('disk full')):
+            with self.assertRaisesRegex(OSError, 'disk full'):
+                export_psb_layers(package, self.root/'failed.psb', disk_backed=True)
+        self.assertEqual(list(self.root.iterdir()), [])
 
     def test_psb_worker_limit_and_separate_verify_reservation(self):
         from core.psb_export import _workspace
@@ -235,6 +346,9 @@ class MemoryRouteTests(unittest.TestCase):
         image, mask = prominence_layer(self.rgb, p, settings)
         _, old, new, package, report = self._both('corrected', (image, mask, settings), color_correction=True)
         self._assert_same_psb(old, new)
+        spooled = self.root/'correction-spooled.psb'
+        export_psb_layers(package, spooled, color_correction=True, disk_backed=True)
+        self._assert_same_psb(new, spooled)
         self.assertIsNotNone(report['color_correction'])
         self.assertIsNotNone(package.layers[-1].mask)
 

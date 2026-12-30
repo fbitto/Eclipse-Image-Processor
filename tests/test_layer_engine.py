@@ -50,6 +50,24 @@ class IndependentLayerTests(unittest.TestCase):
         np.testing.assert_array_equal(actual,expected.astype(np.float32))
         np.testing.assert_array_equal(self.source,before)
 
+    def test_share_only_identical_read_only_alpha_on_one_source(self):
+        from core.memory import MemoryBudget
+        memory = MemoryBudget(limit=1 << 20)
+        engine = LayerEngine(memory)
+        first = engine.layer(self.worker, self.source, self.p, 'mgn')
+        before = memory.used
+        second = engine.layer(self.worker, self.source, self.p, 'wow')
+        self.assertIs(first['alpha'], second['alpha'])
+        self.assertFalse(second['alpha'].flags.writeable)
+        self.assertEqual(memory.used - before, second['image'].nbytes)
+        valid = np.ones(self.source.shape, bool)
+        valid[-1, -1] = False
+        changed = engine.layer(self.worker, self.source, dict(self.p, valid_mask=valid), 'wow')
+        self.assertIsNot(changed['alpha'], first['alpha'])
+        self.assertEqual(changed['alpha'][-1, -1], 0)
+        self.assertEqual(first['alpha'][-1, -1], 65535)
+        self.assertEqual(memory.reserved, 0)
+
     def test_opacity_toggle_display_and_unrelated_parameter_edits_reuse_filters(self):
         first=self.engine.render(self.worker,self.source,self.p,self.display)
         self.p['mgn_opacity']=70

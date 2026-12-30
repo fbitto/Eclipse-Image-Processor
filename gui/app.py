@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (
     QMainWindow,
     QMessageBox,
     QPushButton,
-    QProgressBar,
+    QStackedLayout,
     QScrollArea,
     QSizePolicy,
     QSlider,
@@ -39,6 +39,7 @@ from gui.source_crop import SourceDialog, preview_backdrop, prompt_on_open
 from gui.source_jobs import prepare_edit
 from core.source_crop import SourceCrop
 from gui.export_worker import ExportThread
+from gui.job_progress import JobProgress
 from gui.status_log import StatusLog
 from gui.image_view import ImageView
 from gui.background_controls import BackgroundExtraction
@@ -142,6 +143,7 @@ class EclipseProcessorApp(QMainWindow):
         self._crop_backdrop = None
         self._reference_is_draft = False
         self.background=BackgroundExtraction(self)
+        self.radial_profiles = {}
         self._build_ui()
         initialize_filter_defaults(self)
         for checkbox in self.findChildren(QCheckBox):
@@ -187,14 +189,20 @@ class EclipseProcessorApp(QMainWindow):
         zoom_row.addWidget(self.lbl_view_state)
         self.zoom_toolbar=QWidget()
         self.zoom_toolbar.setLayout(zoom_row)
-        view_header=QHBoxLayout()
-        view_header.addWidget(self.zoom_toolbar,stretch=1)
-        self.btn_cancel_export=QPushButton('Cancel export')
-        self.btn_cancel_export.setToolTip('Stop the export at the next safe point. A temporary write may finish first. Cancellation ends when EIP starts publishing the files.')
+        self.view_header = QStackedLayout()
+        self.view_header.addWidget(self.zoom_toolbar)
+        self.preview_panel = JobProgress('preview')
+        self.preview_panel.cancel.clicked.connect(self.cancel_preview)
+        self.view_header.addWidget(self.preview_panel)
+        self.preview_panel.delay.timeout.connect(self._update_progress_header)
+        self.filter_worker.progress.connect(self._on_preview_progress, Qt.ConnectionType.QueuedConnection)
+        self.export_panel = JobProgress('export')
+        self.export_panel.delay.timeout.connect(self._update_progress_header)
+        self.export_progress = self.export_panel.bar
+        self.btn_cancel_export = self.export_panel.cancel
         self.btn_cancel_export.clicked.connect(self.cancel_export)
-        self.btn_cancel_export.hide()
-        view_header.addWidget(self.btn_cancel_export)
-        viewer_layout.addLayout(view_header)
+        self.view_header.addWidget(self.export_panel)
+        viewer_layout.addLayout(self.view_header)
         self.image_label=ImageView()
         from .export_crop import CropControls
         self.export_crop = CropControls(self.image_label, zoom_row)
@@ -203,6 +211,8 @@ class EclipseProcessorApp(QMainWindow):
         self.edit_source.setEnabled(False)
         self.edit_source.clicked.connect(self.edit_source_crop)
         zoom_row.insertWidget(5, self.edit_source)
+        from .edit_session import EditSession
+        self.edits = EditSession(self, viewer_layout)
         viewer_layout.addWidget(self.export_crop)
         self.image_label.circle_center_requested.connect(self.on_circle_center_requested)
         self.image_label.view_changed.connect(self._update_view_scale_label)
@@ -278,7 +288,7 @@ class EclipseProcessorApp(QMainWindow):
         self.chk_verify_preview.setChecked(False)
         self.chk_verify_preview.setToolTip('Use native pixels for calculations in Fit view. This needs more memory. Export can reuse matching layers. At 50%, calculations always use half resolution.')
         self.chk_verify_preview.toggled.connect(self.dispatch_pipeline_request_if_auto)
-        view_header.insertWidget(1,self.chk_verify_preview)
+        zoom_row.addWidget(self.chk_verify_preview)
         right_layout.addWidget(top_header_panel)
 
         scroll_area = QScrollArea()
@@ -796,15 +806,23 @@ class EclipseProcessorApp(QMainWindow):
         layout.addSpacing(8)
         layout=create_filter_group('EXPORT',layout)
 
-        self.chk_export_layers = QCheckBox("Also export editable Photoshop layers")
+        self.chk_export_layers = QCheckBox("Also export editable layers")
         self.chk_export_layers.setChecked(True)
         self.chk_export_layers.setStyleSheet("QCheckBox { color: #dddddd; font-size: 11px; }")
-        self.chk_export_layers.setToolTip('Add editable 16-bit layers to the regular export. Choose a Photoshop document or a folder of TIFF layers. Active filters keep their individual layers and opacities.')
+        self.chk_export_layers.setToolTip(
+            'Keep each active filter and ACHF variant on its own layer with its chosen opacity. '
+            'Choose PSB for Photoshop or Affinity, or separate TIFF layers with a Photoshop script. '
+            'Use the main TIFF for the exact flat composition.')
         layout.addWidget(self.chk_export_layers)
         self.combo_layers_format = ScrollSafeComboBox()
-        self.combo_layers_format.addItem("Photoshop · PSB (16-bit layers)", "psb")
+        self.combo_layers_format.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.combo_layers_format.setAccessibleName("Editable layer format")
+        self.combo_layers_format.addItem("PSB · Photoshop and Affinity (16-bit)", "psb")
         self.combo_layers_format.addItem("TIFF layers + Photoshop script", "tiff")
-        self.combo_layers_format.setToolTip('Choose PSB for one layered Photoshop file or TIFF for separate layer files and a Photoshop assembly script. Both include active ACHF variants.')
+        self.combo_layers_format.setToolTip(
+            'Open the 16-bit PSB directly in Photoshop or Affinity. In Affinity, expand a layer '
+            'to see its mask. Use Save As to keep an editable Affinity copy.\n\n'
+            'The TIFF folder contains separate layers and a JSX script for Photoshop only.')
         layout.addWidget(self.combo_layers_format)
         self.combo_input_state = ScrollSafeComboBox()
         # Use a Qt list rather than the native macOS popup, whose light item
@@ -851,18 +869,13 @@ class EclipseProcessorApp(QMainWindow):
         self.combo_input_state.setToolTip('Choose Linear for unstretched data or Non-linear for an image with a display stretch. Linear enables background equalization and emission protection. This declaration preserves the pixels.')
         self.combo_input_state.currentIndexChanged.connect(self.on_input_state_changed)
         self.btn_export = QPushButton("Export Final Image")
-        self.btn_export.setToolTip('Save the working image or export crop at native resolution. EIP writes a 16-bit RGB TIFF, JPEG preview, settings JSON and working source files. Enable editable layers to add a PSB or TIFF layer folder.')
+        self.btn_export.setToolTip('Save the working image or export crop at native resolution. EIP writes a 16-bit RGB TIFF, JPEG preview, settings JSON and working source files. Enable editable layers to add a PSB for Photoshop or Affinity, or a TIFF layer folder with a Photoshop script.')
         self.btn_export.clicked.connect(self.export_image_action)
         self.btn_save_settings = QPushButton("Save Settings Only")
         self.btn_save_settings.setToolTip('Save the source path, crop and adjustments as an EIP settings JSON. Keep the original file to reopen the project. EIP can ask for its new location if it moves.')
         self.btn_save_settings.clicked.connect(self.save_settings_action)
         layout.addWidget(self.btn_save_settings)
         layout.addWidget(self.btn_export)
-        self.export_progress = QProgressBar()
-        self.export_progress.setRange(0,100)
-        self.export_progress.setToolTip('Track completed export steps. A long filter or file write can leave the percentage unchanged. Open Log for times and memory use.')
-        self.export_progress.hide()
-        layout.addWidget(self.export_progress)
 
     def _show_status_log(self):
         self.status_log_window.flush()
@@ -970,6 +983,7 @@ class EclipseProcessorApp(QMainWindow):
             return
         self._restoring_settings = True
         try:
+            self.radial_profiles = {}
             reset_filter_defaults(self, ael=True)
             self.combo_normalization_mode.setCurrentIndex(0)
             self.chk_statistics_lunar.setChecked(True)
@@ -1322,6 +1336,9 @@ class EclipseProcessorApp(QMainWindow):
         params['background_extraction']=self.background.report
         if self.background.nxt_report is not None and not self.background.dirty:
             params['nxt'] = self.background.nxt_report
+        if self.radial_profiles:
+            from copy import deepcopy
+            params['radial_profiles'] = deepcopy(self.radial_profiles)
         if unscaled:
             return params
         params = prepare_parameters(params, self.full_raw_image.shape[:2],
@@ -1375,19 +1392,50 @@ class EclipseProcessorApp(QMainWindow):
     def _set_filter_busy(self, busy):
         self.is_processing = busy
         self.btn_export.setEnabled(not busy)
-        self._update_preview_spinner()
+        if busy:
+            self.preview_panel.begin('Calculating preview filters…', cancellable=True)
+            self._update_progress_header()
 
-    def _update_preview_spinner(self):
-        thread = self._presentation_thread
-        rendering = thread is not None and thread.args[0]['native']
-        self.image_label.set_filter_busy(self.is_processing or rendering)
+    def _on_preview_progress(self, value, label):
+        if self.is_processing:
+            self.preview_panel.advance(value, f'Preview · {label}')
+
+    def cancel_preview(self):
+        if self.is_processing:
+            self.preview_panel.request_cancel()
+            self.filter_worker.cancel()
+
+    def _update_progress_header(self):
+        # A presentation can finish while an export is preparing or running.
+        # Give export priority through both the spinner and progress bar phases.
+        panel = self.export_panel if self.export_panel.timer.isActive() else self.preview_panel
+        quick = panel.delay.isActive()
+        self.image_label.set_filter_busy(quick)
+        self.view_header.setCurrentWidget(panel if panel.timer.isActive() and not quick else self.zoom_toolbar)
+
+    def _update_preview_render(self):
+        if self.is_processing:
+            return
+        panel = self.preview_panel
+        if self._presentation_thread is not None:
+            if not panel.timer.isActive() or panel.cancelling:
+                panel.begin('Rendering preview…', cancellable=False)
+            else:
+                panel.cancel.hide()
+                panel.advance(panel.bar.value(), 'Rendering preview…')
+        else:
+            panel.finish('Preview ended')
+        self._update_progress_header()
 
     def on_processing_cancelled(self):
         """Keep the last accepted preview and start only the latest paused edit."""
+        cancelled = self.preview_panel.cancelling
         self._set_filter_busy(False)
+        self._update_preview_render()
         self._running_revision = None
         self._running_image = None
-        self.status_label.setText('Status: Waiting for slider adjustments...' if self.auto_calculate
+        self.status_label.setText('Status: Preview cancelled' if cancelled else
+                                  'Status: Waiting for slider adjustments...' if self.auto_calculate
                                   else 'Status: Settings changed — recalculate')
         self.status_label.setStyleSheet('color: #e5a00d; font-weight: bold;')
         self._dispatch_pending_preview()
@@ -1395,6 +1443,7 @@ class EclipseProcessorApp(QMainWindow):
 
     def on_processing_failed(self, message: str):
         self._set_filter_busy(False)
+        self._update_preview_render()
         self._running_revision = None
         self._running_image = None
         self.status_label.setText(f"Status: Processing failed — {message}")
@@ -1431,6 +1480,7 @@ class EclipseProcessorApp(QMainWindow):
                                       (self.auto_calculate or self._pending_manual) else
                                       "Status: Settings changed — recalculate")
             self.status_label.setStyleSheet("color: #e5a00d; font-weight: bold;")
+        self._update_preview_render()
         self._dispatch_pending_preview()
         self._log_processing_end("FILTERS", "Calculated")
 
@@ -1850,6 +1900,8 @@ class EclipseProcessorApp(QMainWindow):
             if job and dialog.latest and dialog.latest[0] == dialog.selected():
                 job['preview'] = dialog.latest[1]
                 job['preview_is_draft'] = dialog.latest_is_draft
+            if job:
+                self.edits.record(capture_settings(self))
             self._prepare_canvas(dialog.original, dialog.selected(), job['project'] if job else None, job)
         elif (result and dialog.job and dialog.reference
               and self.filtered_reference is dialog.reference[1]
@@ -2017,10 +2069,12 @@ class EclipseProcessorApp(QMainWindow):
             self.apply_ui_level(recalculate=False)
             self.dispatch_pipeline_request_if_auto()
             self.render_matrix_to_screen()
+            self.edits.loaded()
             missing = loaded['missing']
             self.status_label.setText(f"Status: Loaded {os.path.basename(file_path)} (X:{cx_full}, Y:{cy_full}, R:{r_full}); {missing} missing pixels")
             self.status_label.setStyleSheet("color: #00ff00; font-weight: bold;")
         except Exception as error:
+            self.edits.pending = None
             self._show_load_error(error)
         finally:
             thread.deleteLater()
@@ -2064,9 +2118,25 @@ class EclipseProcessorApp(QMainWindow):
         self.recalculation_timer.stop()
         crop = self.export_crop.selection
         if crop:
-            crop = self.export_crop.choose(self, self.full_source_rgb is not None,
-                self.chk_export_layers.isChecked() and self.combo_layers_format.currentData() == 'psb',
-                self.chk_nxt_post.isChecked() and bool(self.sl_nxt_post_intensity.value() or self.sl_nxt_post_colour.value()))
+            from core.radial_profile import mask_count
+            layered = self.chk_export_layers.isChecked()
+            try:
+                masks = (mask_count(self.collect_filter_parameters(None, unscaled=True))
+                         if layered and self.radial_profiles else 0)
+                display = self.collect_display_parameters()
+                grades = display.get('neutral_grade') is not None
+                grade_radius = self.background.geometry()[2] if grades else None
+            except (TypeError, ValueError, OverflowError) as error:
+                self.status_label.setText(f"Status: Export failed - {error}")
+                if pending_preview:
+                    self.dispatch_pipeline_request_if_auto()
+                return
+            crop = self.export_crop.choose(
+                self, self.full_source_rgb is not None,
+                layered and self.combo_layers_format.currentData() == 'psb', bool(display.get('nxt_post')),
+                masks=masks, grades=grades, grade_radius=grade_radius,
+                dark=bool(display['dark_structure']['amount']),
+                prominences=self.chk_prominences.isEnabled() and self.chk_prominences.isChecked())
             if crop is None:
                 if pending_preview:
                     self.dispatch_pipeline_request_if_auto()
@@ -2129,29 +2199,32 @@ class EclipseProcessorApp(QMainWindow):
         self._export_thread = ExportThread(request, self, snapshot_engine=engine_for(self.filter_worker))
         self._export_thread.source_identity = self.full_raw_image
         self._export_thread.finished.connect(self._on_export_finished)
-        self.export_progress.setValue(0)
-        self.export_progress.setFormat("Preparing export — %p%")
-        self.export_progress.show()
+        self.show_export_progress('Preparing export…', cancellable=True)
         self._export_thread.progress.connect(self._on_export_progress)
-        self.btn_cancel_export.setEnabled(True)
-        self.btn_cancel_export.show()
         self._export_thread.start()
+
+    def show_export_progress(self, label, *, cancellable):
+        self.export_panel.begin(label, cancellable=cancellable)
+        self._update_progress_header()
+
+    def hide_export_progress(self, result):
+        self.export_panel.finish(result)
+        self._update_progress_header()
 
     def cancel_export(self):
         if self._export_thread is not None and self._export_thread.cancel():
-            self.btn_cancel_export.setEnabled(False)
+            self.export_panel.request_cancel()
             self.status_label.setText('Status: Cancelling export at the next safe checkpoint...')
-            self.export_progress.setFormat('Cancelling export — %p%')
 
     def _on_export_progress(self, value, label):
-        if label == 'Publishing export':self.btn_cancel_export.setEnabled(False)
-        self.export_progress.setValue(value)
-        self.export_progress.setFormat(label+" — %p%")
+        if self.sender() is self._export_thread and self._export_thread is not None:
+            self.export_panel.advance(value, label)
 
     def _on_export_finished(self):
         thread = self._export_thread
         self._export_thread = None
-        self.btn_cancel_export.hide()
+        self.hide_export_progress("Export cancelled" if thread.cancelled else
+                                  "Export complete" if thread.error is None else "Export failed")
         self.export_crop.setEnabled(True)
         if (getattr(thread,'source_identity',None) is self.full_raw_image
                 and not (thread.request.get('crop') and thread.request['crop'].mode == 'first')
@@ -2167,8 +2240,6 @@ class EclipseProcessorApp(QMainWindow):
             self.status_label.setText(f"Status: Export failed - {thread.error}")
             self.status_label.setToolTip(f"Export failed: {thread.error}\nOpen Log for the traceback and resource usage.")
             self.status_label.setStyleSheet("color: #ff3333; font-weight: bold;")
-        self.export_progress.setValue(100 if thread.error is None and not thread.cancelled else self.export_progress.value())
-        self.export_progress.setFormat("Export cancelled" if thread.cancelled else "Export complete" if thread.error is None else "Export failed")
         thread.deleteLater()
         self._log_processing_end("EXPORT", "Cancelled" if thread.cancelled else "Complete" if thread.error is None else "Failed")
         self._finish_close()
@@ -2221,7 +2292,8 @@ class EclipseProcessorApp(QMainWindow):
                 prominence_saturation=self.sl_prominence_saturation.value()/100,
                 prominence_contrast=self.sl_prominence_contrast.value()/20,
                 prominence_edge_softness=self.sl_prominence_edge_softness.value()/10,
-                warmth_background=self.background.warmth_parameters(),
+                # A queued preview must not change the running preparation's sky samples.
+                warmth_background=self.background.warmth_parameters(read_only=self.background.thread is not None),
                 prominence_view=self.prominence_view.currentData(),
                 colour_cache=self._colour_cache, preview_cache=self._preview_colour_cache,
                 set_luminosity=set_luminosity,
@@ -2288,7 +2360,7 @@ class EclipseProcessorApp(QMainWindow):
             self.nxt_progress = progress(self, job['nxt_cancel'], 'Rendering NXT postprocessing…')
         self._presentation_thread = TaskThread(render_snapshot, job, parent=self)
         self._presentation_thread.finished.connect(self._on_presentation_finished)
-        self._update_preview_spinner()
+        self._update_preview_render()
         self._presentation_thread.start()
 
     def _on_presentation_finished(self):
@@ -2348,7 +2420,7 @@ class EclipseProcessorApp(QMainWindow):
         thread.args = ()
         thread.deleteLater()
         self._start_presentation()
-        self._update_preview_spinner()
+        self._update_preview_render()
         self._finish_close()
 
     def _install_display_pixels(self, display_img, native_pixels=None):
@@ -2422,6 +2494,8 @@ class EclipseProcessorApp(QMainWindow):
     def closeEvent(self, event: QCloseEvent):
         """Defer closing until background tasks finish; keep Qt responsive."""
         self._closing = True
+        if self.edits.editor:
+            self.edits.editor.reject()
         if self._source_dialog is not None:
             self._source_dialog.reject()
         if self._load_thread is not None and hasattr(self._load_thread, 'cancel'):
@@ -2444,7 +2518,7 @@ class EclipseProcessorApp(QMainWindow):
         busy = (self._source_dialog is not None or self._export_thread is not None or self._load_thread is not None
                 or self._half_thread is not None or self._geometry_thread is not None or self._presentation_thread is not None
                 or self.background.thread is not None or self.nxt_test_thread is not None
-                or self.persistent_thread.isRunning())
+                or self.persistent_thread.isRunning() or not self.edits.close())
         if busy:
             self.control_sidebar.setEnabled(False)
             self.zoom_toolbar.setEnabled(False)

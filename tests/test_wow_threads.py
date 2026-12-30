@@ -74,6 +74,18 @@ class ThreadedWowTests(unittest.TestCase):
             with self.subTest(workers=workers), filter_budget(workers):
                 np.testing.assert_array_equal(wow.wow_edge_aware(self.image, self.valid, n_scales=8), expected)
 
+    def test_zero_neighbor_support_and_masked_extreme_taps(self):
+        c = np.arange(121, dtype=np.float32).reshape(11, 11)
+        valid = np.zeros_like(c, dtype=bool)
+        valid[5, 5] = True
+        c[5, 6] = 2.e19
+        for bilateral in (True, False):
+            result = wow._paired_b3_step(c, valid, 1, bilateral)
+            expected = _old_paired_b3_step(c, valid, 1, bilateral)
+            for actual, ref in zip(result, expected):
+                np.testing.assert_array_equal(actual, ref)
+            self.assertFalse(result[2].any())
+
     def test_parts_match_the_previous_code_at_steps_wider_than_a_block(self):
         c = np.where(self.valid, self.image, 0).astype(np.float32)
         for step in (1, 16, 128, 256):

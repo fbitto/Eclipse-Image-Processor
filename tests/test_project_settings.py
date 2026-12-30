@@ -21,6 +21,25 @@ class ProjectSettingsTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):cls.app=QApplication.instance() or QApplication([])
 
+    def test_layer_format_keeps_version_five_selector_records(self):
+        w = EclipseProcessorApp()
+        self.addCleanup(close_window, w)
+        w.auto_calculate = False
+        combo = w.combo_layers_format
+        for index, (key, text) in enumerate((('psb', 'Photoshop · PSB (16-bit layers)'),
+                                             ('tiff', 'TIFF layers + Photoshop script'))):
+            combo.setCurrentIndex(index)
+            settings = capture_settings(w)
+            record = settings['controls']['combo_layers_format']
+            self.assertEqual(record, dict(kind='combo', value=index, text=text))
+            combo.setCurrentIndex(1 - index)
+            restore_settings(w, settings)
+            self.assertEqual(combo.currentData(), key)
+            record['value'] = 1 - index
+            with self.assertRaisesRegex(ValueError, 'combo_layers_format'):
+                restore_settings(w, settings)
+            self.assertEqual(combo.currentData(), key)
+
     def test_export_crop_settings_round_trip_and_old_settings_clear_crop(self):
         from core.export_crop import ExportCrop
         w = EclipseProcessorApp()

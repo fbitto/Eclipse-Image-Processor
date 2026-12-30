@@ -32,6 +32,26 @@ class OptimizationTests(unittest.TestCase):
                     np.testing.assert_allclose(actual, expected, rtol=2e-7, atol=1e-12)
                     self.assertEqual(actual.dtype, expected.dtype)
 
+    def test_masked_mgn_strips_preserve_both_blurs_and_excluded_targets(self):
+        rng = np.random.default_rng(42)
+        image = rng.uniform(.1, 9., (1231, 117)).astype(np.float32)
+        image[500:530, :40] = np.nan
+        image[1024, 51] = np.inf
+        targets = np.isfinite(image)
+        valid = targets.copy()
+        valid[490:522, 62:72] = False
+        worker = MaskedWorker(FilterWorker(), valid, targets)
+        args = (image, 83, 32, 70, 70, 3, (1.25, 4., 40.), (.5, 0., 1.2))
+        source = image.copy()
+        with patch('core.masked_filters.MGN_ROWS', len(image)):
+            expected = worker.run_mgn_native(*args)
+        actual = worker.run_mgn_native(*args)
+        np.testing.assert_array_equal(actual, expected)
+        np.testing.assert_array_equal(image, source)
+        self.assertTrue(np.isfinite(actual[512, 62]))
+        self.assertTrue(np.isnan(actual[512, 67]))  # No support at the smallest scale.
+        self.assertTrue((actual[~targets] == 0).all())
+
     def test_mgn_parallel_reduction_equals_serial_with_and_without_mask(self):
         a = np.random.default_rng(3).uniform(.1, 9, (512, 512)).astype(np.float32)
         valid = np.ones(a.shape, bool)

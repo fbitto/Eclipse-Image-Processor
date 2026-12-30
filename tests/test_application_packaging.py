@@ -53,6 +53,8 @@ class ApplicationPackagingTests(unittest.TestCase):
                 self.assertEqual(command[command.index('--icon')+1],str(root/'assets'/('Eclipse_Image_Processor'+suffix)))
                 self.assertIn(f'{root / "assets" / "Eclipse_Image_Processor.png"}:assets',command)
                 self.assertIn(f'{root / "docs" / "third-party"}:docs/third-party',command)
+                for notice in ('ATTRIBUTIONS.md', 'LICENSE'):
+                    self.assertIn(f'{root / notice}:.', command)
                 if platform=='darwin':
                     data=plistlib.loads((root/'dist'/'Eclipse Image Processor.app'/'Contents'/'Info.plist').read_bytes())
                     self.assertEqual(data['CFBundleShortVersionString'],APP_VERSION)
@@ -69,4 +71,5 @@ class ApplicationPackagingTests(unittest.TestCase):
                     resource=Path(command[command.index('--version-file')+1]).read_text()
                     ast.parse(resource)
                     self.assertIn(f"StringStruct('FileVersion', '{APP_VERSION}')",resource)
+                    self.assertIn(f"StringStruct('ProductVersion', '{APP_VERSION}')",resource)
                     self.assertIn(f'filevers={tuple(int(part) for part in APP_VERSION.split("."))+(0,)!r}',resource)

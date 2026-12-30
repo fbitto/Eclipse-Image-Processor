@@ -15,13 +15,65 @@ BLOCK_SIZE = 65536
 MAX_WORKERS = 4
 
 
-def scratch_bytes(pixels, *, table_bytes=None):
+def sample_blocks(size, block_size=262144):
+    for start in range(0, size, block_size):
+        check_cancelled()
+        yield slice(start, min(start + block_size, size))
+
+
+def radial_groups(r, m, bin_px=None, *, edges=None, first_bin=0, sort_by_radius=False, block_size=262144):
+    """Return counts, offsets and flat pixel indices for successive annuli.
+
+    Scatter valid pixels in row order, preserving ties across blocks.
+    Explicit edges keep all bins, including empty ones, and exclude the upper edge.
+    For exact radii, sort bands of 64 whole rings to amortize small sorts.
+    """
+    group = 64 if sort_by_radius else 1
+    radii, valid = r.ravel(), m.ravel()
+    if edges is not None:
+        valid = valid & (radii >= edges[0]) & (radii < edges[-1])
+    def ring_ids(values):
+        if edges is not None:
+            return np.searchsorted(edges, values, side='right') - 1
+        return np.floor(values / bin_px).astype(np.int64) - first_bin
+
+    size = len(edges) - 1 if edges is not None else int(r.max(where=m, initial=0) / bin_px) - first_bin + 1
+    count = np.zeros(size, dtype=np.int64)
+    for sl in sample_blocks(r.size, block_size):
+        rings = ring_ids(radii[sl][valid[sl]])
+        count += np.bincount(rings, minlength=size)
+    if edges is None:
+        count = np.trim_zeros(count, 'b')
+    cuts = np.r_[0, np.cumsum(count)]
+    dtype = np.uint32 if r.size <= np.iinfo(np.uint32).max else np.intp
+    pos = np.empty(cuts[-1], dtype)
+    starts = cuts[:-1:group]
+    offsets = starts.copy()
+    for sl in sample_blocks(r.size, block_size):
+        ids = np.flatnonzero(valid[sl]) + sl.start
+        bands = ring_ids(radii[ids]) // group
+        order = np.argsort(bands, kind='stable')
+        begin = 0
+        for b, length in enumerate(np.bincount(bands)):
+            if length:
+                pos[offsets[b]:offsets[b]+length] = ids[order[begin:begin+length]]
+                offsets[b] += length
+                begin += length
+    if sort_by_radius:
+        for start, stop in zip(starts, offsets):
+            check_cancelled()
+            indices = pos[start:stop]
+            indices[:] = indices[np.argsort(radii[indices], kind='stable')]
+    return count, cuts, pos
+
+
+def scratch_bytes(pixels, *, table_bytes=None, bounded=False):
     """Allow for sample sorting and bounded per-worker interpolation, including ties."""
     blocks = 256 * min(pixels, BLOCK_SIZE * MAX_WORKERS)
     if table_bytes is not None:
-        # Sort keys, order, sample and target vectors coexist with the
-        # quantile table. Interpolation begins after sorting storage is freed.
-        return (96 * pixels + table_bytes + blocks) * 5 // 4
+        # Native geometry, observed inputs, compact positions and rank output.
+        # Confidence weighting needs additional full-frame statistics.
+        return ((56 if bounded else 96) * pixels + table_bytes + blocks) * 5 // 4
     return 128 * pixels + blocks
 
 
@@ -50,38 +102,32 @@ def rhef_continuous_normalize(image, radii, bin_px=2., application_radius=0.,
     if position_angles is not None and np.shape(position_angles) != a.shape:
         raise ValueError("RHEF position angles must match image")
     out = np.full(a.shape, np.nan, dtype=dtype)
-    ids = np.flatnonzero(mask)
-    if not ids.size:
+    if not mask.any():
         return out
-    rr = r.ravel()[ids]
-    bins = np.floor(rr / bin_px).astype(np.int64)
-    first = bins.min()
-    bins -= first
-    del rr
-    counts = np.bincount(bins)
+    # Keep the int64 offset for the original interpolation precision.
+    first = np.int64(np.floor(r.min(where=mask, initial=np.inf) / bin_px))
+    counts, cuts, ids = radial_groups(r, mask, bin_px, first_bin=first)
     table = np.full((len(counts), quantile_count), np.nan, dtype=dtype)
-    order = np.argsort(bins, kind="stable")
-    cuts = np.r_[0, np.cumsum(counts)]
-    values = np.log(a.ravel()[ids])
+    flat_a, flat_r = a.ravel(), r.ravel()
     probabilities = np.linspace(0, 1, quantile_count)
     for k in np.flatnonzero(counts >= min_count):
         check_cancelled()
-        table[k] = np.quantile(values[order[cuts[k]:cuts[k + 1]]], probabilities)
-    del values, order, bins, mask
+        table[k] = np.quantile(np.log(flat_a[ids[cuts[k]:cuts[k+1]]]), probabilities)
+    del ids
     if target_valid is not None:
-        targets = np.asarray(target_valid, bool) & np.isfinite(a) & (a > 0) & np.isfinite(r) & (r >= application_radius)
-        ids = np.flatnonzero(targets)
-        del targets
+        mask = np.asarray(target_valid, bool) & np.isfinite(a) & (a > 0) & np.isfinite(r) & (r >= application_radius)
+    targets = mask.ravel()
     # Sparse rings never validate adjacent cells. Cache the support before
     # replacing undefined quantiles with zero for the weighted sums.
     populated = np.isfinite(table[:, 0])
     np.nan_to_num(table, copy=False)
     angles = None if position_angles is None else np.asarray(position_angles, np.float32).ravel()
-    flat_a, flat_r = a.ravel(), r.ravel()
 
     def interpolate(start):
         check_cancelled()
-        use = ids[start:start + BLOCK_SIZE]
+        use = np.flatnonzero(targets[start:start + BLOCK_SIZE]) + start
+        if not use.size:
+            return
         radii_block = flat_r[use]
         bins = np.floor(radii_block / bin_px).astype(np.int64) - first
         eligible = (bins >= 0) & (bins < len(counts))
@@ -142,7 +188,7 @@ def rhef_continuous_normalize(image, radii, bin_px=2., application_radius=0.,
         ties = upper > lower
         ranks[ties] = (lower[ties] + upper[ties] - 1) / (2 * (quantile_count - 1))
         out.ravel()[use] = ranks
-    map_in_threads(interpolate, range(0, ids.size, BLOCK_SIZE), workers=min(MAX_WORKERS, filter_cpu_budget()))
+    map_in_threads(interpolate, range(0, targets.size, BLOCK_SIZE), workers=min(MAX_WORKERS, filter_cpu_budget()))
     return out
 
 

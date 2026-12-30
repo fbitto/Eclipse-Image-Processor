@@ -1,5 +1,7 @@
 # Performance optimization handoff
 
+> Historical plan. For new work, use the [current roadmap](roadmap/README.md). The earlier runtime target below has been retired.
+
 **Planned work · 25 December 2026 · EIP 0.7.3**
 
 Start with **memory estimates and filter scheduling**. Aim to bring the median time for ten full-resolution filters down to 120 seconds on the reference Mac. The logged run took 166.744 seconds, so the gap is 46.744 seconds. Preserve image quality, resolution, numerical behavior and memory safety even if the target remains out of reach.

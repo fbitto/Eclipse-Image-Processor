@@ -7,6 +7,23 @@ from core.filters import FilterWorker, rhef_normalize
 
 
 class ContinuousRHEFTests(unittest.TestCase):
+    def test_only_observed_radii_set_the_quantile_table_extent(self):
+        image = np.tile(np.arange(1., 18.), (4, 1))
+        radii = np.broadcast_to(np.array([1., 3., 5., 7.])[:, None], image.shape).copy()
+        samples = np.ones(image.shape, bool)
+        samples[:, -1] = False
+        radii[0, :2] = [np.nan, np.inf]
+        for precision in (True, False):
+            def ranks(r):
+                return rhef_continuous_normalize(image, r, valid=samples, target_valid=image > 0,
+                                                 reference_precision=precision)
+            expected = ranks(radii)
+            shifted = radii + 4096
+            shifted[3, -1] = 8192.
+            expected[3, -1] = np.nan
+            np.testing.assert_array_equal(ranks(shifted), expected)
+            self.assertTrue(np.isfinite(expected[:3, -1]).all())
+
     def test_interpolated_quantiles_match_independent_scalar_reference(self):
         r = np.linspace(.1, 3.9, 80).reshape(8, 10)
         a = np.random.default_rng(17).uniform(1, 100, r.shape)

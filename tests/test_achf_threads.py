@@ -131,6 +131,23 @@ class ThreadedAchfTests(unittest.TestCase):
                 np.testing.assert_array_equal(
                     achf.angular_highpass(logged, self.mask, self.cx, self.cy, self.radius, 4.), expected)
 
+    def test_outer_blur_and_signed_display_preserve_support_and_input(self):
+        source = self.image.copy()
+        source[~self.mask] = np.nan
+        original = source.copy()
+        for sigma in (0., 4., 16.):
+            with self.subTest(sigma=sigma):
+                den = achf.gaussian(self.mask.astype(np.float32), sigma)
+                num = achf.gaussian(np.where(self.mask, source, 0.), sigma)
+                expected = np.where(self.mask & (den >= .25), num / np.maximum(den, 1e-12), np.nan)
+                actual, support = achf.normalized_gaussian(source, self.mask, sigma, return_support=True)
+                np.testing.assert_array_equal(actual, expected)
+                np.testing.assert_array_equal(support, den)
+                display, _ = achf.signed_detail_layer(actual, self.mask, .8, 1.3)
+                curve = .5 + .5*np.tanh(1.3*expected.astype(float)/(2.5*.8))
+                np.testing.assert_array_equal(display, curve.astype(np.float32))
+                np.testing.assert_array_equal(source, original)
+
 
 if __name__ == '__main__':
     unittest.main()

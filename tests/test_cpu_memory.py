@@ -44,6 +44,45 @@ class MemoryTests(unittest.TestCase):
                         self.fail()
                 self.assertEqual(memory.reserved, 0)
 
+    def test_cached_preparation_exact_fit_and_one_byte_short(self):
+        worker = FilterWorker()
+        self.engine.prepare(worker, self.source, self.params)
+        changed = dict(self.params, mgn_gam=300)
+        required = (256 + 4) * self.source.size
+        self.memory.limit = self.memory.used + required - 1
+        with self.assertRaisesRegex(MemoryError, r'MGN filter batch.*Shortfall 1\.00 B'):
+            self.engine.prepare(worker, self.source, changed)
+        self.memory.limit += 1
+        with patch('core.layer_engine.observed_image', side_effect=AssertionError):
+            self.assertEqual(self.engine.prepare(worker, self.source, changed), 1)
+        reference = LayerEngine(MemoryBudget(2**20))
+        np.testing.assert_array_equal(self.engine.render(worker, self.source, changed, {}),
+                                      reference.render(worker, self.source, changed, {}))
+        self.assertEqual(self.memory.reserved, 0)
+        self.assertFalse(self.memory.pins)
+
+    def test_limiting_filter_and_live_headroom(self):
+        params = dict(self.params, rhef_enabled=True)
+        required = (256 + 6 + 4) * self.source.size
+        self.memory.installed = 2**20
+        with patch('core.memory.psutil.virtual_memory') as stats, patch.object(self.engine, '_dispatch') as dispatch:
+            stats.return_value.available = (required * 10 - 1) // 9
+            with self.assertRaisesRegex(MemoryError, r'MGN filter batch.*Shortfall 1\.00 B'):
+                self.engine.prepare(None, self.source, params)
+            dispatch.assert_not_called()
+            stats.return_value.available += 1
+            self.engine.prepare(None, self.source, params)
+            self.assertEqual(dispatch.call_args.args[2][0].label, 'RHEF')
+        self.assertEqual(self.memory.reserved, 0)
+
+    def test_publication_charges_shared_views_once(self):
+        with self.memory.reserve_layers('batch', self.source.nbytes + 10, 0) as batch:
+            batch.track(self.source[:, ::2], self.source.T)
+            batch.track(self.source[::-1])
+            self.assertEqual(self.memory.reserved, 10)
+            self.assertEqual(self.memory.used, self.source.nbytes + 10)
+        self.assertEqual(self.memory.reserved, 0)
+
     def test_reported_six_layer_export_capacity(self):
         shape = (7169, 10242)
         source = np.broadcast_to(np.float32(0.), shape)
@@ -199,20 +238,20 @@ class MemoryTests(unittest.TestCase):
                             np.testing.assert_array_equal(fn.call_args.kwargs['position_angles'], angles)
 
     def test_native_nafe_batch_does_not_reserve_future_composition(self):
-        # WOW sets the peak at 320 B/px plus 26 B/px shared. Reproduce
+        # WOW sets the peak at 320 B/px plus 6 B/px shared and 4 B/px output. Reproduce
         # admission without creating multi-gigabyte arrays or running the FFT.
         source = np.broadcast_to(np.float32(0.), (4593, 5798))
         params = dict(sx=3168, sy=2525, sr=272, nafe_enabled=True, wow_enabled=True,
                       mgn_enabled=True, nrgf_enabled=True, fnrgf_enabled=True)
         self.memory.limit = 12288 * 2**20
         occupied = self.memory.limit - int(10320.3 * 2**20) - 40 * source.size
-        def dispatch(worker, image, pending, workers, batch):
+        def dispatch(worker, image, pending, workers, batch, assembly):
             self.assertEqual(len(pending), 5)
             self.assertEqual(workers, 1)
-            self.assertEqual(self.memory.reserved, occupied + source.size * 26)
+            self.assertEqual(self.memory.reserved, occupied + source.size * 6)
             wow = next(task for task in pending if task.name == 'wow')
             batch.claim(lambda room: [wow])
-            self.assertEqual(self.memory.reserved, occupied + source.size * 346)
+            self.assertEqual(self.memory.reserved, occupied + source.size * 330)
             batch.release(wow.scratch)
             return 5
         with self.memory.reserve('other buffers', occupied), \

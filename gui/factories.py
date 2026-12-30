@@ -287,13 +287,13 @@ def create_filter_group(group_title: str, control_layout: QVBoxLayout) -> QVBoxL
     group_help={
         'PREPARATION':'Choose the input type and check the solar geometry and sky samples for the working image before enhancing detail.',
         'APPEARANCE':'Adjust exposure, color and detail for preview and export. The working source files keep their original numerical units.',
-        'EXPORT':'Save the image and its settings, add editable layers or save only the settings for later.',
+        'EXPORT':'Save the image and its settings or just the settings. For editable layers, choose PSB for Photoshop or Affinity, or a TIFF folder with a Photoshop script.',
         'FILTER STATISTICS & NORMALIZATION':'Choose which pixels inform the filter models and how layers display contrast. Excluding samples here preserves the source pixels. These settings stay active in Basic.',
         'RADIAL ENHANCEMENT':'Reveal the faint outer corona by reducing the brightness drop with distance from the Sun. Check the solar center and radius first.',
         'RADIAL HISTOGRAM EQUALIZATION':'Bring out detail by comparing brightness at similar distances from the Sun.',
         'MULTI-SCALE / WAVELETS':'Enhance fine and broad structures independently. Each filter starts from the same prepared image.',
         'SHARPENING':'Reveal bright and dark detail in separate layers. Adjust each layer’s opacity to control how strongly it contributes.',
-        'PHOTOSHOP PRESENTATION':'Set the exposure for TIFF, JPEG and Photoshop layers. The presentation preview switch changes only the view.',
+        'PHOTOSHOP PRESENTATION':'Set the exposure for TIFF, JPEG and layered exports. The presentation preview switch changes only the view.',
     }
     title_label.setToolTip(group_help[group_title])
     title_label.setStyleSheet("""

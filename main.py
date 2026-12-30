@@ -15,7 +15,7 @@
 # ]
 # ///
 """
-Eclipse Image Processor v0.7.4 - Application entry point
+Eclipse Image Processor v0.7.5 - Application entry point
 CPU threading limits are installed before loading numerical libraries.
 """
 
@@ -69,6 +69,7 @@ def main():
     app.setWindowIcon(QIcon(application_icon_path()))
 
     window = EclipseProcessorApp()
+    window.edits.enable_recovery()
     if QSystemTrayIcon.isSystemTrayAvailable():
         # Qt reads PNG reliably for the macOS menu bar and Windows notification area.
         tray = QSystemTrayIcon(QIcon(resource_path("assets/Eclipse_Image_Processor.png")), window)

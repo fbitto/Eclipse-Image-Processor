@@ -96,12 +96,12 @@ def colour_layer(rgb, source, display):
     return a
 
 
-def set_luminosity(colour, luminance):
+def set_luminosity(colour, luminance, *, rgb16=False):
     """Nonseparable Color blend over mono, using SetLum/ClipColor equations.
 
     Legacy display-number coefficients (.30,.59,.11); native Photoshop colour
     management can differ, so its rendering still needs verification.
-    Fixed row strips run on helper threads; every operation is per pixel.
+    For RGB16 input convert strips to unit float64 only while blending.
     """
     colour = np.asarray(colour)
     luminance = np.asarray(luminance)
@@ -110,8 +110,10 @@ def set_luminosity(colour, luminance):
     result = np.empty(colour.shape, np.float64)
     def strip(bounds):
         check_cancelled()
-        result[bounds[0]:bounds[1]] = _set_luminosity(colour[bounds[0]:bounds[1]], luminance[bounds[0]:bounds[1]])
-    map_in_threads(strip, row_strips(colour.shape[0]))
+        rows = slice(*bounds)
+        block = colour[rows] / 65535. if rgb16 else colour[rows]
+        result[rows] = _set_luminosity(block, luminance[rows])
+    map_in_threads(strip, row_strips(colour.shape[0], 128) if rgb16 else row_strips(colour.shape[0]))
     return result
 
 

@@ -31,6 +31,41 @@ class UnbiasedTileTests(unittest.TestCase):
             np.testing.assert_array_equal(actual[0].astype('f'), expected[0].astype('f'))
             np.testing.assert_array_equal(actual[1], expected[1])
 
+    def test_gaussian_strips_match_full_frame_at_mask_and_strip_edges(self):
+        image = np.random.default_rng(42).normal(size=(1423, 137)).astype(np.float32)
+        image[1013:1035, 37:65] = np.nan
+        image[1024, 101] = np.inf
+        valid = np.isfinite(image)
+        valid[1022:1027, :12] = False
+        for sigma in (1.5, 8.):
+            kernel = ael_edges.gaussian_kernel(sigma)
+            mean, support = ael_edges.local_fit(np.where(valid, image, 0), valid, kernel)
+            expected = np.where(valid & (support >= .25), mean, np.nan).astype(np.float32)
+            actual = ael_edges.normalized_gaussian_fit(image, valid, sigma)
+            np.testing.assert_array_equal(actual, expected)
+
+    def test_partial_annuli_keep_upper_median_and_stop_at_gap(self):
+        from types import SimpleNamespace
+        # Six shared angular cells. Upper middle samples give 5 - 3,
+        # whereas averaging each middle pair would give 3.5 - 2.
+        y, x = np.indices((101, 101))
+        angle = np.arctan2(y-50, x-50)
+        ci = ((angle+np.pi)/(2*np.pi)*24).astype(int) % 24
+        pos = np.stack([np.flatnonzero(ci == cell)[:10] for cell in range(6)])
+        other = np.flatnonzero(ci >= 6)
+        indices = np.r_[other[:12], pos[:, :4].ravel(), pos[:, 4:].ravel(), other[12:96]]
+        values = np.r_[np.zeros(12), np.tile([0., 1., 3., 9.], 6),
+                       np.tile([0., 1., 2., 5., 8., 9.], 6), np.zeros(84)]
+        counts = np.array([0, 0, 12, 0, 24, 36] + [12]*7)
+        bins = np.flatnonzero(counts)
+        med = np.full(len(bins), 10.)
+        bins, med, _, info = ael_edges.chain_profile(
+            values, indices, 101, SimpleNamespace(sun_xy=(50, 50)),
+            np.r_[0, counts.cumsum()], bins, med, np.log(bins))
+        self.assertEqual(info['chained_annuli'], 1)
+        self.assertEqual(bins[0], 4)
+        self.assertEqual(med[0], 8.)
+
     def test_parallel_edge_bands_match_serial_at_mask_and_tile_seams(self):
         from core.parallelism import filter_budget
         image = np.random.default_rng(42).normal(size=(1440, 1440)).astype(np.float32)

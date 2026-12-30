@@ -118,3 +118,31 @@ class NativeExportCacheTests(unittest.TestCase):
             self.calls.clear()
             self.save(Path(tmp)/'second.tif')
             self.assertEqual(self.calls,[])
+
+    def test_staged_export_keeps_cached_filters_and_discards_temporary_planes(self):
+        import tifffile
+        from core.psb_stream import RowPlane
+
+        w = self.window
+        for name in ('fnrgf', 'rhef', 'wow', 'tangential', 'larson_sekanina', 'achf'):
+            getattr(w, 'sec_' + name).chk_active.setChecked(False)
+        source = w.full_raw_image = np.tile(w.full_raw_image, (9, 1))
+        w.full_source_rgb = np.stack((source, source * .9, source * .8), axis=-1)
+        self.verify_native()
+        self.assertEqual(self.calls, [('mgn', None)])
+        self.calls.clear()
+        w.sec_tangential.chk_active.setChecked(True)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with patch('core.export_crop.MIN_STRIP_PIXELS', 1), \
+                    patch('core.export_estimate.export_plan', return_value=('', 4 * source.size, '')), \
+                    patch.object(RowPlane, 'stage', wraps=RowPlane.stage) as stage:
+                self.save(root / 'staged.tif')
+                self.assertEqual(stage.call_count, 2)
+            self.assertFalse(list(root.glob('.eclipse-*')))
+            self.assertEqual(self.calls, [('tangential', None)])
+            self.calls.clear()
+            self.save(root / 'regular.tif')
+            self.assertEqual(self.calls, [('tangential', None)])
+            np.testing.assert_array_equal(tifffile.imread(root / 'staged.tif'),
+                                          tifffile.imread(root / 'regular.tif'))

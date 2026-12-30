@@ -55,9 +55,13 @@ def dark_structure_enhance(image, amount=0.4, layers=8, iterations=1, *, valid=N
         valid = np.asarray(valid, dtype=bool)
         if valid.shape != source.shape[:2]:
             raise ValueError("valid must match the image canvas")
-    samples = source if valid is None else source[valid]
-    if not np.isfinite(samples).all() or np.any(samples < 0) or np.any(samples > 1):
-        raise ValueError("observed samples must be finite and in [0, 1]")
+    for first in range(0, len(source), 128):
+        check_cancelled()
+        rows = slice(first, first + 128)
+        samples = source[rows] if valid is None else source[rows][valid[rows]]
+        if not np.isfinite(samples).all() or np.any(samples < 0) or np.any(samples > 1):
+            raise ValueError("observed samples must be finite and in [0, 1]")
+    del samples
     try:
         layers = operator.index(layers)
         iterations = operator.index(iterations)
@@ -69,11 +73,16 @@ def dark_structure_enhance(image, amount=0.4, layers=8, iterations=1, *, valid=N
     if not np.isfinite(amount) or not 0 <= amount <= 0.99:
         raise ValueError("amount must be in [0, 0.99]")
 
-    observed = source if valid is None else np.where(valid if source.ndim == 2 else valid[..., None], source, 0.)
-    residual = _b3_smooth(observed, layers, valid)
-    mask = np.maximum(residual - observed, 0)
-    if source.ndim == 3:
-        mask = mask.mean(axis=2)
+    # B3 needs full spatial support, but each channel is independent.
+    planes = source[..., None] if source.ndim == 2 else source
+    mask = np.zeros(source.shape[:2], np.float64)
+    for plane in np.moveaxis(planes, -1, 0):
+        residual = _b3_smooth(plane, layers, valid)
+        np.subtract(residual, plane, out=residual, where=True if valid is None else valid)
+        np.maximum(residual, 0, out=residual)
+        mask += residual
+        del residual
+    mask /= planes.shape[-1]
     if valid is not None:
         mask[~valid] = 0
     peak = mask.max()
@@ -85,16 +94,22 @@ def dark_structure_enhance(image, amount=0.4, layers=8, iterations=1, *, valid=N
     if valid is not None:
         mask[~valid] = 0
     weight = mask if source.ndim == 2 else mask[..., None]
-    result = observed.copy()
+    result = source.copy()
     midtones = 0.5 + amount / 2
     if amount:
-        for _ in range(iterations):
-            check_cancelled()
-            darkened = ((midtones - 1) * result
-                        / ((2 * midtones - 1) * result - midtones))
-            result += weight * (darkened - result)
-    if valid is not None:
-        result[~valid] = source[~valid]
+        for first in range(0, len(source), 128):
+            rows = slice(first, first + 128)
+            block = result[rows]
+            if valid is not None:
+                missing = ~valid[rows]
+                block[missing] = 0
+            for _ in range(iterations):
+                check_cancelled()
+                darkened = ((midtones - 1) * block
+                            / ((2 * midtones - 1) * block - midtones))
+                block += weight[rows] * (darkened - block)
+            if valid is not None:
+                block[missing] = source[rows][missing]
     return result, mask
 
 

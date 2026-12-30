@@ -76,18 +76,20 @@ def correction_masks(rgb, valid, geometry):
                       review_required=True)
 
 
-def _mask(layer, values):
+def _mask(layer, values, spool=None):
+    from .psb_export import DiskChannel, _compress_plane
     from psd_tools.constants import ChannelID, Compression
     from psd_tools.psd.layer_and_mask import MaskData, MaskFlags, ChannelData, ChannelInfo
     h,w=values.shape
     layer._record.mask_data=MaskData(top=0,left=0,bottom=h,right=w,background_color=0,flags=MaskFlags())
-    channel=ChannelData(Compression.ZIP_WITH_PREDICTION)
-    channel.set_data(np.ascontiguousarray(values).astype('>u2').tobytes(),w,h,16,2)
+    channel_type = DiskChannel if spool else ChannelData
+    path = spool/f'mask-{id(layer)}' if spool else None
+    channel = channel_type(Compression.ZIP_WITH_PREDICTION, _compress_plane(values, path))
     layer._record.channel_info.append(ChannelInfo(ChannelID.USER_LAYER_MASK,len(channel.data)+2))
     layer._channels.append(channel)
 
 
-def _adjustment(group, cls, name, data, mask, mode, opacity):
+def _adjustment(group, cls, name, data, mask, mode, opacity, spool):
     from psd_tools.constants import BlendMode, ChannelID, Compression, Tag
     from psd_tools.psd.layer_and_mask import LayerRecord, ChannelDataList, ChannelData, ChannelInfo
     from psd_tools.psd.tagged_blocks import TaggedBlock
@@ -99,12 +101,12 @@ def _adjustment(group, cls, name, data, mask, mode, opacity):
     record.blend_mode=BlendMode(mode)
     record.opacity=round(255*opacity)
     layer=cls(group,record,ChannelDataList([ChannelData(Compression.RAW,data=b'')]))
-    _mask(layer,mask)
+    _mask(layer,mask,spool)
     group.append(layer)
     return layer
 
 
-def add_color_correction(doc, rgb, valid, geometry, prepared=None):
+def add_color_correction(doc, rgb, valid, geometry, prepared=None, *, spool=None):
     """Append a Normal/50% group with a snapshot base and three native adjustments."""
     from psd_tools.api.layers import Group
     from psd_tools.api.adjustments import GradientMap, ColorBalance, HueSaturation
@@ -118,7 +120,7 @@ def add_color_correction(doc, rgb, valid, geometry, prepared=None):
     group=Group.new(doc,'Color Correction')
     group.blend_mode=BlendMode.NORMAL
     group.opacity=128
-    base=add_layer(doc,'Base Color — snapshot',rgb,np.asarray(valid,np.uint16)*65535)
+    base=add_layer(doc,'Base Color — snapshot',rgb,np.asarray(valid,np.uint16)*65535,spool=spool)
     group.append(base)
     stops=[]
     for position,colour in PALETTE:
@@ -127,15 +129,15 @@ def add_color_correction(doc, rgb, valid, geometry, prepared=None):
     gradient=GradientData(version=3,is_reversed=0,is_dithered=1,name='Copper Gold Ivory',method=b'Gcls',
                           color_stops=stops,transparency_stops=[TransparencyStop(0,50,100),TransparencyStop(4096,50,100)],
                           interpolation=4096,minimum_color=[0,0,0,0],maximum_color=[32768]*4)
-    _adjustment(group,GradientMap,ADJUSTMENT_NAMES[0],gradient,corona,b'colr',.30)
+    _adjustment(group,GradientMap,ADJUSTMENT_NAMES[0],gradient,corona,b'colr',.30,spool)
     _adjustment(group,ColorBalance,ADJUSTMENT_NAMES[1],
-                BalanceData(shadows=(0,0,0),midtones=(8,-2,-8),highlights=(4,0,-6),luminosity=True),corona,b'colr',.30)
+                BalanceData(shadows=(0,0,0),midtones=(8,-2,-8),highlights=(4,0,-6),luminosity=True),corona,b'colr',.30,spool)
     # Photoshop's six default colour ranges: red, yellow, green, cyan, blue, magenta.
     ranges=((315,345,15,45),(15,45,75,105),(75,105,135,165),
             (135,165,195,225),(195,225,255,285),(255,285,315,345))
     hue=HueData(enable=0,colorization=(0,0,0),master=(0,0,0),
                 items=[[r,(0,-10 if i==3 else -20 if i==4 else 0,0)] for i,r in enumerate(ranges)])
-    _adjustment(group,HueSaturation,ADJUSTMENT_NAMES[2],hue,sky,b'norm',1.)
+    _adjustment(group,HueSaturation,ADJUSTMENT_NAMES[2],hue,sky,b'norm',1.,spool)
     profile=srgb_profile()
     doc._record.image_resources[Resource.ICC_PROFILE]=ImageResource(key=Resource.ICC_PROFILE,data=profile)
     # The stored RGB is the uncorrected reference, not a fake rendering of native adjustments.
@@ -156,6 +158,7 @@ def add_color_correction(doc, rgb, valid, geometry, prepared=None):
 
 def verify_color_correction(doc, rgb, valid, geometry, prepared=None):
     """Verify hierarchy, native parameter blocks, full-resolution mask bytes and profile."""
+    from .psb_export import _channel_matches
     from psd_tools.constants import BlendMode, ChannelID, Resource
     from psd_tools.api.adjustments import GradientMap, ColorBalance, HueSaturation
     group=next((layer for layer in doc if layer.is_group() and layer.name=='Color Correction'),None)
@@ -173,7 +176,7 @@ def verify_color_correction(doc, rgb, valid, geometry, prepared=None):
     for info,channel in zip(group[0]._record.channel_info,group[0]._channels):
         cid=int(info.id)
         expected=np.asarray(valid,np.uint16)*65535 if cid==-1 else rgb[...,cid]
-        if channel.get_data(w,h,16,2)!=np.ascontiguousarray(expected).astype('>u2').tobytes():
+        if not _channel_matches(channel, expected):
             raise ValueError('Color Correction base pixels mismatch')
     gradient,balance,hue=list(group)[1:]
     if not isinstance(gradient,GradientMap) or not isinstance(balance,ColorBalance) or not isinstance(hue,HueSaturation):
@@ -196,7 +199,7 @@ def verify_color_correction(doc, rgb, valid, geometry, prepared=None):
         if (data.top,data.left,data.bottom,data.right,data.background_color)!=(0,0,h,w,0) or data.flags.mask_disabled or data.flags.invert_mask:
             raise ValueError('Color Correction mask bounds or flags mismatch')
         channels={int(info.id):data for info,data in zip(layer._record.channel_info,layer._channels)}
-        if channels[int(ChannelID.USER_LAYER_MASK)].get_data(w,h,16,2)!=mask.astype('>u2').tobytes():
+        if not _channel_matches(channels[int(ChannelID.USER_LAYER_MASK)], mask):
             raise ValueError('Color Correction mask mismatch')
     profile=doc._record.image_resources.get_data(Resource.ICC_PROFILE)
     if not profile or 'sRGB' not in ImageCms.getProfileDescription(ImageCms.ImageCmsProfile(io.BytesIO(profile))):

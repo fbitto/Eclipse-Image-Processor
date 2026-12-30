@@ -4,13 +4,13 @@ Adapted from AEL radial.py 1.4.1 (17029c9) and 1.6.1 (13d946a4) (MIT; docs/third
 Annular statistics are evaluated at each pixel's radius, without image blur.
 Undefined/sparse/constant annuli remain NaN, so their layer alpha is zero.
 """
-from types import SimpleNamespace
 import numpy as np
 from scipy.interpolate import CubicHermiteSpline, CubicSpline, PchipInterpolator
 from scipy.ndimage import median_filter
 from .cancellation import check_cancelled
 from .parallelism import map_in_threads
 from .ael_achf import display_detail
+from .radial_continuous import radial_groups, sample_blocks
 
 
 def _local_quadratic(y, sigma, x=None, *, degree=2):
@@ -52,14 +52,22 @@ def _node_derivatives(y, x):
     return d1, d2
 
 
-def _radial_smooth(rr, z, step, least=24, distinct=4):
-    """A smooth function of radius through z (sorted radii rr): in radial bands `step` px wide (merged until each holds
-    at least `least` samples at `distinct` different radii), the value at the band's centroid of a parabola fitted
-    inside the band (a plain band mean would be off by z''·width²/24; with fewer than three radii the parabola is not
-    determined), joined by a not-a-knot cubic spline. One pass over the data."""
-    band = np.floor((rr-rr[0])/step).astype(np.int64)
-    cnt = np.bincount(band)
-    new = np.bincount(band, np.r_[True, np.diff(rr) > 1e-3*step], minlength=len(cnt))   # radii a band adds
+# Bound work on full-frame vectors. Never split a reduction across chunks.
+_BLOCK = 262144
+
+
+def _radial_fit(rr, z, step, least=24, distinct=4):
+    """Fit one spline across the run. Keep sparse bands and radius ties across block boundaries."""
+    size = int(np.floor((rr[-1] - rr[0]) / step)) + 1
+    cnt = np.zeros(size, np.int64)
+    new = np.zeros(size, np.int64)
+    for sl in sample_blocks(len(rr), _BLOCK):
+        radii = rr[sl]
+        band = np.floor((radii - rr[0]) / step).astype(np.int64)
+        first = sl.start == 0 or radii[0] - rr[sl.start - 1] > 1e-3*step
+        different = np.r_[first, np.diff(radii) > 1e-3*step]
+        cnt += np.bincount(band, minlength=size)
+        new += np.bincount(band[different], minlength=size)
     gid, acc, nd, g = np.empty(len(cnt), np.int64), 0, 0, 0
     for i, c in enumerate(cnt):                                  # merge sparse bands into the next
         check_cancelled()
@@ -68,37 +76,56 @@ def _radial_smooth(rr, z, step, least=24, distinct=4):
             g += 1; acc = nd = 0
     if acc and g:                                                # a short last group joins the one before
         gid[gid == g] = g-1
-    grp = gid[band]; n = int(grp.max())+1
-    w = np.bincount(grp, minlength=n)
-    centre = np.bincount(grp, rr, minlength=n)/w
-    u = (rr-centre[grp])/step
-    S = [np.bincount(grp, u**k, minlength=n) for k in range(5)]
-    T = [np.bincount(grp, z*u**k, minlength=n) for k in range(3)]
+    # Accumulate whole groups in their original order so bincount rounds
+    # exactly as in the full-array fit, including at the last merged band.
+    w = np.bincount(gid, cnt).astype(np.int64)
+    n = len(w)
+    cuts = np.r_[0, np.cumsum(w)]
+    centre = np.empty(n)
+    S = np.empty((5, n))
+    T = np.empty((3, n))
+    i = 0
+    while i < n:
+        check_cancelled()
+        j = np.searchsorted(cuts, cuts[i] + _BLOCK, side='right') - 1
+        j = max(i + 1, j)
+        sl = slice(cuts[i], cuts[j])
+        grp = np.repeat(np.arange(j-i), w[i:j])
+        centre[i:j] = np.bincount(grp, rr[sl]) / w[i:j]
+        u = (rr[sl] - centre[i:j][grp]) / step
+        for k in range(5):
+            power = u**k
+            S[k, i:j] = np.bincount(grp, power)
+            if k < 3:
+                T[k, i:j] = np.bincount(grp, z[sl] * power)
+        i = j
     A = np.stack([np.stack([S[0], S[1], S[2]], -1), np.stack([S[1], S[2], S[3]], -1), np.stack([S[2], S[3], S[4]], -1)], -2)
     level = T[0]/w
     ok = np.abs(np.linalg.det(A)) > 1e-12*np.maximum(S[0], 1)**3
     if ok.any():
         level[ok] = np.linalg.solve(A[ok], np.stack([T[0], T[1], T[2]], -1)[ok][..., None])[..., 0, 0]
     if n < 4 or np.any(np.diff(centre) <= 0):
-        return median_filter(z, size=9, mode='nearest')
-    return CubicSpline(centre, level, bc_type='not-a-knot')(rr)
+        return None
+    return CubicSpline(centre, level, bc_type='not-a-knot')
 
 
-def _covered_cells(geometry, center, m, bin_px, nb=360):
-    """Annulus by annulus, which of ``nb`` position-angle cells hold observed light: the cell lies whole inside the image
-    (its four corners do: a cell that the frame's edge cuts is not covered) and has an observed pixel, or no pixel at all
-    (a small annulus leaves cells empty; that is no missing angle). An annulus cut short in radius keeps its angles.
-    Where a cell would hold fewer than six pixels on average, every cell counts as covered: a missing angle cannot
-    be told from the pixel grid there. Also the cell of every pixel."""
-    cx, cy = geometry.center(center)
-    h, w = geometry.shape
-    y = (np.arange(h, dtype=np.float64) - cy)[:, None]
+def _covered_cells(r, cx, cy, m, bin_px, nb=360):
+    """Count cells with observations or no pixels, excluding cells cut by the frame."""
+    h, w = r.shape
     x = (np.arange(w, dtype=np.float64) - cx)[None, :]
-    cell = (np.floor((np.arctan2(y, x) + np.pi) / (2 * np.pi) * nb).astype(np.int64) % nb)
-    ring = np.floor(np.hypot(x, y) / bin_px).astype(np.int64)
-    n = int(ring.max()) + 1
-    inside = np.bincount((ring * nb + cell).ravel(), minlength=n * nb).reshape(n, nb)
-    seen = np.bincount((ring * nb + cell)[m], minlength=n * nb).reshape(n, nb)
+    n = int(r.max() / bin_px) + 1
+    inside = np.zeros((n, nb), bool)
+    seen = np.zeros_like(inside)
+    cell = np.empty(r.shape, np.uint16)
+    rows = max(1, _BLOCK // w)
+    for start in range(0, h, rows):
+        check_cancelled()
+        sl = slice(start, min(h, start + rows))
+        y = (np.arange(sl.start, sl.stop, dtype=np.float64) - cy)[:, None]
+        cell[sl] = np.floor((np.arctan2(y, x) + np.pi) / (2 * np.pi) * nb).astype(np.int64) % nb
+        ring = np.floor(r[sl] / bin_px).astype(np.int64)
+        inside[ring, cell[sl]] = True
+        seen[ring[m[sl]], cell[sl][m[sl]]] = True
     edges = -np.pi + 2 * np.pi * np.arange(nb + 1) / nb
     whole = np.ones((n, nb), bool)
     check_cancelled()
@@ -108,7 +135,7 @@ def _covered_cells(geometry, center, m, bin_px, nb=360):
         ok = (ex >= -.5) & (ex <= w - .5) & (ey >= -.5) & (ey <= h - .5)
         whole &= ok[:, :-1] & ok[:, 1:]
     sparse = np.pi * bin_px ** 2 * (2 * np.arange(n) + 1) / nb < 6
-    return (whole & ((seen > 0) | (inside == 0))) | sparse[:, None], cell
+    return (whole & (seen | ~inside)) | sparse[:, None], cell
 
 
 # AEL radial.py 1.6.1 (13d946a4), same MIT attribution as above.
@@ -170,7 +197,7 @@ def _chain_terms(sets, covered, statistic, anchor=None):
 
 
 
-def _continuous_nrgf(img, valid, geometry, *, bin_px=2., robust=True, min_count=12, smooth_bins=0., partial_annuli='observed', targets=None, diagnostics=None):
+def _continuous_nrgf(img, valid, cx, cy, cutoff, *, bin_px=2., robust=True, min_count=12, smooth_bins=0., partial_annuli='observed', targets=None, diagnostics=None):
     """Evaluate annular mean/spread at the actual radius, without image smoothing.
 
     Statistical nodes are measured annulus by annulus and interpolated separately across each contiguous run of
@@ -192,29 +219,36 @@ def _continuous_nrgf(img, valid, geometry, *, bin_px=2., robust=True, min_count=
     if diagnostics is not None:
         diagnostics['anchor_runs'] = []
     a = np.asarray(img, np.float32)
-    m = np.asarray(valid, bool) & np.isfinite(a)
+    y, x = np.ogrid[:a.shape[0], :a.shape[1]]
+    r = np.hypot(x-cx, y-cy)
+    m = valid
+    if cutoff > 0:
+        outside = r > cutoff
+        m &= outside
+        if targets is not None:
+            targets &= outside
+        del outside
     out = np.full(a.shape, np.nan, np.float32)
     if not m.any():
         return out
-    v = a[m]
+
     def runs_of(ok):
         populated = np.flatnonzero(ok)
         return [run for run in np.split(populated, np.flatnonzero(np.diff(populated) != 1)+1) if len(run)]
 
-    # Exact (float64) radii: a float32 radius is off by up to half a step, and that, times the slope of a steep radial
-    # ripple, looks like angular signal (a 20 % ripple of 4 px gave output on 95 % of a noiseless field).
-    r = geometry.radius_map()
-    bins = np.floor(r / bin_px).astype(np.int64); count = np.bincount(bins[m]); cuts = np.r_[0, np.cumsum(count)]
-    order = np.argsort(r[m], kind='stable')                    # by radius (annuli stay contiguous)
-    values, radii = v[order], r[m][order]
-    pos = np.flatnonzero(m.ravel())[order]
-    extra=np.flatnonzero(np.asarray(targets,bool) & ~m) if targets is not None else np.array([],dtype=int)
-    extra_r=r.ravel()[extra];extra_bins=bins.ravel()[extra]
-    extra_residual=np.full(len(extra),np.nan)
+    count, cuts, pos = radial_groups(r, m, bin_px, sort_by_radius=True, block_size=_BLOCK)
     covered = cellof = None
-    if partial_annuli in ('chain', 'chain_anchored', 'ael_161'):
-        covered, cell = _covered_cells(geometry, 'sun', m, bin_px)
+    if partial_annuli != 'observed':
+        covered, cell = _covered_cells(r, cx, cy, m, bin_px)
         cellof = cell.ravel()[pos]
+        del cell
+    # Float32 radii can turn a purely radial ripple into angular signal.
+    values, radii = a.ravel()[pos], r.ravel()[pos]
+    extra = np.flatnonzero(targets & ~m) if targets is not None else np.empty(0, np.intp)
+    extra_r = r.ravel()[extra]
+    del r
+    extra_bins = np.floor(extra_r / bin_px).astype(np.int64)
+    extra_residual = np.full(len(extra), np.nan)
     # 1.3.2. Each annulus gives a node at the mean radius of its own pixels (a node placed at the annulus' centre would
     # be extrapolated from its data where an edge cuts the annulus), with the profile's local slope and curvature
     # removed inside the annulus. Both come from the quartic through the five nearest nodes (the cubic through four
@@ -285,11 +319,23 @@ def _continuous_nrgf(img, valid, geometry, *, bin_px=2., robust=True, min_count=
         # 0.2 R☉ above the limb of a 120-pixel Sun with σ = 6 px), which leaves a broad false ring.
         return _local_quadratic(y, smooth_bins, anchors[run]/bin_px) if smooth_bins > 0 else y
 
-    def along(y, run, rr, tr, d1):
-        """Profile at radii rr inside the run: a cubic Hermite curve through the nodes y (in the transform tr) with
-        slopes d1, which follows the profile's curvature between nodes, continues it inside the end annuli, and lets a
-        node move only the two intervals beside it."""
-        return inv(tr, CubicHermiteSpline(anchors[run], y, d1)(rr))
+    def profile(run, nd, slope):
+        y = smooth(nd, run)
+        if smooth_bins:
+            slope = _node_derivatives(y, anchors[run])[0]
+        return CubicHermiteSpline(anchors[run], y, slope)
+
+    def residuals(run, tr, nd, slope, dest):
+        curve = profile(run, nd, slope)
+        for sl in sample_blocks(len(ru), _BLOCK):
+            dest[sl] = au[sl] - inv(tr, curve(ru[sl]))
+
+    def extra_indices(run):
+        for sl in sample_blocks(len(extra), _BLOCK):
+            bins = extra_bins[sl]
+            indices = np.flatnonzero((bins >= run[0]) & (bins <= run[-1]))
+            if indices.size:
+                yield indices + sl.start
 
     def spread(res, run):
         """Per annulus: the spread of the residuals about their centre, and their mean square about the profile
@@ -311,17 +357,28 @@ def _continuous_nrgf(img, valid, geometry, *, bin_px=2., robust=True, min_count=
         by annulus, when robust). Too coarse to follow angular structure even where pixels at one radius are mirror
         images of each other (a centre on the pixel grid); fine enough to follow, to rounding, the profile's own shape
         and a ripple, a step or a kink a few pixels wide (limits in docs/VALIDATION_1.3.2.md)."""
-        lo = cuts[run[0]]; rr = radii[lo:lo+len(res)].astype(np.float64); z = res.copy()
-        if robust:                                             # clipped annulus by annulus: their scales differ
+        lo = cuts[run[0]]
+        rr = radii[lo:lo+len(res)]
+        z = res.copy()
+        if robust:
             for k in run:
-                sl = slice(cuts[k]-lo, cuts[k+1]-lo); c = np.median(z[sl]); w = 1.4826*np.median(np.abs(z[sl]-c))
+                check_cancelled()
+                sl = slice(cuts[k]-lo, cuts[k+1]-lo)
+                c = np.median(z[sl])
+                w = 1.4826*np.median(np.abs(z[sl]-c))
                 z[sl] = np.clip(z[sl], c-5*w, c+5*w)
         ang = np.full(len(run), np.inf)
-        for zz, step in ((z, .1), (z+(au-res), .05)):
-            e = zz-_radial_smooth(rr, zz, step)
+        for step in (.1, .05):
+            if step == .05:
+                for sl in sample_blocks(len(z), _BLOCK):
+                    z[sl] += au[sl] - res[sl]
+            curve = _radial_fit(rr, z, step)
+            if curve is None:
+                fallback = median_filter(z, size=9, mode='nearest')
             for i, k in enumerate(run):
                 check_cancelled()
-                ez = e[cuts[k]-lo:cuts[k+1]-lo]
+                sl = slice(cuts[k]-lo, cuts[k+1]-lo)
+                ez = z[sl] - (fallback[sl] if curve is None else curve(rr[sl]))
                 ang[i] = min(ang[i], 1.4826*np.median(np.abs(ez-np.median(ez))) if robust else np.std(ez))
         return ang
 
@@ -340,7 +397,7 @@ def _continuous_nrgf(img, valid, geometry, *, bin_px=2., robust=True, min_count=
         if len(run) < 4:                                        # the end nodes need four nodes: no output
             continue
         lo, hi = cuts[run[0]], cuts[run[-1]+1]
-        au, ru = values[lo:hi].astype(np.float64), radii[lo:hi].astype(np.float64)
+        au, ru = values[lo:hi].astype(np.float64), radii[lo:hi]
         # Fit only the compact node vectors concurrently. Evaluate full
         # residual images serially, retaining the linear tie break.
         transforms = [('lin', None), ('log', None)]
@@ -351,18 +408,23 @@ def _continuous_nrgf(img, valid, geometry, *, bin_px=2., robust=True, min_count=
             if scale > 0:
                 transforms[1] = ('asinh', scale)
                 fits[1] = fit(run, transforms[1])
+        # Keep the winner directly in the final residual vector, reusing
+        # one candidate buffer across transforms. Linear still wins ties.
+        res = resid[lo:hi]
+        candidate = np.empty_like(res)
         best = None
         for tr, f in zip(transforms, fits):
             if f is None:
                 continue
             nd, s1, s2 = f
-            y = smooth(nd, run)
-            res = au-along(y, run, ru, tr, s1 if smooth_bins == 0 else _node_derivatives(y, anchors[run])[0])
-            sp, mse = spread(res, run)
+            residuals(run, tr, nd, s1, candidate)
+            sp, mse = spread(candidate, run)
             score = float(np.nansum(np.log(mse+(eps*mag[run])**2+tiny**2)))
             if best is None or score < best[0]:
-                best = (score, tr, nd, s1, res, sp)
-        _, tr, nd, s1, res, sp = best
+                best = (score, tr, nd, s1, sp)
+                res[:] = candidate
+        del candidate
+        _, tr, nd, s1, sp = best
         if covered is not None:
             here = cellof[lo:hi]
             pieces = [slice(cuts[k]-lo, cuts[k+1]-lo) for k in run]
@@ -378,8 +440,7 @@ def _continuous_nrgf(img, valid, geometry, *, bin_px=2., robust=True, min_count=
             if terms is not None and terms.any():
                 nd = fwd(tr, inv(tr, nd)*np.exp(correction(terms)))
                 s1 = _node_derivatives(nd, anchors[run])[0]
-                y = smooth(nd, run)
-                res = au-along(y, run, ru, tr, s1 if smooth_bins == 0 else _node_derivatives(y, anchors[run])[0])
+                residuals(run, tr, nd, s1, res)
                 sp, _ = spread(res, run)
             spread_of = ((lambda z: 1.4826*np.median(np.abs(z-np.median(z)))) if robust else np.std)
             terms = _chain_terms([(res[s], here[s]) for s in pieces], covered[run], spread_of, anchor)
@@ -389,12 +450,14 @@ def _continuous_nrgf(img, valid, geometry, *, bin_px=2., robust=True, min_count=
                     profile_defined=profile_defined, spread_defined=terms is not None))
             if terms is not None and terms.any():
                 sp = sp*np.exp(correction(terms))
-        evaluate=np.flatnonzero((extra_bins>=run[0]) & (extra_bins<=run[-1]))
-        if evaluate.size:
-            profile=smooth(nd,run)
-            slopes=s1 if smooth_bins==0 else _node_derivatives(profile,anchors[run])[0]
-            extra_residual[evaluate]=a.ravel()[extra[evaluate]]-along(profile,run,extra_r[evaluate],tr,slopes)
-        resid[lo:hi] = res; sd2[run] = sp; angular[run] = angular_spread(res, run, au)
+            del sets
+        if extra.size:
+            curve = profile(run, nd, s1)
+            for evaluate in extra_indices(run):
+                extra_residual[evaluate] = a.ravel()[extra[evaluate]] - inv(tr, curve(extra_r[evaluate]))
+        sd2[run] = sp
+        angular[run] = angular_spread(res, run, au)
+        del au
         dIdy = 1. if tr[0] == 'lin' else np.exp(nd) if tr[0] == 'log' else tr[1]*np.cosh(nd)
         floor[run] = eps*(mag[run]+np.abs(s1*dIdy)*anchors[run])+4*tiny
     real = np.isfinite(sd2) & (sd2 > 0) & (angular > floor)
@@ -403,14 +466,16 @@ def _continuous_nrgf(img, valid, geometry, *, bin_px=2., robust=True, min_count=
         check_cancelled()
         lo, hi = cuts[run[0]], cuts[run[-1]+1]
         y = smooth(np.log(sd2[run]), run)                       # the spread: shape-preserving, held at the end nodes
-        at = np.clip(radii[lo:hi].astype(np.float64), anchors[run[0]], anchors[run[-1]])
-        qq = resid[lo:hi]/np.exp(PchipInterpolator(anchors[run], y)(at))
-        flat[pos[lo:hi]] = np.where(np.isfinite(qq) & (np.abs(qq) < 1e30), qq, np.nan)   # never inf in float32
-        evaluate=np.flatnonzero((extra_bins>=run[0]) & (extra_bins<=run[-1]) & np.isfinite(extra_residual))
-        if evaluate.size:
-            at=np.clip(extra_r[evaluate],anchors[run[0]],anchors[run[-1]])
-            qq=extra_residual[evaluate]/np.exp(PchipInterpolator(anchors[run],y)(at))
-            flat[extra[evaluate]]=np.where(np.isfinite(qq) & (np.abs(qq)<1e30),qq,np.nan)
+        curve = PchipInterpolator(anchors[run], y)
+        def write(indices, rr, residual):
+            at = np.clip(rr, anchors[run[0]], anchors[run[-1]])
+            qq = residual / np.exp(curve(at))
+            flat[indices] = np.where(np.isfinite(qq) & (np.abs(qq) < 1e30), qq, np.nan)
+        for block in sample_blocks(hi-lo, _BLOCK):
+            sl = slice(lo + block.start, lo + block.stop)
+            write(pos[sl], radii[sl], resid[sl])
+        for evaluate in extra_indices(run):
+            write(extra[evaluate], extra_r[evaluate], extra_residual[evaluate])
     return out
 
 def nrgf_normalize(image, cx, cy, radius, valid=None, *, bin_px=2., min_count=12,
@@ -442,17 +507,9 @@ def nrgf_normalize(image, cx, cy, radius, valid=None, *, bin_px=2., min_count=12
         if np.shape(valid) != a.shape:
             raise ValueError('NRGF validity must match image')
         mask &= np.asarray(valid, bool)
-    y, x = np.ogrid[:a.shape[0], :a.shape[1]]
-    r = np.hypot(x-cx, y-cy)
     targets = None if target_valid is None else np.asarray(target_valid, bool) & np.isfinite(a)
-    if inner_radius > 0:
-        outside = r > inner_radius*radius
-        mask &= outside
-        if targets is not None:
-            targets &= outside
     check_cancelled()
-    geometry = SimpleNamespace(shape=a.shape, center=lambda _: (cx, cy), radius_map=lambda: r)
-    return _continuous_nrgf(a, mask, geometry, bin_px=bin_px, min_count=min_count,
+    return _continuous_nrgf(a, mask, cx, cy, inner_radius*radius, bin_px=bin_px, min_count=min_count,
                             robust=robust, smooth_bins=smooth_bins, partial_annuli=partial_annuli,
                             targets=targets,
                             diagnostics=diagnostics)

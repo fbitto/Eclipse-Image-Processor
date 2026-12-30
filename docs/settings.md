@@ -10,6 +10,14 @@ EIP accepts **project version 5**. The project version is independent of the app
 
 Keep the original image and any matching CoronaHDR metadata. The JSON contains references and settings. It contains no image pixels, preview cache or calculated filter layers. A rendered TIFF and a layer folder’s `recipe.json` serve different purposes and cannot replace the original project inputs.
 
+### Automatic recovery
+
+In the development build, EIP saves a local recovery JSON after about 1.5 seconds of inactivity following a recorded change. It keeps one snapshot per running instance in the application data directory under `recovery/`. The snapshot includes the original path and project controls. The original image and any required companion must remain available. History and A/B slots last only for the open image.
+
+After an interruption, use **Recover…** above the image and choose **Restore** by timestamp and source name. Save the recovered settings in your project folder. Use **Discard** to remove the old snapshot once the saved project reopens correctly. A normal exit removes the current session’s temporary snapshot. Closing normally still requires **Save Settings Only** or an export to keep your work.
+
+Projects with radial edits add an optional `radial_profiles` field to version 5. Each filter or ACHF variant stores an enabled flag and pairs of solar radii and fractional opacity. Projects without this field open with uniform opacity. Earlier builds reject the additional field. Portable filter presets have their own `eip-filter-preset` format and open through **Presets**.
+
 ## Opening a CoronaHDR master
 
 EIP also recognizes the CoronaHDR companion format `coronahdr-eip`, version 1. Opening this file starts a **new image**, including the usual source crop prompt if enabled. To continue previous EIP edits, open the JSON saved by EIP.
@@ -60,7 +68,7 @@ The project can store the last export mode. Each cropped export asks again and i
 
 - `geometry` stores the solar center and positive radius as finite numeric strings. The displayed coordinates may be rounded while the stored values retain precision.
 - `limb` stores the lunar boundary mode, ellipse axes, measured model, coverage choice and emission protection. Solar and lunar geometry are independent.
-- `controls` records widget type and value. Sliders store integer ticks. Combo boxes store both the index and text. EIP checks linked ranges against the restored working image.
+- `controls` records widget type and value. Sliders store integer ticks. Combo boxes store both the index and text. The PSB option keeps its original Photoshop label in version 5 files so older readers still recognize the format. EIP checks linked ranges against the restored working image.
 - `sections` stores expansion and activation. Individual ACHF inclusion flags live in `controls`. Expanding a card leaves its activation unchanged.
 - `background_samples`, `auto_calculate` and `ui_mode` restore sky sampling, calculation behavior and the Basic, Standard or Expert level.
 

@@ -10,6 +10,7 @@ Numerical enhancement operators:
 import os
 from .cancellation import check_cancelled, cancellation_check
 from .filter_settings import MGN
+from .radial_continuous import radial_groups, sample_blocks
 from .parallelism import filter_budget, filter_cpu_budget, map_in_threads
 from concurrent.futures import ThreadPoolExecutor
 from contextvars import copy_context
@@ -45,14 +46,18 @@ def blend_filter_result(image, filtered, strength, statistics=None):
         return output.astype(np.float32)
     samples=mask if statistics is None else mask & np.asarray(statistics,bool)
     if not samples.any():return output.astype(np.float32)
-    source = original[samples]
-    values = result[mask]
-    reference=result[samples]
-    span = np.ptp(reference)
-    mapped = (source.min() + (values-reference.min())/span*np.ptp(source)
-              if span > 0 else np.full(values.shape, source.mean()))
+    low = np.min(original, where=samples, initial=np.inf)
+    extent = np.max(original, where=samples, initial=-np.inf) - low
+    minimum = np.min(result, where=samples, initial=np.inf)
+    span = np.max(result, where=samples, initial=-np.inf) - minimum
+    if not span > 0:
+        constant = original[samples].mean()
     alpha = float(strength)/100.0
-    output[mask] = (1-alpha)*original[mask] + alpha*mapped
+    # Global extrema, bounded intermediate arrays for the affine blend.
+    for sl in sample_blocks(len(original), 128):
+        use = mask[sl]
+        mapped = (low + (result[sl][use]-minimum)/span*extent if span > 0 else constant)
+        output[sl][use] = (1-alpha)*original[sl][use] + alpha*mapped
     return output.astype(np.float32)
 
 
@@ -338,7 +343,7 @@ def fnrgf_normalize(image, radii, angles, bin_edges, order=3, segments=130,
     the median positive sector width in each annulus, in input intensity units.
     """
     a = np.asarray(image, dtype=np.float64)
-    r, theta = np.asarray(radii), np.asarray(angles) % (2*np.pi)
+    r, theta = np.asarray(radii), np.asarray(angles)
     edges = np.asarray(bin_edges, dtype=float)
     order, segments, cutoff = int(order), int(segments), int(cutoff)
     if a.ndim != 2 or r.shape != a.shape or theta.shape != a.shape:
@@ -359,54 +364,53 @@ def fnrgf_normalize(image, radii, angles, bin_edges, order=3, segments=130,
     harmonics = np.arange(1, order+1)
     cos = np.cos(np.outer(phi, harmonics))
     sin = np.sin(np.outer(phi, harmonics))
-    flat, rf, tf = a.ravel(), r.ravel(), theta.ravel()
-    bins = np.searchsorted(edges, rf, side="right")-1
-    valid = ((bins >= 0) & (bins < len(edges)-1) & (rf > application_radius)
-             & np.isfinite(flat) & np.isfinite(tf))
-    target_ids=target_cuts=None
-    target_mask=valid.copy()
-    if sample_valid is not None:
-        if np.shape(sample_valid) != a.shape:raise ValueError('FNRGF statistics mask must match image')
-        valid &= np.asarray(sample_valid,bool).ravel()
-    if target_valid is not None:
-        if np.shape(target_valid) != a.shape:raise ValueError('FNRGF target validity must match image')
-        target_ids=np.flatnonzero(target_mask & np.asarray(target_valid,bool).ravel())
-        target_ids=target_ids[np.argsort(bins[target_ids],kind='stable')]
-        target_cuts=np.r_[0,np.cumsum(np.bincount(bins[target_ids],minlength=len(edges)-1))]
-    pix = np.flatnonzero(valid)
-    sector = np.minimum((tf[pix]*segments/(2*np.pi)).astype(int), segments-1)
-    keys = bins[pix]*segments+sector
-    sorting = np.argsort(keys, kind="stable")
-    pix = pix[sorting]
-    counts = np.bincount(keys, minlength=(len(edges)-1)*segments)
-    offsets = np.r_[0, np.cumsum(counts)]
+    from .continuous_fnrgf import stable_key_order
+
+    if sample_valid is not None and np.shape(sample_valid) != a.shape:
+        raise ValueError('FNRGF statistics mask must match image')
+    if target_valid is not None and np.shape(target_valid) != a.shape:
+        raise ValueError('FNRGF target validity must match image')
+    samples = None if sample_valid is None else np.asarray(sample_valid, bool).ravel()
+    targets = None if target_valid is None else np.asarray(target_valid, bool).ravel()
+    valid = (r > application_radius) & np.isfinite(a) & np.isfinite(theta)
+    counts, cuts, positions = radial_groups(r, valid, edges=edges)
+    del valid
+    flat, tf = a.ravel(), theta.ravel()
     out = np.full(flat.shape, np.nan)
 
     check_bin_cancelled = cancellation_check()
 
     def process_bin(b):
         check_bin_cancelled()
+        # Group only this annulus by sector. Independent targets retain
+        # row order, including pixels excluded from the statistics.
+        ids = positions[cuts[b]:cuts[b+1]]
+        pix = ids if samples is None else ids[samples[ids]]
+        angle = tf[pix] % (2*np.pi)
+        sector = np.minimum((angle*segments/(2*np.pi)).astype(int), segments-1)
+        pix = pix[stable_key_order(sector)]
+        offsets = np.r_[0, np.cumsum(np.bincount(sector, minlength=segments))]
+        del sector, angle
         means, widths = np.zeros(segments), np.zeros(segments)
         populated = np.zeros(segments, dtype=bool)
         for j in range(segments):
             check_bin_cancelled()
-            key = b*segments+j
-            values = flat[pix[offsets[key]:offsets[key+1]]]
+            values = flat[pix[offsets[j]:offsets[j+1]]]
             if values.size < min_pixels:
                 continue
             populated[j] = True
             means[j] = values.mean()
             widths[j] = (values.std() if width_function == "std" else
                          1.4826*np.median(np.abs(values-np.median(values))))
-        target = (pix[offsets[b*segments]:offsets[(b+1)*segments]] if target_ids is None else
-                  target_ids[target_cuts[b]:target_cuts[b+1]])
+        target = pix if targets is None else ids[targets[ids]]
         if not target.size:
             return
         if cutoff == order+1:
             out[target] = flat[target]
             return
-        ct = np.cos(np.outer(tf[target], harmonics))
-        st = np.sin(np.outer(tf[target], harmonics))
+        angles = np.outer(tf[target] % (2*np.pi), harmonics)
+        ct = np.cos(angles)
+        st = np.sin(angles, out=angles)
         profiles = []
         for values, atten in zip((means, widths), attenuation):
             if populated.all():
@@ -434,8 +438,10 @@ def fnrgf_normalize(image, radii, angles, bin_edges, order=3, segments=130,
         width = np.where(width > 0, width, 1.0)
         out[target] = (flat[target]-mean)/width
 
-    with ThreadPoolExecutor(max_workers=filter_cpu_budget()) as executor:
-        list(executor.map(process_bin, range(len(edges)-1)))
+    # Limit concurrent harmonic matrices to a fraction of the canvas.
+    workers = min(filter_cpu_budget(), max(1, a.size // (8 * max(1, int(counts.max())))))
+    with ThreadPoolExecutor(max_workers=workers) as executor:
+        list(executor.map(process_bin, np.flatnonzero(counts)))
     return out.reshape(a.shape)
 
 
@@ -630,13 +636,13 @@ class NumericalFilters:
         yy = np.arange(a.shape[0], dtype=np.float64)[:, None]
         xx = np.arange(a.shape[1], dtype=np.float64)[None, :]
         r = np.hypot(xx-sun_x, yy-sun_y)
-        edges = np.arange(int(np.floor(r.max()/bin_px))+2, dtype=float)*bin_px
         upsilon = None if upsilon_val is None else (
             float(upsilon_val)/100,
             float(upsilon_val if upsilon_h_val is None else upsilon_h_val)/100)
         if upsilon is not None and (not np.isfinite(upsilon).all() or min(upsilon) <= 0):
             raise ValueError("Upsilon exponents must be finite and positive")
         if mode == "legacy":
+            edges = np.arange(int(np.floor(r.max()/bin_px))+2, dtype=float)*bin_px
             filtered = rhef_normalize(
                 a, r, edges, application_radius=float(app_radius_val)/10*sun_r,
                 upsilon=upsilon, valid=valid if statistics_valid is None else statistics_valid,
@@ -645,17 +651,22 @@ class NumericalFilters:
             )
         elif mode == "continuous":
             from .radial_continuous import rhef_continuous_normalize
+            angles = np.empty(a.shape, np.float32)
+            for sl in sample_blocks(len(a), 128):
+                angles[sl] = np.mod(-np.degrees(np.arctan2(xx-sun_x, sun_y-yy[sl])), 360)
             filtered = rhef_continuous_normalize(
                 a, r, bin_px=bin_px, application_radius=float(app_radius_val)/10*sun_r,
                 valid=(valid if statistics_valid is None else statistics_valid), min_count=min_count, quantile_count=quantile_count,
                 reference_precision=True,
-                position_angles=np.mod(-np.degrees(np.arctan2(xx-sun_x, sun_y-yy)),360).astype(np.float32),
+                position_angles=angles,
                 target_valid=(np.isfinite(a) if valid is None else valid) if operator_output else None,
             )
+            del angles
             if upsilon is not None:
-                low = filtered < .5
-                filtered = np.where(low, .5 * (2 * filtered) ** upsilon[0],
-                                    1 - .5 * (2 - 2 * filtered) ** upsilon[1])
+                for sl in sample_blocks(len(filtered), 128):
+                    q = filtered[sl]
+                    filtered[sl] = np.where(q < .5, .5 * (2 * q) ** upsilon[0],
+                                            1 - .5 * (2 - 2 * q) ** upsilon[1])
         else:
             raise ValueError("Unknown RHEF mode")
         if operator_output:

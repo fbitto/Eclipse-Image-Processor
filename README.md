@@ -2,7 +2,7 @@
 
 **Francisco Bitto** · [**Download v0.7.4 for macOS or Windows**](https://github.com/fbitto/Eclipse-Image-Processor/releases/tag/v0.7.4) · [Documentation](docs/README.md) · [MIT license](LICENSE)
 
-Eclipse Image Processor (EIP) brings out faint streamers and fine structure in photographs of the solar corona. Start with a stacked image, blend independent filter layers and export a 16-bit TIFF or an editable Photoshop document.
+Eclipse Image Processor (EIP) brings out faint streamers and fine structure in photographs of the solar corona. Start with a stacked image, blend independent filter layers and export a 16-bit TIFF or an editable PSB for Photoshop or Affinity.
 
 [Run EIP](#run-from-a-terminal) · [First image](#process-an-image) · [Cropping](#choose-what-to-crop) · [Export](#settings-and-export) · [Troubleshooting](#troubleshooting) · [Papers](#scientific-papers) · [Credits](#software-credits)
 
@@ -12,7 +12,7 @@ Eclipse Image Processor (EIP) brings out faint streamers and fine structure in p
 
 *Two Fit previews of the same 4,000 × 2,800 pixel area of a CoronaHDR FITS master at +0.70 EV. Follow the long streamer toward the upper left. Open either image for a larger view.*
 
-In [v0.7.4](docs/release-notes-0.7.4.md), you can revise the working crop, trim an export separately and inspect filter timings and memory use in the session log. EIP schedules filters according to available memory and streams the merged PSB image to reduce temporary allocations.
+The [v0.7.4 downloads](docs/release-notes-0.7.4.md) support reversible crops, separate export selections and a session log. The [v0.7.5 candidate](docs/release-notes-0.7.5.md) adds radial opacity, editing history, recovery, A/B comparison, presets and export estimates. These changes are still in development.
 
 ## Run from a terminal
 
@@ -89,16 +89,20 @@ In Standard or Expert, increase **Dark structures (DSE)** gradually and check fo
 
 ## Settings and export
 
-**Save Settings Only** writes an [EIP version 5 project](docs/settings.md) with the source path, crop selections, sky samples and adjustments. Keep the original image and any matching CoronaHDR metadata. Reopen the project JSON with **Open Image / Settings**. Earlier EIP settings require the application version that wrote them.
+**In the development build**, the toolbar above the image adds [Undo, Redo, A/B comparison, presets and radial opacity](docs/processing.md#editing-and-saved-settings). **Estimate…** compares export costs before you write files. After an interrupted session, look for [Recover…](docs/settings.md#automatic-recovery). These additions are newer than the v0.7.4 downloads.
+
+**Save Settings Only** writes an [EIP version 5 project](docs/settings.md) with the source path, crop selections, sky samples and adjustments. Keep the original image and any matching CoronaHDR metadata. Reopen the project JSON with **Open Image / Settings**. Keep an earlier copy if you use v0.7.4, which rejects projects containing the new radial curves, even when bypassed.
 
 Choose **Export Final Image** and select a TIFF destination. EIP writes a native-resolution 16-bit RGB TIFF, a JPEG preview, settings JSON and a `_sources/` folder with float32 working images and a validity mask. All image products use the selected output bounds.
 
-For Photoshop, enable **Also export editable Photoshop layers** and select a format.
+For editable layers, leave **Also export editable layers** checked. The development build uses the labels below. In v0.7.4, look for the Photoshop checkbox and choose PSB to open the document in either editor.
 
 | Format | How to open it |
 | --- | --- |
-| **Photoshop · PSB (16-bit layers)** | Open `_PS_layers.psb` directly in Photoshop. |
-| **TIFF layers + Photoshop script** | Run `Load_layers_Photoshop.jsx` from the exported layer folder in Photoshop. |
+| **PSB · Photoshop and Affinity (16-bit)** | Open the file ending in `_PS_layers.psb` directly in Photoshop or Affinity. This is the default. |
+| **TIFF layers + Photoshop script** | Open the separate TIFFs individually or run `Load_layers_Photoshop.jsx` in Photoshop to assemble the stack. |
+
+**Affinity 3.3.4 on macOS** opened the development build’s `_PS_layers.psb` directly with 18 layers and 13 editable masks. Expand a filter in **Layers** to edit its mask. Use **File → Save As** to keep an editable `.af` copy, or open the main TIFF for EIP’s exact flattened image. [Affinity compatibility tests](docs/validation.md#affinity-334-on-macos)
 
 ![Illustrated 16-bit Photoshop layer stack with enhancement layers highlighted and the exported composite beside it](docs/images/Photoshop_Layers.png)
 

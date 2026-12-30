@@ -17,6 +17,72 @@ from gui.background_tasks import load_source
 
 
 class ExportSafetyTests(unittest.TestCase):
+    def test_staged_plane_failure_leaves_the_previous_bundle_and_cache_intact(self):
+        from core.filters import FilterWorker
+        from core.layer_engine import LayerEngine
+        from core.memory import MemoryBudget
+        from core.psb_stream import RowPlane
+
+        mono = np.linspace(.1, 1, 128 * 1025, dtype=np.float32).reshape(1025, 128)
+        rgb = np.repeat(mono[..., None], 3, axis=2)
+        params = dict(sx=64., sy=512., sr=12., mgn_enabled=True, mgn_str=10, mgn_gam=32)
+        engine = LayerEngine(MemoryBudget(limit=128 << 20))
+        cached = engine.layer(FilterWorker(), mono, params, 'mgn')
+        params.update(nrgf_enabled=True, nrgf_str=100)
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp)/'final.tif'
+            target.write_bytes(b'previous')
+            stage = RowPlane.stage
+            for failure in (ProcessingCancelled(), OSError('disk full')):
+                def interrupt(directory, plane):
+                    stage(directory, plane)
+                    raise failure
+                with patch('core.export_estimate.export_plan', return_value=('', 4 * mono.size, '')), \
+                        patch.object(RowPlane, 'stage', side_effect=interrupt), \
+                        self.assertRaises(type(failure)):
+                    export_images(mono, params, {}, str(target), 'source.fits', source_rgb=rgb,
+                                  export_layers=True, layers_format='psb', layer_cache=engine)
+                self.assertIs(engine.layer(None, mono, params, 'mgn', calculate=False), cached)
+                self.assertIsNone(engine.layer(None, mono, params, 'nrgf', calculate=False))
+                self.assertEqual(engine.memory.reserved, 0)
+                self.assertFalse(engine.memory.pins)
+                self.assertEqual(list(Path(tmp).iterdir()), [target])
+                self.assertEqual(target.read_bytes(), b'previous')
+
+    def test_psb_cancel_during_filters_encoding_and_verification_preserves_bundle(self):
+        from core import psb_export
+        from core.layer_engine import LayerEngine
+        from core.memory import MemoryBudget
+
+        image = np.linspace(.1, 1, 128 * 1025, dtype=np.float32).reshape(1025, 128)
+        rgb = np.repeat(image[..., None], 3, axis=2)
+        params = dict(sx=64., sy=512., sr=12., mgn_enabled=True, mgn_str=10, mgn_gam=32)
+        for owner, name in ((LayerEngine, '_calculate'), (psb_export, '_compress_plane'),
+                            (psb_export, '_check_channel_group')):
+            with self.subTest(stage=name), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                target = root / 'final.tif'
+                existing = {target: b'old TIFF', root / 'final_PS_layers.psb': b'old PSB'}
+                for path, data in existing.items():
+                    path.write_bytes(data)
+                engine = LayerEngine(MemoryBudget(limit=128 << 20))
+                cancel = Event()
+                original = getattr(owner, name)
+
+                def interrupt(*args, **kwargs):
+                    result = original(*args, **kwargs)
+                    cancel.set()
+                    return result
+
+                with patch.object(owner, name, interrupt), cancellation_scope(cancel, check_at_exit=False):
+                    with self.assertRaises(ProcessingCancelled):
+                        export_images(image, params, {}, str(target), 'source.fits', source_rgb=rgb,
+                                      export_layers=True, layers_format='psb', layer_cache=engine)
+                self.assertTrue(cancel.is_set())
+                self.assertFalse(engine.memory.pins)
+                self.assertEqual(engine.memory.reserved, 0)
+                self.assertEqual({p: p.read_bytes() for p in root.iterdir()}, existing)
+
     def test_layered_exports_use_one_new_stem_for_every_product(self):
         image=np.arange(80,dtype=np.float32).reshape(8,10)/80
         with tempfile.TemporaryDirectory() as tmp:

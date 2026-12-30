@@ -24,19 +24,31 @@ def controls(window):
     return result
 
 
+def _selector_text(name, widget, index):
+    # Version 5 readers validate the original label as well as the index.
+    if name == 'combo_layers_format' and widget.itemData(index) == 'psb':
+        return 'Photoshop · PSB (16-bit layers)'
+    return widget.itemText(index)
+
+
 def capture_settings(window):
     values={}
     for name,widget in controls(window).items():
         if isinstance(widget,QSlider):values[name]=dict(kind='slider',value=widget.value())
         elif isinstance(widget,QAbstractButton):values[name]=dict(kind='check',value=widget.isChecked())
-        else:values[name]=dict(kind='combo',value=widget.currentIndex(),text=widget.currentText())
+        else:
+            index = widget.currentIndex()
+            values[name] = dict(kind='combo', value=index, text=_selector_text(name, widget, index))
     sections={name:dict(active=widget.is_filter_active(),expanded=widget.is_expanded)
         for name,widget in vars(window).items() if isinstance(widget,CollapsibleSection)}
     crop = window.export_crop.selection
     paused = window.export_crop.paused
     source_crop = window.source_crop
     hidden = window.background.hidden_samples
-    return dict(**({'source_crop': asdict(source_crop)} if source_crop and (hidden or paused or not source_crop.entire) else {}),
+    from copy import deepcopy
+    profiles = getattr(window, 'radial_profiles', {})
+    return dict(**({'radial_profiles': deepcopy(profiles)} if profiles else {}),
+                **({'source_crop': asdict(source_crop)} if source_crop and (hidden or paused or not source_crop.entire) else {}),
                 **({'paused_export_crop': asdict(paused)} if paused else {}),
                 **({'hidden_background_samples': [list(p) for p in hidden]} if hidden else {}),
                 **({'export_crop': asdict(crop)} if crop else {}),
@@ -144,7 +156,10 @@ def validate_settings(window,settings):
     settings = normalize_v4(settings, background_limits={
         name: getattr(window, name).maximum() for name in ('sl_background_radius', 'sl_background_grid')
     }, input_options={combo.itemData(i): (i, combo.itemText(i)) for i in range(combo.count())})
-    optional_crops = {'export_crop', 'paused_export_crop', 'source_crop', 'hidden_background_samples'}
+    from core.radial_profile import validate_profiles
+    if isinstance(settings, dict):
+        validate_profiles(settings.get('radial_profiles', {}))
+    optional_crops = {'radial_profiles', 'export_crop', 'paused_export_crop', 'source_crop', 'hidden_background_samples'}
     if not isinstance(settings,dict) or set(settings) - optional_crops != {'limb','background_samples','controls','sections','geometry','auto_calculate','ui_mode'}:
         raise ValueError('Settings do not match the current format')
     source_crop = SourceCrop.read(settings['source_crop']) if 'source_crop' in settings else None
@@ -183,7 +198,7 @@ def validate_settings(window,settings):
         legacy_wow = name=='combo_wow_bilateral' and record.get('text') in {
             0: ('Standard WOW',), 1: ('Edge-aware WOW (adjustable bilateral)',),
             2: ('AEL bilateral',)}.get(value, ())
-        if kind=='combo' and (not 0<=value<widget.count() or (widget.itemText(value)!=record.get('text') and not legacy_wow)):
+        if kind=='combo' and (not 0<=value<widget.count() or (_selector_text(name, widget, value)!=record.get('text') and not legacy_wow)):
             raise ValueError(f'Unknown selector value: {name}')
         if kind=='slider' and not -10**9<=value<=10**9:
             raise ValueError(f'Invalid slider value: {name}')
@@ -263,6 +278,8 @@ def restore_settings(window,settings, *, source_shape=None):
 
 
 def _apply_settings(window,settings):
+    from copy import deepcopy
+    window.radial_profiles = deepcopy(settings.get('radial_profiles', {}))
     window.export_crop.restore_project(window._restoring_source_shape, settings)
     widgets=controls(window)
     values={k:v for k,v in settings['controls'].items() if k != 'sl_achf_background'}

@@ -1,6 +1,6 @@
-# config.py - Global configuration and styling for Eclipse Image Processor v0.7.4
+# config.py - Global configuration and styling for Eclipse Image Processor
 
-APP_VERSION = "0.7.4"
+APP_VERSION = "0.7.5"
 
 import os
 
@@ -12,6 +12,7 @@ CPU_CORES = os.cpu_count() or 4  # Auto-detect CPU cores, default to 4
 # ============================================================================
 # QT STYLESHEET - Neutral dark editing workspace
 # ============================================================================
+PROGRESS_COLOR = '#ffbf40'
 LIGHTROOM_QSS = '''
     QMainWindow {
         background-color: #2b2b2b;
@@ -218,6 +219,20 @@ LIGHTROOM_QSS = '''
         border-radius: 2px;
     }
     
+    QProgressBar#jobProgress {
+        background-color: #444950;
+        border: none;
+        border-radius: 4px;
+        height: 8px;
+        min-height: 8px;
+        max-height: 8px;
+    }
+
+    QProgressBar#jobProgress::chunk {
+        background-color: @progress_color;
+        border-radius: 4px;
+    }
+
     QTabBar::tab {
         background-color: #444444;
         color: #ffffff;
@@ -282,4 +297,4 @@ LIGHTROOM_QSS = '''
     QMessageBox QPushButton {
         min-width: 60px;
     }
-'''
+'''.replace('@progress_color', PROGRESS_COLOR)

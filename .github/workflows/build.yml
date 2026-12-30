@@ -48,3 +48,26 @@ jobs:
           path: dist/${{ matrix.file }}
           if-no-files-found: error
           compression-level: 0
+      - name: Record package SHA-256
+        run: python -c "import hashlib; print(hashlib.file_digest(open('dist/${{ matrix.file }}', 'rb'), 'sha256').hexdigest())"
+      - name: Verify the packaged Windows application starts and closes
+        if: runner.os == 'Windows'
+        timeout-minutes: 5
+        run: |
+          $exe = (Resolve-Path dist/Eclipse_Image_Processor.exe).Path
+          $version = (Get-Item $exe).VersionInfo.ProductVersion
+          $launcher = Start-Process -FilePath $exe -PassThru
+          # PyInstaller's one-file launcher extracts the application into a child process.
+          for ($i = 0; $i -lt 120; $i++) {
+            if ($launcher.HasExited) { throw "Launcher exited early: $($launcher.ExitCode)" }
+            $app = Get-Process -Name Eclipse_Image_Processor | Where-Object {
+              $_.Path -eq $exe -and $_.MainWindowTitle -like "Eclipse Image Processor v$version*"
+            } | Select-Object -First 1
+            if ($app) { break }
+            Start-Sleep -Seconds 1
+          }
+          if (!$app) { throw "No main window for v$version" }
+          Write-Host "Opened $($app.MainWindowTitle)"
+          if (!$app.CloseMainWindow() -or !$launcher.WaitForExit(30000) -or $launcher.ExitCode -ne 0) {
+            throw "Application did not close cleanly"
+          }

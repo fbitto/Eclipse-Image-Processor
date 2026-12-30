@@ -34,12 +34,16 @@ class MemoryBudget:
         self.changed = Condition(self.lock)
 
     def track(self, *arrays):
+        added = 0
         with self.lock:
             for a in arrays:
                 if isinstance(a, np.ndarray):
                     while isinstance(a.base, np.ndarray):
                         a = a.base
-                    self.arrays[id(a)] = a
+                    if id(a) not in self.arrays:
+                        self.arrays[id(a)] = a
+                        added += a.nbytes
+        return added
 
     @property
     def used(self):
@@ -61,20 +65,23 @@ class MemoryBudget:
                     del self.pins[key]
 
     def _current_limit(self):
+        return self._ceiling()[0]
+
+    def _ceiling(self):
         if not self.installed:
-            return self.limit
+            return self.limit, None
         try:
             available = psutil.virtual_memory().available
         except (OSError, RuntimeError, NotImplementedError):
-            return self.installed // 2
+            return self.installed // 2, None
         # Tracked buffers already occupy RAM. Outstanding reservations may
         # still allocate their full workspace, so charge them against headroom.
         tracked = self.used - self.reserved
-        return min(self.limit, tracked + available * 9 // 10)
+        return min(self.limit, tracked + available * 9 // 10), available
 
     def _available(self, label, minimum):
         """Check admission with the budget lock held, evicting inactive entries first."""
-        limit = self._current_limit()
+        limit, system = self._ceiling()
         for cache in list(self.caches):
             if self.used + minimum <= limit:
                 break
@@ -83,16 +90,19 @@ class MemoryBudget:
             freed = before - self.used
             if freed > 0:
                 log('MEMORY', f'{label} | Released {size(freed)} from inactive cache')
-            limit = self._current_limit()
+            limit, system = self._ceiling()
         available = limit - self.used
-        if minimum > available:
-            log('WARNING', f'{label} | Requested {size(minimum)}, available {size(max(0, available))} '
-                f'under effective budget {size(limit)} | Tracked {size(self.used-self.reserved)} | '
-                f'Reserved {size(self.reserved)}')
+        deficit = max(0, minimum - available)
+        log('WARNING' if deficit else 'MEMORY',
+            f'{label} | Requested {size(minimum)} | Available {size(max(0, available))} | '
+            f'Shortfall {size(deficit)} | Effective budget {size(limit)} | '
+            f'Tracked {size(self.used-self.reserved)} | Reserved {size(self.reserved)} | '
+            f'OS available {size(system) if system is not None else "unavailable or fixed limit"}')
+        if deficit:
             raise MemoryError(
                 f'{label} needs an estimated {minimum / 2**20:.1f} MiB, '
                 f'{max(0, available) / 2**20:.1f} MiB available under the '
-                f'{limit / 2**20:.1f} MiB image budget. '
+                f'{limit / 2**20:.1f} MiB image budget. Shortfall {size(deficit)}. '
                 'Use a smaller image, disable layers or wait for other jobs.')
         return available
 
@@ -113,13 +123,13 @@ class MemoryBudget:
 
     @contextmanager
     def reserve_layers(self, label, fixed, minimum):
-        """Preflight the largest serial workspace. Claim scratch only on dispatch."""
+        """Check the serial peak, reserving only shared preparation up front."""
         batch = LayerReservation(self, fixed)
         with self.lock:
             self._wait_for_room(label, fixed + minimum)
             self.reserved += fixed
         try:
-            log('MEMORY', f'{label} | Shared preparation and outputs {size(fixed)}')
+            log('MEMORY', f'{label} | Reserved shared preparation {size(fixed)}')
             yield batch
         finally:
             # The executor has joined, including failed submissions and cancellation.
@@ -159,9 +169,7 @@ class LayerReservation:
     def track(self, *arrays):
         """Convert reserved preparation/output bytes to tracked storage once."""
         with self.budget.lock:
-            before = self.budget.used
-            self.budget.track(*arrays)
-            transferred = min(self.fixed, max(0, self.budget.used - before))
+            transferred = min(self.fixed, self.budget.track(*arrays))
             self.fixed -= transferred
             self.budget.reserved -= transferred
 
@@ -173,12 +181,17 @@ class LayerReservation:
             else:
                 available = max(0, self.budget._current_limit() - self.budget.used)
             selected = choose(available)
-            amount = sum(item.scratch for item in selected)
-            if amount > available:
-                raise MemoryError('Layer selection exceeded available scratch')
-            self.scratch += amount
-            self.budget.reserved += amount
-            return selected, available - amount
+            scratch = sum(item.scratch for item in selected)
+            outputs = sum(item.output for item in selected)
+            if scratch + outputs > available:
+                raise MemoryError('Layer selection exceeded available workspace')
+            self.scratch += scratch
+            self.fixed += outputs
+            self.budget.reserved += scratch + outputs
+            if selected:
+                log('MEMORY', f'Filter dispatch | Scratch {size(scratch)} | Outputs {size(outputs)} | '
+                    f'Total reserved {size(self.budget.reserved)} | Free {size(available-scratch-outputs)}')
+            return selected, available - scratch - outputs
 
     def release(self, amount):
         with self.budget.lock:

@@ -4,6 +4,7 @@ from gui_wait import close_window
 import os
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 from threading import Event, Thread
+import time
 import unittest
 from unittest.mock import patch
 import numpy as np
@@ -20,6 +21,24 @@ class CancellationTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication([])
+
+    def test_preview_counts_filters_and_reserves_one_step_for_rendering(self):
+        from core.progress import report
+        worker = FilterWorker()
+        updates = []
+        worker.progress.connect(lambda percent, label: updates.append((percent, label)))
+
+        def calculate(image, params):
+            report(5, 400, 'NAFE intensity levels')
+            report(1, 3, 'Filters completed')
+            report(2, 3, 'Filters completed')
+            report(3, 3, 'Filters completed')
+            return image
+
+        with patch.object(worker, '_process_pipeline', side_effect=calculate):
+            worker.process_pipeline(np.ones((8, 8), np.float32), {})
+        self.assertEqual(updates[0], (0, 'NAFE intensity levels (5/400)'))
+        self.assertEqual([percent for percent, _ in updates], [0, 25, 50, 75])
 
     def test_cancels_inside_mgn_before_remaining_scales(self):
         import core.filters as filters
@@ -132,15 +151,20 @@ class CancellationTests(unittest.TestCase):
                 w.dispatch_pipeline_request()
                 self.assertTrue(entered.wait(3))
                 w.sl_mgn_k.setValue(23)
-                QTest.qWait(200)
+                # Let the Python worker unwind and Qt deliver the cancellation
+                # before the debounce timer can submit a replacement.
+                deadline = time.monotonic() + w.recalculation_timer.interval() / 1000
+                while w.is_processing and time.monotonic() < deadline:
+                    self.app.processEvents()
+                    time.sleep(.005)
                 self.assertFalse(w.is_processing)
                 self.assertEqual(cancelled.count(), 1)
+                self.assertTrue(w.recalculation_timer.isActive())
                 np.testing.assert_array_equal(w.processed_image, a)
                 w.sl_mgn_k.setValue(27)
                 QTest.qWait(400)
                 self.assertEqual(len(calls), 1)
                 # Pump Qt while releasing the GIL for the Python worker.
-                import time
                 deadline = time.monotonic() + 3
                 while time.monotonic() < deadline and (finished.count() < 1 or w.is_processing):
                     self.app.processEvents()

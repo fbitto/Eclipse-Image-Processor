@@ -7,10 +7,14 @@ WOW on masked inputs uses an explicitly recorded normalized-starlet variant,
 not an assertion of byte equivalence to watroo's unmasked implementation.
 """
 from .cancellation import check_cancelled
+from .radial_continuous import sample_blocks
 import numpy as np
 from scipy.ndimage import convolve1d
 from scipy.special import erf
 from .filters import adaptive_circular_highpass, blend_filter_result, ordered_scale_results, strip_gaussian
+
+
+MGN_ROWS = 512
 
 
 class MaskedWorker:
@@ -26,7 +30,7 @@ class MaskedWorker:
     def mix(self, a, filtered, strength):
         """Map observed filter output to input units before the Strength blend."""
         original = np.where(self.targets, a, np.nan)
-        output = blend_filter_result(original, np.where(self.targets, filtered, np.nan), strength,statistics=self.valid)
+        output = blend_filter_result(original, filtered, strength, statistics=self.valid)
         return np.where(self.targets,np.where(np.isfinite(filtered),output,np.nan),0).astype(np.float32)
 
     def run_nrgf_native(self, a, *args, **kwargs):
@@ -48,27 +52,52 @@ class MaskedWorker:
         data = np.where(self.targets, np.maximum(data, 1e-15), 0)
         result = np.zeros_like(a, dtype=float)
         weights = np.ones(len(sigmas)) if weights is None else weights
+        # A deviation depends on two Gaussian passes. Keep both radii
+        # on each side and reuse the same strip dimensions across scales.
+        bands = list(zip(sigmas, weights))
+        halo = 2 * max((int(truncate*sigma + .5) for sigma, w in bands if w), default=0)
+        height = min(len(data), MGN_ROWS + 2*halo)
+
         def scale_detail(item):
             sigma, weight = item
             check_cancelled()
-            if weight == 0:return np.zeros_like(data)
-            support = strip_gaussian(self.valid.astype(float), sigma, truncate=truncate, mode='constant')
+            if weight == 0:
+                return np.zeros_like(data[rows])
+            valid = self.valid[rows]
+            support = strip_gaussian(valid.astype(float), sigma, truncate=truncate, mode='constant')
             def blur(values):
                 check_cancelled()
-                signal = strip_gaussian(np.where(self.valid, values, 0), sigma,
+                signal = strip_gaussian(np.where(valid, values, 0), sigma,
                                         truncate=truncate, mode='constant')
                 return np.divide(signal, support, out=np.full_like(signal,np.nan), where=support > 0)
-            residual = data-blur(data)
+            residual = data[rows]-blur(data[rows])
             deviation = np.sqrt(np.maximum(blur(residual**2), 0))
-            detail=weight*np.arctan(np.divide(residual, deviation,
+            detail = weight*np.arctan(np.divide(residual, deviation,
                     out=np.zeros_like(residual), where=deviation > 0)*k/100.)
             return np.where(support>0,detail,np.nan)
-        for detail in ordered_scale_results(scale_detail, zip(sigmas, weights), data):
-            result += detail
-        lower, upper = data[self.valid].min(), data[self.valid].max()
-        global_image = (data-lower)/(upper-lower) if upper > lower else np.zeros_like(data)
-        global_image = np.maximum(global_image, 0) ** (10. / gamma)
-        result = (1-h/100.) * result / len(sigmas) + h/100. * global_image
+
+        step = height if height == len(data) else MGN_ROWS
+        for sl in sample_blocks(len(data), step):
+            start = min(max(0, sl.start - halo), len(data) - height)
+            rows = slice(start, start + height)
+            core = slice(sl.start - start, sl.stop - start)
+            for detail in ordered_scale_results(scale_detail, bands, data):
+                result[sl] += detail[core]
+                del detail
+        lower = np.min(data, where=self.valid, initial=np.inf)
+        upper = np.max(data, where=self.valid, initial=-np.inf)
+        if upper > lower:
+            data -= lower
+            data /= upper-lower
+        else:
+            data.fill(0.)
+        np.maximum(data, 0, out=data)
+        data **= 10. / gamma
+        result *= 1-h/100.
+        result /= len(sigmas)
+        data *= h/100.
+        result += data
+        del data
         return self.mix(a, result, strength)
 
 

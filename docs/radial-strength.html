@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Radial strength · EIP study</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0 auto;padding:32px 5%;max-width:1100px;background:#101721;color:#ebf1fa;font:16px/1.5 system-ui,sans-serif}
+h1,h2,p{margin:0 0 12px}h1{font-size:clamp(28px,5vw,40px);letter-spacing:-.03em}h2{font-size:17px}
+p,small{color:#bdcada}header small{letter-spacing:.14em;color:#91dbd6;font-weight:650}
+section{padding:18px 22px;background:#192433;border-radius:12px;margin:18px 0}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(125px,1fr));gap:15px}
+label,output,input,select{display:block;width:100%}output{color:#93e5dc;font-variant-numeric:tabular-nums}
+input{margin:10px 0;accent-color:#7edbd1}select,button{border:1px solid #53667d;padding:7px 10px;color:inherit;background:#25354a;font:inherit;border-radius:6px;cursor:pointer}
+button{margin:10px 8px 0 0;font-size:14px}button:hover{background:#324965}
+figure{margin:0}svg{width:100%;display:block}text{font:15px system-ui;fill:#bdcada}
+figcaption{display:flex;flex-wrap:wrap;gap:14px;font-size:14px}
+.gold{color:#ffc270}.cyan{color:#84e2d6}.grey{color:#becada}
+#reading{margin:10px 0 0;color:#ebf1fa;font-variant-numeric:tabular-nums}
+@media(max-width:600px){body{padding:16px}section{padding:14px}text{font-size:19px}}
+</style>
+<header><small>ECLIPSE IMAGE PROCESSOR &nbsp; / &nbsp; DESIGN STUDY</small>
+<h1>Radial filter strength</h1>
+<p>Try one filter on a uniform 40% gray base. Start with a 50% gray layer to isolate the brightness change caused by the blend mode. These curves show simulated display values.</p></header>
+<section>
+<div class="grid">
+<label>Blend mode<select id="mode">
+<option>Multiply</option><option>Overlay</option><option>Linear Light</option>
+</select></label>
+<label>Layer opacity <output id="amountValue"></output><input id="amount" type="range" value="40"></label>
+<label>Layer gray <output id="grayValue"></output><input id="gray" type="range" value="50"></label>
+</div>
+<small id="filters"></small>
+</section>
+<section>
+<h2>Strength at each solar radius</h2>
+<div class="grid" id="nodes"></div>
+<button id="example">Example curve</button><button id="flat">Uniform 100%</button>
+</section>
+<figure>
+<figcaption><span class="gold">━ Radial opacity</span><span class="cyan">┄ Contrast around mid-gray</span><span class="grey">··· Uniform opacity</span></figcaption>
+<svg viewBox="0 0 800 260" role="img" aria-label="Output brightness versus distance from the solar center">
+<g id="axes"></g>
+<path id="baseline" fill="none" stroke="#becada" stroke-width="2" stroke-dasharray="2 5"/>
+<path id="opacityLine" fill="none" stroke="#ffc270" stroke-width="3"/>
+<path id="contrastLine" fill="none" stroke="#84e2d6" stroke-width="3" stroke-dasharray="9 6"/>
+</svg>
+<label>Inspect radius <input type="range" id="probe" min="100" max="600" value="100" step="1"></label>
+<p id="reading" aria-live="polite"></p>
+</figure>
+<p id="hint"></p>
+<small>Horizontal axis in reference solar radii. Vertical axis in percent of the display range. This example uses the editor’s smooth, shape-preserving curve and full layer coverage. EIP rounds opacity and masks when exporting.</small>
+<script>
+const el = id => document.getElementById(id);
+const radii = [1,1.3,2,4,6], example = [20,60,100,75,30];
+const sliders = radii.map((r,i) => {
+    const label = document.createElement('label');
+    label.innerHTML = r+' R☉<output></output><input type="range" value="'+example[i]+'">';
+    el('nodes').append(label);
+    return label.querySelector('input');
+});
+function opacityCurve(x, y) {
+    // PCHIP with constant tails, matching core/radial_profile.py.
+    const h = x.slice(1).map((right,i)=>right-x[i]);
+    const d = h.map((width,i)=>(y[i+1]-y[i])/width);
+    const slope = x.map((_,i)=>{
+        if (i===0 || i===x.length-1 || d[i-1]*d[i]<=0) return 0;
+        const a = 2*h[i]+h[i-1], b = h[i]+2*h[i-1];
+        return (a+b)/(a/d[i-1]+b/d[i]);
+    });
+    return r=>{
+        if (r<=x[0]) return y[0];
+        if (r>=x[x.length-1]) return y[y.length-1];
+        const i = x.findIndex(right=>right>=r)-1;
+        const t = (r-x[i])/h[i], u = 1-t;
+        return y[i]*u*u*(1+2*t) + y[i+1]*t*t*(1+2*u)
+             + h[i]*t*u*(u*slope[i]-t*slope[i+1]);
+    };
+}
+const x = r=>62+142*(r-1), y = v=>211-190*v;
+for(let i=0;i<=5;i++){
+    const height=y(i/5), left=x(i+1);
+    el('axes').innerHTML += '<path stroke="#334359" d="M62 '+height+'H772 M'+left+' 21V211"/>'+
+        '<text x="52" text-anchor="end" y="'+(height+5)+'">'+i*20+'%</text>'+
+        '<text x="'+left+'" text-anchor="middle" y="239">'+(i+1)+' R☉</text>';
+}
+function draw() {
+    const strength = opacityCurve(radii, sliders.map(s=>Number(s.value)/100));
+    const mode=el('mode').selectedIndex, amount=el('amount').value/100, gray=el('gray').value/100;
+    const base=.4;
+    function mix(s,a) {
+        const value=[base*s,2*base*s,Math.max(0,Math.min(1,base+2*s-1))][mode];
+        return base+a*(value-base);
+    }
+    const opacity=r=>mix(gray,amount*strength(r));
+    const contrast=r=>mix(.5+(gray-.5)*strength(r),amount);
+    const uniform=()=>mix(gray,amount);
+    for(const [id,f] of [['baseline',uniform],['opacityLine',opacity],['contrastLine',contrast]]) {
+        const points=Array.from({length:501},(_,n)=>1+n/100).map(r=>x(r)+','+y(f(r)));
+        el(id).setAttribute('d','M'+points.join(' L'));
+    }
+    for(const control of [...sliders,el('amount'),el('gray')]){
+        control.previousElementSibling.textContent=control.value+'%';
+    }
+    const r=el('probe').value/100, percent=v=>(100*v).toFixed(2)+'%';
+    el('reading').textContent=r.toFixed(2)+' R☉  ·  Opacity '+percent(opacity(r))+
+        '  ·  Contrast '+percent(contrast(r))+'  ·  Uniform '+percent(uniform());
+    el('filters').textContent=['NRGF and FNRGF','WOW, NAFE, MGN, RHEF, ACHF and Tangential Detail','Larson–Sekanina'][mode];
+    el('hint').textContent=[
+        'Multiply darkens even with a mid-gray layer. Varying opacity changes that darkening. Varying contrast keeps the mid-gray contribution fixed.',
+        'Overlay treats mid-gray as neutral. The two strength curves coincide on this base. Move Layer gray away from 50% to see the response.',
+        'Linear Light clips before opacity is applied. Set Layer gray to 100% and compare the two curves near the limb.'
+    ][mode];
+}
+function setProfile(values){sliders.forEach((s,i)=>s.value=values[i]);draw()}
+el('flat').onclick=()=>setProfile(radii.map(()=>100));
+el('example').onclick=()=>setProfile(example);
+document.addEventListener('input',draw);
+draw();
+</script>
+</html>

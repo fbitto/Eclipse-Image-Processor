@@ -79,7 +79,7 @@ The cache retains completed layers even if a later stage is cancelled. Full work
 
 The initial pool limit is four simultaneous filters up to four million pixels and two above that. Logical CPU count and an estimate of 128 bytes per pixel per filter within one third of physical RAM can reduce it further. Unknown RAM uses a 512 MiB allowance for this estimate.
 
-Within that pool, `core/layer_scheduler.py` checks each filter’s working memory against the [shared image budget](architecture.md#memory-and-scheduling). Priority starts with NAFE, guided WOW and ACHF ISO 01. When NAFE has more than two level options, guided WOW waits. ISO 01 or another compatible filter can start alongside NAFE if it fits. The scheduler checks waiting work again when a slot opens. The [session log](processing.md#diagnosing-a-slow-or-failed-job) reports allocations, waiting filters and memory shortfalls.
+Within that pool, `core/layer_scheduler.py` checks each filter’s working memory against the [shared image budget](architecture.md#memory-and-scheduling). Priority starts with NAFE, guided WOW and ACHF ISO 01. Under pressure, a filter that needs more scratch can move ahead to keep the remaining jobs feasible. Native NAFE and guided WOW run separately. ISO 01 or another compatible filter can start alongside NAFE if it fits. The scheduler checks waiting work again when a slot opens. The [session log](processing.md#diagnosing-a-slow-or-failed-job) reports allocations, waiting filters and memory shortfalls.
 
 Helpers share the CPU and cancellation budgets. A failure cancels queued work, signals running siblings and waits for them to exit. Composition follows stack order regardless of completion order.
 

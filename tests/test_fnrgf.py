@@ -4,6 +4,31 @@ from core.filters import fnrgf_normalize, FilterWorker
 
 
 class FNRGFTests(unittest.TestCase):
+    def test_irregular_edges_preserve_empty_bins_and_stable_order(self):
+        from core.radial_continuous import radial_groups
+
+        r = np.array([[1., 8., 2., np.nan, 3.], [1.5, 1., 6., 3., np.inf]])
+        mask = np.ones(r.shape, bool)
+        mask[0, 4] = False
+        edges = np.array([1., 2., 2.5, 3., 6., 8., 8.5, 10.])
+        counts, cuts, positions = radial_groups(r, mask, edges=edges, block_size=3)
+        np.testing.assert_array_equal(counts, [3, 1, 0, 1, 1, 1, 0])
+        np.testing.assert_array_equal(cuts, [0, 3, 4, 4, 5, 6, 7, 7])
+        np.testing.assert_array_equal(positions, [0, 5, 6, 2, 8, 7, 1])
+
+    def test_distinct_statistics_and_targets_across_bin_edges(self):
+        angles = np.tile((np.arange(8)+.5)*np.pi/4, (6, 1))
+        radii = np.broadcast_to(np.array([1., 1.5, 1.5, 3., 3., 5.])[:, None], angles.shape)
+        image = np.broadcast_to(np.array([1., 2., 6., 10., 14., 15.])[:, None], angles.shape)
+        samples = np.ones(angles.shape, bool)
+        samples[:, 0] = False
+        targets = ~samples
+        actual = fnrgf_normalize(image, radii, angles, [1., 2., 3., 5.], order=2, segments=8,
+                                 sample_valid=samples, target_valid=targets,
+                                 mean_attenuation_range=(1., 1.), std_attenuation_range=(1., 1.))
+        self.assertTrue(np.isnan(actual[samples]).all())
+        np.testing.assert_allclose(actual[:, 0], [np.nan, -1., 1., -1., 1., np.nan])
+
     def test_partial_annuli_fit_observed_sectors_without_zero_padding(self):
         phi=(np.arange(64)+.5)*2*np.pi/64
         mean=10+2*np.cos(phi)+.5*np.sin(2*phi)

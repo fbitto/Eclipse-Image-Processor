@@ -7,6 +7,27 @@ from core.ael_achf import display_detail, display_detail_rings
 
 
 class FidelityTests(unittest.TestCase):
+    def test_ring_display_matches_weighted_radii_across_strip_boundary(self):
+        y, x = np.ogrid[:259, :197]
+        r = np.hypot(y-124.3, x-90.6)
+        detail = np.sin(x*.31 + y*.13).astype(np.float32)
+        detail[256, 91] = np.nan
+        valid = r > 20
+        samples = valid & np.isfinite(detail) & (x > 12)
+        keys = np.floor(r[samples]/2).astype(int)
+        count = np.bincount(keys)
+        rings = np.flatnonzero(count >= 50)
+        centers = np.bincount(keys, weights=r[samples])[rings] / count[rings]
+        groups = [detail[samples][keys == i].astype(float) for i in rings]
+        levels = [np.median(g) for g in groups]
+        spreads = [1.4826*np.median(np.abs(g-m)) for g, m in zip(groups, levels)]
+        level = np.interp(r, centers, levels).astype(np.float32)
+        spread = np.interp(r, centers, spreads).astype(np.float32)
+        expected = np.where(valid, .5+.5*np.tanh((detail-level)/(2.5*spread)), np.nan)
+        actual, _ = display_detail_rings(detail, valid, SimpleNamespace(radius_map=lambda: r),
+                                         smooth=1, statistics=samples)
+        np.testing.assert_array_equal(actual, expected)
+
     def test_guided_wow_keeps_faint_pattern_sign(self):
         y,x=np.mgrid[:640,:768]
         r=np.hypot(x-310.3,y-370.7)

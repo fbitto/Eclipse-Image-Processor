@@ -9,7 +9,8 @@ import numpy as np
 import tifffile
 from psd_tools import PSDImage
 from psd_tools.constants import ChannelID
-from core.prominences import prominence_settings, prominence_layer, composite_prominences, _soften_mask
+from core.prominences import (prominence_settings, prominence_layer, composite_prominences,
+                              prominence_tiff, _soften_mask)
 from core.export import export_images
 from core.layer_export import to_u16
 
@@ -28,6 +29,28 @@ def scene():
 
 
 class ProminenceTests(unittest.TestCase):
+    def test_strips_preserve_float_rounding_and_black_companion(self):
+        rng = np.random.default_rng(16)
+        image = rng.integers(0, 65536, (135, 62, 3), dtype=np.uint16)[:, ::2]
+        mask = rng.integers(0, 65536, image.shape[:2], dtype=np.uint16)
+        mask[63:66, :3] = [0, 32768, 65535]
+        alpha = mask.astype(np.float32)[..., None] / 65535.
+        foreground = (image.astype(np.float32) / 65535.) * alpha
+        for dtype in (np.float32, np.float64):
+            mono = rng.random(mask.shape).astype(dtype)
+            for base in (mono, np.stack((mono, mono * .75, mono * .5), axis=-1)):
+                original = base.copy()
+                expected = (base[..., None] if base.ndim == 2 else base) * (1. - alpha) + foreground
+                actual = composite_prominences(base, image, mask)
+                self.assertEqual(actual.dtype, expected.dtype)
+                np.testing.assert_array_equal(actual, expected)
+                np.testing.assert_array_equal(base, original)
+        np.testing.assert_array_equal(prominence_tiff(image, mask), to_u16(foreground.astype(float)))
+        with self.assertRaisesRegex(ValueError, 'canvas'):
+            prominence_tiff(image, mask[:-1])
+        with self.assertRaisesRegex(ValueError, 'canvas'):
+            composite_prominences(mono, image, mask[:, :1])
+
     def test_preview_bounds_match_full_masked_export(self):
         rgb, p = scene()
         for axes in [(80.4, 64.2, 24., 18., 31.), (5., 8., 41., 31., 83.),

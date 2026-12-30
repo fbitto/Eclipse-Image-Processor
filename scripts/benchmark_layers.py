@@ -59,10 +59,14 @@ def run():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('source', type=Path)
     parser.add_argument('--layers', nargs='+')
+    parser.add_argument('--curve-edit', choices=('nafe', 'wow'),
+                        help='Also time a native cached composition after changing radial opacity')
     args = parser.parse_args()
     source = load_source(str(args.source), None, None)
     a = source['full']
     control = recipe(source, args.layers)
+    if args.curve_edit and not control[args.curve_edit + '_enabled']:
+        parser.error('--curve-edit requires its layer to be enabled')
     print('RECIPE', json.dumps(control, sort_keys=True))
     control.update(valid_mask=np.isfinite(a), statistics_mask=source['coverage'])
     params = prepare_parameters(control, a.shape, source['preview'].shape, a.shape)
@@ -103,6 +107,15 @@ def run():
         layer = engine.layer(worker, a, settings, name, variant, calculate=False)
         print('HASH', variant or name, digest(layer['image']), digest(layer['alpha']))
     print('FINAL', digest(engine.render(worker, a, params, {})))
+    if args.curve_edit:
+        curve = dict(enabled=True, points=[[1., 1.], [2., .75], [4., .35], [6., .2]])
+        edited = dict(params, radial_profiles={args.curve_edit: curve})
+        start = time.perf_counter()
+        if engine.prepare(worker, a, edited):
+            raise RuntimeError('Opacity edit unexpectedly recalculated a filter')
+        image = engine.render(worker, a, edited, {}, calculate=False)
+        seconds = time.perf_counter() - start
+        print('CURVE', json.dumps(dict(layer=args.curve_edit, seconds=seconds, hash=digest(image))))
     if digest(a) != original:
         raise RuntimeError('Filter batch modified the source')
 

@@ -7,7 +7,7 @@ from PySide6.QtWidgets import (QDialog, QDialogButtonBox, QHBoxLayout, QLabel,
                                QPushButton, QRadioButton, QSpinBox, QVBoxLayout, QWidget)
 
 from core.diagnostics import size
-from core.export_crop import ExportCrop, assembly_bytes
+from core.export_crop import ExportCrop, assembly_bytes, compact_psb
 from .components import InWindowTooltips
 
 
@@ -210,7 +210,8 @@ class CropControls(QWidget):
             self.drag_finished.emit()
         return True
 
-    def choose(self, parent, rgb, psb, post):
+    def choose(self, parent, rgb, psb, post, *, masks=0, grades=False, dark=False, prominences=False,
+               grade_radius=None):
         crop = self.selection
         h, w = self.canvas
         dialog = QDialog(parent)
@@ -230,8 +231,11 @@ class CropControls(QWidget):
                  'Recalculate on the selection to reduce filter memory use. Include enough of the corona for radial filters to work.')):
             option.setToolTip(tip)
             layout.addWidget(option)
-            estimate = assembly_bytes(width*height, rgb, psb, post)
-            caption = QLabel(f'{width} × {height} px  ·  Estimated assembly memory {size(estimate)}\n{note}')
+            compact = compact_psb((height, width), rgb, 'psb' if psb else None, post=post, dark=dark)
+            estimate = assembly_bytes(width*height, rgb, psb, post, compact=compact, masks=masks,
+                                      grades=2 if grades else 0, prominences=prominences, dark=dark,
+                                      grade_radius=grade_radius)
+            caption = QLabel(f'{width} × {height} px  ·  Minimum assembly estimate {size(estimate)}\n{note}')
             caption.setToolTip(tip)
             layout.addWidget(caption)
         memory_note = QLabel('Filter calculations and PSB encoding have separate memory requirements.')

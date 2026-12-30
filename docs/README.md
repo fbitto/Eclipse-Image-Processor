@@ -1,13 +1,19 @@
 # Technical documentation
 
-These guides follow the current source tree. See the [v0.7.4 release notes](release-notes-0.7.4.md) for downloads and project compatibility.
+These guides follow the [v0.7.5 development candidate](release-notes-0.7.5.md). See the [v0.7.4 release notes](release-notes-0.7.4.md) for the available downloads and their project compatibility.
+
+## Development handoff
+
+Start a new session with the [v0.7.5 roadmap and six task briefs](roadmap/README.md). The [long-term plan](roadmap/long-term/README.md) tracks six follow-up areas and distinguishes the existing features from proposed changes.
 
 ## Common tasks
+
+- In the development build, [compare projects, reuse settings and edit radial opacity](processing.md#editing-and-saved-settings), [recover a session](settings.md#automatic-recovery) or [review performance measurements](performance-scheduling-results.md#development-build-measurements).
 
 - [Open an image or a CoronaHDR companion](settings.md#opening-a-coronahdr-master) and [check the disk geometry](processing.md#solar-coordinates-and-the-lunar-boundary).
 - [Choose a source crop or an export crop](../README.md#choose-what-to-crop) and [revise the working area](processing.md#source-crop).
 - [Reopen a project](settings.md#reopen-a-project) or [locate a missing original](settings.md#relocating-a-missing-original).
-- [Export Photoshop layers](psb-export.md) and [diagnose a slow or failed job](processing.md#diagnosing-a-slow-or-failed-job).
+- [Export editable layers for Photoshop or Affinity](psb-export.md#package-and-layers) and [diagnose a slow or failed job](processing.md#diagnosing-a-slow-or-failed-job).
 
 ## Current guides
 
@@ -33,10 +39,14 @@ These guides follow the current source tree. See the [v0.7.4 release notes](rele
 | [AEL ACHF](achf-ael.md) | ISO 01, ISO 04 and Angular implementation |
 | [Larson–Sekanina](larson-sekanina.md) | Rotational residual, Gain and Linear Light encoding |
 | [Continuous RHEF](rhef-continuous.md) | Quantile interpolation and support rules |
-| [Validation](validation.md) | Reproducible checks and the limits of existing evidence |
+| [Validation](validation.md) | Reproducible checks, [Photoshop 2027 mask tests](validation.md#photoshop-2027-and-radial-masks) and limits of the evidence |
 | [macOS build](build-macos.md) / [Windows build](build-windows.md) | Platform packaging |
 | [Third-party attribution](../ATTRIBUTIONS.md) | Copied/adapted code and retained licence notices |
 | [Native scheduling measurements](performance-scheduling-results.md) | Filter memory, concurrency trials, PSB writing and crop previews |
+
+## Design studies
+
+[Per-filter radial strength](radial-strength-study.md) · [Interactive blend comparison](radial-strength.html) · [Reproduce the measurements](../scripts/research/study_radial_opacity.py)
 
 ## Release notes and earlier checks
 
@@ -44,6 +54,7 @@ Each report describes the build that was tested. Use the current guides above fo
 
 | Report | Scope |
 | --- | --- |
+| [v0.7.5 draft release notes](release-notes-0.7.5.md) | Editing, recovery, radial masks, memory checks and [release status](roadmap/06-release-readiness.md) |
 | [v0.7.4 release notes](release-notes-0.7.4.md) | Reversible crops, filter scheduling, PSB memory, diagnostics and NoiseXTerminator |
 | [v0.7.3 release notes](release-notes-0.7.3.md) | Solar and lunar geometry, RGB alignment, gradient correction and preview feedback |
 | [v0.7.2 release notes](release-notes-0.7.2.md) | AEL defaults, color grading, CPU and export changes, and migration advice |

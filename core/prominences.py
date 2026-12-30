@@ -95,9 +95,10 @@ def prominence_layer(rgb, geometry, settings, *, masked_only=False):
         mask = np.empty(a.shape[:2], np.uint16)
         top, bottom, columns = 0, a.shape[0], slice(None)
     x = np.arange(a.shape[1], dtype=float)[None, columns]-cx
-    for first in range(top, bottom, 128):
+
+    def paint(first, stop):
         check_cancelled()
-        rows = slice(first, min(first + 128, bottom))
+        rows = slice(first, stop)
         block = np.asarray(a[rows, columns], dtype=np.float64)
         valid = np.isfinite(block).all(axis=-1)
         block = np.where(valid[..., None], np.maximum(block, 0.), 0.)
@@ -122,6 +123,11 @@ def prominence_layer(rgb, geometry, settings, *, masked_only=False):
             factor = np.divide(mapped,peak_exposed,out=np.zeros_like(peak_exposed),where=peak_exposed>0)
             exposed *= factor[..., None]
         image[rows, columns] = np.rint(np.clip(exposed, 0., 1.)*65535).astype(np.uint16)
+
+    # Drop each strip's RGB intermediates before allocating the next strip
+    # or the distance transform used to feather the final mask.
+    for first in range(top, bottom, 64):
+        paint(first, min(first + 64, bottom))
     if y1 > y0 and x1 > x0:
         mask[y0:y1,x0:x1] = _soften_mask(mask[y0:y1,x0:x1], edge_softness)
     return image, mask
@@ -140,12 +146,39 @@ def _soften_mask(mask, edge_softness=3.):
     return np.rint(mask*coverage).astype(np.uint16)
 
 
+def _prominence_rows(rgb16, mask16):
+    """Keep the original float32 arithmetic for mask and premultiplied color."""
+    if mask16.ndim != 2 or rgb16.shape != (*mask16.shape, 3):
+        raise ValueError('Prominence RGB and mask must share a canvas')
+    for first in range(0, len(mask16), 64):
+        check_cancelled()
+        rows = slice(first, first + 64)
+        alpha = mask16[rows, :, None].astype(np.float32) / 65535.
+        foreground = rgb16[rows].astype(np.float32)
+        foreground /= 65535.
+        foreground *= alpha
+        yield rows, alpha, foreground
+
+
+def prominence_tiff(rgb16, mask16):
+    """RGB16 over black, without a float64 black canvas or full-size blend."""
+    from .layer_export import to_u16
+    result = np.empty_like(rgb16)
+    for rows, _, foreground in _prominence_rows(rgb16, mask16):
+        # The former float64 black background promoted the sum before rounding.
+        result[rows] = to_u16(foreground.astype(np.float64))
+    return result
+
+
 def composite_prominences(base, rgb16, mask16):
     """Normal blend in display numbers, with exactly the exported 16-bit mask."""
     base = np.asarray(base)
     if base.ndim == 2:
-        base = np.repeat(base[..., None], 3, axis=-1)
-    if base.shape != rgb16.shape or mask16.shape != base.shape[:2]:
+        base = np.broadcast_to(base[..., None], (*base.shape, 3))
+    if base.shape != rgb16.shape:
         raise ValueError('Prominence layer and composition must share a canvas')
-    alpha = mask16.astype(np.float32)[..., None]/65535.
-    return base*(1.-alpha)+(rgb16.astype(np.float32)/65535.)*alpha
+    result = np.empty(base.shape, np.result_type(base.dtype, np.float32))
+    for rows, alpha, foreground in _prominence_rows(rgb16, mask16):
+        np.multiply(base[rows], 1. - alpha, out=result[rows])
+        result[rows] += foreground
+    return result

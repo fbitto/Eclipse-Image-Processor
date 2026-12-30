@@ -6,6 +6,8 @@ unless a listener was installed with ``progress_scope``. Thread pools that run w
 through ``copy_context`` inherit the listener, exactly like the cancellation
 token in ``core.cancellation``.
 """
+import time
+from threading import Lock
 from contextlib import contextmanager
 from contextvars import ContextVar
 from .diagnostics import progress
@@ -29,3 +31,35 @@ def progress_scope(listener):
         yield
     finally:
         _listener.reset(token)
+
+
+def stage_progress(callback, start, end, *, filters=False, remaining=0):
+    """Map reports to an inclusive percentage range and throttle parallel updates.
+
+    Only completed filters move the overall percentage. WOW and NAFE substeps
+    share the stage label. A preview counts the final render as one extra step.
+    """
+    lock = Lock()
+    current = start
+    last_update = float('-inf')
+    last_detail = None
+
+    def update(done, total, detail):
+        nonlocal current, last_update, last_detail
+        completed = filters and detail == 'Filters completed'
+        with lock:
+            now = time.monotonic()
+            if completed or not filters:
+                value = start + (end - start) * done // max(total + remaining, 1)
+                current = max(current, min(end, value))
+            if completed or (not filters and detail != last_detail) or now - last_update >= .15:
+                message = detail
+                if completed:
+                    message = f'Filters calculated ({done}/{total})'
+                elif detail == 'NAFE intensity levels':
+                    message = f'{detail} ({done}/{total})'
+                callback(current, message)
+                last_update = now
+                last_detail = detail
+
+    return progress_scope(update)

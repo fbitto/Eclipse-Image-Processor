@@ -148,15 +148,17 @@ def colour_layer_mode(name):
     return 'Linear Light' if name in ('grade_sky', 'grade_corona') else 'Normal'
 
 
-def blend_warmth(rgb, layer, name=None):
-    """Composite the same RGB16 and alpha16 pixels used by the layer export."""
+def blend_warmth(rgb, layer, name=None, *, in_place=False):
+    """Blend stored RGB16 and alpha16. Only reuse a private float64 composite."""
     if layer is None:
         return rgb
     from .layer_export import linear_light
     target,mask = layer
     signed = colour_layer_mode(name) == 'Linear Light'
-    result = np.empty(np.shape(rgb), np.float64)
-    for first,last in row_strips(result.shape[0]):
+    if in_place and rgb.dtype != np.float64:
+        raise ValueError('In-place grading requires a float64 composite')
+    result = rgb if in_place else np.empty(np.shape(rgb), np.float64)
+    for first,last in row_strips(result.shape[0], 64):
         check_cancelled()
         alpha = mask[first:last,:,None].astype(float)/65535.
         block = rgb[first:last]

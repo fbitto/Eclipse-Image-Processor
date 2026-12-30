@@ -86,6 +86,30 @@ class ParallelLayerTests(unittest.TestCase):
         self.assertEqual(memory.reserved, 0)
         self.assertFalse(memory.pins)
 
+    def test_only_serial_peak_fits_and_pixels_match(self):
+        from core.filters import FilterWorker
+        from core.memory import MemoryBudget
+        params = dict(self.params, mgn_gam=320, mgn_sigmas=(1., 2.), wow_scales=1)
+        worker = FilterWorker()
+        reference = LayerEngine(MemoryBudget(1 << 20))
+        with patch('core.layer_engine.layer_workers', return_value=1):
+            expected = reference.render(worker, self.source, params, self.display)
+        # Source, observations, one output pair and WOW scratch. Reserving both
+        # pairs with WOW would exceed the ceiling by four bytes per pixel.
+        memory = MemoryBudget((4 + 6 + 4 + 320) * self.source.size)
+        engine = LayerEngine(memory)
+        with patch('core.layer_engine.layer_workers', return_value=2):
+            actual = engine.render(worker, self.source, params, self.display)
+        np.testing.assert_array_equal(actual, expected)
+        for name in ('wow', 'mgn'):
+            a = engine.layer(worker, self.source, params, name, calculate=False)
+            b = reference.layer(worker, self.source, params, name, calculate=False)
+            for key in ('image', 'alpha'):
+                np.testing.assert_array_equal(a[key], b[key])
+        self.assertEqual(engine.prepare(worker, self.source, params), 0)
+        self.assertEqual(memory.reserved, 0)
+        self.assertFalse(memory.pins)
+
     def test_external_cancellation_reaches_all_parallel_filters_and_no_cache_is_published(self):
         engine=LayerEngine();event=Event();barrier=Barrier(2,timeout=3)
         def calculate(worker,source,params,name,variant):

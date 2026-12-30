@@ -48,7 +48,9 @@ Expand the source frame to contain the entire export rectangle with some extra s
 
 ## Inspecting the image
 
-An amber ring spins in the lower-right corner while preview filters run. At 50%, 100%, 200% and in **Full-resolution preview**, it also spins while EIP renders the calculated layers. It stays out of exports.
+An amber ring spins in the lower-right corner during preview calculations and rendering. After three seconds, an amber progress bar replaces the zoom controls above the image. It shows the current task and elapsed time. Each filter that needs calculating counts as one step, and the final render counts as one more. The percentage can hold steady while NAFE works through intensity levels or WOW processes a scale. If only rendering is needed, the bar animates without a percentage.
+
+**Cancel preview** stops filter calculation at the next safe point. The button disappears during the final render. [Export](psb-export.md) uses the same three-second delay.
 
 **Fit** normally calculates on a preview up to 1,500 pixels on its longest side. Check **Full-resolution preview** to calculate at native resolution while fitting the result to the window. **50%** always calculates at half the working width and height, even with that box checked. **100%** and **200%** request native calculations. Wait for the view to be ready. At 100%, one image pixel occupies one physical screen pixel. At 200%, the same pixel occupies a 2 × 2 block. Zooming in adds no new evidence.
 
@@ -72,6 +74,7 @@ Fast preview, native verification and export share normalization levels measured
 
 EIP samples resident memory about every 100 ms during processing. Very short peaks can fall between samples. Long jobs report resource summaries every 15 seconds. The image budget has a ceiling of 80% of installed RAM and also takes currently available memory into account. A reservation can fail even when the process is below the ceiling. See [memory and scheduling](architecture.md#memory-and-scheduling).
 
+- **Two memory shortfalls appear.** The whole export forecast includes pending filters and identifies the limiting stage. The output check covers assembly alone. The stages reuse memory, so do not add the two shortfalls. Check **Estimate…** again after freeing memory.
 - **A filter needs more memory.** Wait for other jobs, disable an expensive filter or reduce the working area. For one export, [crop first](psb-export.md#crop-for-export) to reduce filter work. Trimming after processing still requires the full working image.
 - **PSB encoding or verification needs more memory.** Try a smaller output rectangle while retaining full-image processing. If the composition is all you need, turn off editable layers. The main TIFF remains 16-bit RGB.
 - **You need to report a problem.** Scroll up to pause Auto-scroll. Use **Copy All** or **Save Log…** for a UTF-8 text file. Review paths and exception details before sharing. The window keeps up to 10,000 lines. **Clear** discards retained entries and quitting ends the session.
@@ -152,7 +155,26 @@ The implementation is inspired by **DarkStructureEnhance v1.1 (2009)** for PixIn
 
 ## Editing and saved settings
 
-**Reset Filter Settings**, to the right of the Controls selector, asks for confirmation before restoring the selected mode's filter defaults, including hidden parameters, opacity, active filters and statistical settings. It recalculates image-dependent defaults using the current image and disk radius. Geometry, background correction, Appearance (including DSE) and export settings remain unchanged. Save custom settings first if you want to keep them.
+The development build adds these controls above the image. The v0.7.4 downloads predate this toolbar.
+
+- **Undo** and **Redo** move through up to 60 project edits per open image. Use the platform undo and redo shortcuts or the buttons. A drag counts as one edit. The source crop dialog keeps its own history until you apply a crop. Undoing that crop rebuilds the working canvas from the decoded original.
+- **Set A** stores the current settings. Make changes, then use **Set B**. Click **A** or **B** to recall either complete project state. Each slot belongs to the current source. Zoom and pan stay in place for comparisons on the same canvas. Changing the source crop returns the view to Fit. With automatic calculation disabled, press Calculate after changing a numerical filter.
+- **Presets** saves or loads a portable filter recipe. It includes layer selection, filter parameters, opacities, statistics options and radial curves. The current source, geometry, sample positions, crops and appearance stay with the image. Load a preset through this menu. Use **Open Image / Settings** for complete projects and [Recover…](settings.md#automatic-recovery) for interrupted sessions.
+- **Estimate…** checks the destination folder without writing files. It reports cached filters, expected time, extra image memory and disk space, including temporary PSB channels. It uses recent filter timings from this window where available. With an export crop, it compares both processing modes. The actual export logs a fresh estimate for the chosen mode. [Read the assumptions](performance-scheduling-results.md#estimate-assumptions).
+
+### Radial opacity
+
+Choose **Radial opacity…** and select an enhancement layer. Each of the four ACHF variants has its own curve. A radius of 1 R is the reference solar limb. Drag a point or select it and type a radius and percentage. The dashed guide follows the selected point. **+** and **−** insert and remove points. Keep 2–16 points in increasing order.
+
+![ACHF ISO 04 radial opacity curve with point 2 at 74.52% near two solar radii](images/radial-opacity.png)
+
+At a global opacity of 10%, the selected point gives about 7.45% opacity before source coverage and rounding. The curve passes through every point without flattening along a continuous rise or fall. It levels off at peaks, valleys and the two ends. Beyond the endpoints the opacity stays constant. New points start on the existing curve. **Show mask** displays the curve alone. White gives full slider strength and black gives zero. NRGF and FNRGF use Multiply, so a steep change can create a brightness ring. Inspect these transitions at native resolution.
+
+Use **Copy** and **Paste** between layers, **Bypass** to retain the curve temporarily or **Uniform** to remove it. **OK** records the edits together. **Cancel** restores the starting curves. Changing the curve reuses the computed filter planes. It leaves noise estimation, normalization, lunar protection and missing pixels unchanged. The PSB stores a separate editable user mask. TIFF layer packages include a corresponding grayscale mask for the Photoshop script.
+
+### Reset and save
+
+**Reset Filter Settings**, to the right of the Controls selector, asks for confirmation before restoring the selected mode's filter defaults, including hidden parameters, opacity, radial curves, active filters and statistical settings. It recalculates image-dependent defaults using the current image and disk radius. Geometry, background correction, Appearance (including DSE) and export settings remain unchanged. Save custom settings first if you want to keep them.
 
 [Settings JSON version 5](settings.md) records the source path, crop selections, independent geometries, sky samples, filter controls and appearance. Earlier EIP project versions are rejected.
 
@@ -257,6 +279,8 @@ The automatic mask selects red excess with soft transitions and an outer fade fr
 **Prominence edge softness (px)** adjusts the inward mask feather from 0–20 native image pixels (default 3). Increase it to soften the blend boundary; 0 disables feathering. Large values can make prominences appear fainter, and local feature thickness limits the effective width. It preserves image detail and protects thin chromosphere features without expanding the selection. Use **Preview prominence mask** to inspect it. Preview and exports use the same mask.
 
 ## Photoshop layers
+
+For an editable document in Photoshop or Affinity, choose [PSB in the Export panel](psb-export.md#package-and-layers). The example below shows the stack in Photoshop.
 
 ![Layer order, blend modes and opacities in a 14-layer RGB16 PSB](images/Photoshop_Layers.png)
 

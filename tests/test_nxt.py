@@ -141,6 +141,9 @@ class NxtGuiTests(unittest.TestCase):
         with patch('core.nxt.invoke', side_effect=lambda image, *args: (image*.9, {})) as cli:
             with patch.object(w, 'dispatch_pipeline_request'):
                 w.background.start()
+                # Reproduce the geometry preview timer firing during preparation.
+                w.render_matrix_to_screen()
+                self.assertEqual(w.background.thread.args[1:], w.background.fit_parameters())
                 wait_for_gui(w)
             self.assertFalse(w.background.dirty, w.status_label.text())
             self.assertTrue(w.btn_nxt_diff.isEnabled())

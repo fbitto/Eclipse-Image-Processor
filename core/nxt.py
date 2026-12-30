@@ -1,5 +1,6 @@
 """Optional linear and enhanced RGB NoiseXTerminator passes. Never edit the master."""
 import json
+from contextlib import nullcontext
 from threading import Event
 from typing import NamedTuple
 import os
@@ -139,6 +140,7 @@ def _denoise(rgb, valid, intensity, colour, cancel, scale=1.):
     image /= high-low
     output, info = invoke(image, intensity, colour, cancel)
     del image
+    check_cancelled()
     if cancel.is_set():
         raise ValueError('NXT cancelled')
     output *= high-low
@@ -150,6 +152,7 @@ def _denoise(rgb, valid, intensity, colour, cancel, scale=1.):
         raise ValueError('Too little supported corona for NXT')
     processed = rgb.copy()
     for first in range(0, len(rgb), 128):
+        check_cancelled()
         sl = slice(first, first+128)
         use = weight[sl] > 0
         before = rgb[sl][use]
@@ -166,7 +169,7 @@ class PostResult(NamedTuple):
     report: dict
 
 
-def postprocess(rgb, source, params, settings, cancel=None, previous=None):
+def postprocess(rgb, source, params, settings, cancel=None, previous=None, *, workspace_reserved=False):
     """Denoise the enhanced H×W×3 composite before appearance adjustments."""
     intensity, colour = settings['intensity'], settings['colour']
     if not (0 <= intensity <= 1 and 0 <= colour <= 1):
@@ -179,7 +182,8 @@ def postprocess(rgb, source, params, settings, cancel=None, previous=None):
     check_cancelled()
     if cancel.is_set():
         raise ValueError('NXT cancelled')
-    with IMAGE_MEMORY.reserve('NXT postprocessing', source.size * 88):
+    # Compact PSB assembly already holds this workspace on its engine's budget.
+    with nullcontext() if workspace_reserved else IMAGE_MEMORY.reserve('NXT postprocessing', source.size * 88):
         valid = np.isfinite(source) & np.isfinite(rgb).all(axis=2)
         valid &= params.get('valid_mask', True)
         coverage = params.get('_nxt_coverage', params.get('statistics_mask'))

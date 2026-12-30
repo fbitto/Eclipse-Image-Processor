@@ -10,6 +10,24 @@ from core.linear_export import export_linear_sources, split_source_channels
 
 
 class LinearSourceExportTests(unittest.TestCase):
+    def test_private_rgb_copy_excludes_only_missing_samples(self):
+        mono = np.array([[1., np.nan], [3., -4.]])
+        colour = np.ones((2, 4, 3), np.float32)[:, ::2]
+        colour[0, 1] = [np.inf, -1., 3.]
+        original = colour.copy()
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)/'sources'
+            colour[1, 0, 2] = np.inf
+            with self.assertRaisesRegex(ValueError, 'validity'):
+                export_linear_sources(mono, colour, 'a.tif', out)
+            self.assertEqual(list(Path(tmp).iterdir()), [])
+            colour[1, 0, 2] = 1.
+            export_linear_sources(mono, colour, 'a.tif', out)
+            np.testing.assert_array_equal(colour, original)
+            self.assertTrue(np.isnan(mono[0, 1]))
+            original[0, 1] = 0
+            np.testing.assert_array_equal(tifffile.imread(out/'a_INPUT_RGB_float32.tif'), original)
+
     def test_rgb_and_luminance_keep_units_and_missing_pixels(self):
         rgb = np.arange(180, dtype=np.float32).reshape(6, 10, 3)-30
         rgb[2, 3] = np.nan
@@ -40,6 +58,11 @@ class LinearSourceExportTests(unittest.TestCase):
     def test_planar_rgb_and_alpha_exclusions(self):
         rgb = np.arange(180, dtype=np.float32).reshape(6, 10, 3)
         mono, colour = split_source_channels(np.moveaxis(rgb, -1, 0))
+        np.testing.assert_array_equal(colour, rgb)
+        planar = np.moveaxis(rgb, -1, 0).copy()
+        _, colour = split_source_channels(planar)
+        self.assertEqual(colour.strides, np.moveaxis(planar, 0, -1).strides)
+        self.assertFalse(np.shares_memory(planar, colour))
         np.testing.assert_array_equal(colour, rgb)
         rgba = np.concatenate([rgb, np.ones((6, 10, 1), np.float32)], axis=-1)
         rgba[1, 2, 3] = 0

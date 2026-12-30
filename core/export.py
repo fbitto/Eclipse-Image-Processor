@@ -4,11 +4,11 @@ import time
 import tempfile
 from contextlib import ExitStack, nullcontext
 from pathlib import Path
-from threading import Lock
 import numpy as np
 import tifffile
 from PIL import Image
-from .export_crop import assembly_bytes
+from .export_crop import assembly_bytes, compact_psb, prepared_rgb_bytes
+from .radial_profile import mask_count
 from .filters import NumericalFilters, CPU_CORES
 from .presentation import psb_presentation_settings
 from .colour import neutralize_tse, set_luminosity
@@ -18,7 +18,8 @@ from .layer_export import export_layer_package
 from .export_paths import export_paths, protect_source, available_export_path, publish_export
 from .linear_export import export_linear_sources
 from .cancellation import check_cancelled
-from .progress import progress_scope
+from .progress import stage_progress
+from .parallelism import filter_budget, filter_cpu_budget
 from .diagnostics import disk_usage, log, published, size, stage_snapshot
 
 
@@ -26,6 +27,21 @@ def _track_package(memory, package):
     memory.track(package.combined, package.valid, package.corona_combined)
     for layer in package.layers:
         memory.track(*layer.rgb, layer.alpha, layer.mask)
+
+
+def _prepare_rgb(engine, worker, source, parameters, display, rgb, *, strips=False):
+    """Finish edge detection and mono composition before allocating PSB masks."""
+    from .layer_package import PreparedRGB
+    from .presentation import psb_base_u16, u16_to_unit
+
+    memory = engine.memory
+    engine.edge_alpha(source, parameters)
+    with memory.reserve('PSB presentation base', source.size * (48 if strips else 96)):
+        base, colour = psb_base_u16(source, parameters, display, rgb)
+        unit = u16_to_unit(base)
+        memory.track(base, colour, unit)
+    luminance = engine.render(worker, source, parameters, display, base=unit)
+    return PreparedRGB(base, colour, luminance)
 
 
 def export_images(source, parameters, display, file_path, original_path,
@@ -63,14 +79,13 @@ def export_images(source, parameters, display, file_path, original_path,
             original_shape = source.shape
             source = engine.copy_for_export(crop.cut(source))
             parameters = crop.prepare(parameters, source)
-            engine = worker.layer_engine = LayerEngine(memory)
+            engine = worker.layer_engine = LayerEngine(memory, history=engine.history)
             source_rgb, original_rgb = crop.cut(source_rgb), crop.cut(original_rgb)
             processed = None
             if linear_baseline is not None:
                 linear_baseline = tuple(crop.cut(a) for a in linear_baseline)
-            warmth_background = crop.background(warmth_background, original_shape)
-            if display.get('neutral_grade') is not None and len((warmth_background or {}).get('points') or []) < 6:
-                raise ValueError('Neutral color grade requires at least six sky samples in the crop. Enlarge the crop or process the full image.')
+            warmth_background = crop.export_background(
+                warmth_background, original_shape, neutral_grade=display.get('neutral_grade') is not None)
     def output_area(array):
         return final_crop.cut(array) if final_crop else array
 
@@ -84,18 +99,51 @@ def export_images(source, parameters, display, file_path, original_path,
         post = None
     # Filter planes are already charged to the layer cache. Allow for the
     # extra presentation layers until we can account for their actual arrays.
-    output_bytes = assembly_bytes(source.size, source_rgb is not None,
-                                  export_layers and layers_format == 'psb', bool(post))
+    grade = display.get('neutral_grade')
+    grades = 2 if grade is not None else sum(map(bool, (warmth, general_warmth, reduce_green_sky)))
+    masks = mask_count(parameters) if export_layers else 0
+    dark = bool(display.get('dark_structure', {}).get('amount'))
+    compact = compact_psb(source.shape, source_rgb is not None, layers_format if export_layers else None,
+                          post=post, dark=dark,
+                          correction=color_correction, calibrate=calibrate_colour)
+    grade_radius = (warmth_background['geometry'][2] if grade is not None
+                    and (warmth_background or {}).get('geometry') is not None else None)
+
+    def assembly(room=0):
+        return assembly_bytes(source.size, source_rgb is not None,
+                              export_layers and layers_format == 'psb', bool(post), compact=compact,
+                              masks=masks, grades=grades, prominences=export_prominences, dark=dark, room=room,
+                              calibrate=calibrate_colour, correction=color_correction, grade_radius=grade_radius)
+
+    output_bytes = assembly()
+    from .export_estimate import export_plan
+
     log('EXPORT', f'{source.shape[1]} × {source.shape[0]} | TIFF + JPEG | '
-        f'Layers: {layers_format if export_layers else "off"} | Estimated output workspace '
+        f'Layers: {layers_format if export_layers else "off"} | Minimum output workspace '
         f'{size(output_bytes)}')
     disk_usage(Path(file_path).parent)
     with memory.pin(source, source_rgb, original_rgb, processed,
                     parameters.get('valid_mask'), parameters.get('statistics_mask')), \
-         mask_revisions(parameters), ExitStack() as output:
-        with memory.reserve('Export', output_bytes):
-            pass
-        grade = display.get('neutral_grade')
+         mask_revisions(parameters), ExitStack() as staging, ExitStack() as output:
+        staged = 0
+        shortage = ''
+        try:
+            estimate, staged, shortage = export_plan(engine, source, parameters, source_rgb is not None,
+                                layers_format if export_layers else None, Path(file_path).parent,
+                                final_crop, bool(post), correction=color_correction, snapshot=False,
+                                linear=export_linear, prominences=export_prominences, grades=grades,
+                                dark=dark, calibrate=calibrate_colour, grade_radius=grade_radius)
+            for line in estimate.splitlines():
+                log('WARNING' if line.startswith('Warning') else 'EXPORT', line)
+        except (ValueError, KeyError, TypeError, ArithmeticError, MemoryError) as error:
+            log('WARNING', f'Export estimate unavailable — {error}')
+        try:
+            with memory.reserve('Export', output_bytes):
+                pass
+        except MemoryError as error:
+            if shortage:
+                raise MemoryError(f'Whole export forecast — {shortage}.\nOutput alone — {error}') from error
+            raise
         if grade is not None and (source_rgb is None or not warmth_background or not warmth_background.get('points')):
             raise ValueError('Neutral color grade requires RGB and Background Gradient sky samples')
         export_linear=bool(export_linear or export_layers)
@@ -146,32 +194,37 @@ def export_images(source, parameters, display, file_path, original_path,
             index = stages.index(label)
             start = round(100 * index / len(stages))
             end = round(100 * (index + 1) / len(stages))
-            lock = Lock()
-            current = start
-            last_update = float('-inf')
-            last_detail = None
-
-            def update(done, total, detail):
-                nonlocal current, last_update, last_detail
-                completed = filters and detail == 'Filters completed'
-                with lock:
-                    now = time.monotonic()
-                    if completed or not filters:
-                        value = start + (end - start - 1) * done // max(total, 1)
-                        current = max(current, min(end - 1, value))
-                    if completed or (not filters and detail != last_detail) or now - last_update >= .15:
-                        progress(current, f'Filters calculated ({done}/{total})' if completed else detail)
-                        last_update = now
-                        last_detail = detail
-
-            return progress_scope(update)
+            return stage_progress(progress, start, end - 1, filters=filters)
 
         stage('Preparing export')
         export_start = time.time()
+        if staged:
+            # Keep all file-backed entries private to this export. The GUI
+            # retains its existing in-memory layers after cleanup.
+            engine = worker.layer_engine = engine.snapshot(source, source)
+            engine.staging = staging.enter_context(tempfile.TemporaryDirectory(
+                prefix='.eclipse-planes-', dir=destinations[0].parent))
         stage('Calculating filters')
         with stage_details('Calculating filters', filters=True):
-            engine.prepare(worker, source, parameters)
-        output.enter_context(memory.reserve('Export', output_bytes))
+            engine.prepare(worker, source, parameters, assembly=output_bytes)
+        strips = False
+        if compact:
+            regular = assembly(float('inf'))
+            with memory.lock:
+                strips = bool(staged) or (output_bytes < regular and regular > memory._current_limit() - memory.used)
+            if not strips:
+                output_bytes = regular
+            else:
+                log('MEMORY', f'PSB row strips | Assembly {size(output_bytes)} | Regular {size(regular)}')
+            # At most one quarter of the rows can be in 256-row helpers at once.
+            strip_workers = 1 if strips else min(filter_cpu_budget(), source.shape[0] // 1024)
+            label = 'PSB prominences and exposure' if export_prominences else 'PSB exposure'
+            exposure = source.size * (108 if calibrate_colour else 96)
+            if strips:
+                exposure = 64 * source.size if export_prominences else 96 * min(source.size, 1024**2)
+            output.enter_context(memory.reserve(label, exposure))
+        else:
+            output.enter_context(memory.reserve('Export', output_bytes))
         if export_prominences:
             from .prominences import prominence_settings, prominence_layer
             if original_rgb is None or np.shape(original_rgb) != (*source.shape, 3):
@@ -181,7 +234,8 @@ def export_images(source, parameters, display, file_path, original_path,
             prominences=(image,mask,settings)
         colour_rgb, colour_report = source_rgb, dict(method='none') if source_rgb is not None else None
         if source_rgb is not None and calibrate_colour:
-            colour_rgb, colour_report = neutralize_tse(source_rgb, white)
+            with filter_budget(strip_workers) if compact else nullcontext():
+                colour_rgb, colour_report = neutralize_tse(source_rgb, white)
         if colour_rgb is not None:
             colour_report['warmth'] = warmth
             if general_warmth or reduce_green_sky:
@@ -191,14 +245,31 @@ def export_images(source, parameters, display, file_path, original_path,
         reference, reference_rgb = linear_baseline or (source, colour_rgb)
         package_display = psb_presentation_settings(reference, parameters.get('valid_mask'),
             rgb=reference_rgb, params=parameters, exposure_ev=psb_exposure_ev)
+        del reference_rgb
         if grade is not None:
             package_display['neutral_grade'] = grade
         if post:
             package_display['nxt_post'] = post
         package_display['dark_structure'] = display.get('dark_structure', {})
-        from .presentation import psb_base, psb_base_u16, u16_to_unit
+        from .presentation import psb_base
         from .layer_export import to_u16
         img_16bit = jpeg_pixels = None
+
+        def prepare_base():
+            from .layer_package import PreparedBase
+
+            base, colour = psb_base(source, parameters, package_display, colour_rgb)
+            # Edge detection and mono blending each claim their own scratch.
+            # Transfer live planes before returning the general workspace.
+            retained = memory.track(base, colour, colour_rgb)
+            if prominences is not None:
+                retained += memory.track(*prominences[:2])
+            output.close()
+            edge = engine.edge_alpha(source, parameters)
+            luminance = engine.render(worker, source, parameters, package_display, base=base)
+            retained += luminance.nbytes + (edge.nbytes if edge is not None else 0)
+            output.enter_context(memory.reserve('Export assembly', output_bytes - retained))
+            return PreparedBase(base, colour, luminance)
 
         def composite_ready(combined, combined_u16):
             nonlocal img_16bit, jpeg_pixels
@@ -220,32 +291,51 @@ def export_images(source, parameters, display, file_path, original_path,
                 stage('Writing layer package')
                 stem = staged_output.with_suffix("").with_name(staged_output.stem + "_PS_layers")
                 candidate = stem.with_name(stem.name + '.psb') if layers_format == 'psb' else stem
-                base_colour = tuple(u16_to_unit(plane) for plane in
-                                    psb_base_u16(source, parameters, package_display, colour_rgb))
+                if compact:
+                    if prominences is not None:
+                        memory.track(*prominences[:2])
+                    memory.track(colour_rgb)
+                    output.close()
+                    output.enter_context(filter_budget(strip_workers))
+                    base_colour = _prepare_rgb(engine, worker, source, parameters, package_display, colour_rgb,
+                                               strips=strips)
+                    remaining = output_bytes - prepared_rgb_bytes(source.size, prominences is not None,
+                                                                   calibrate_colour)
+                    output.enter_context(memory.reserve('PSB assembly', remaining))
+                else:
+                    base_colour = prepare_base()
                 if layers_format == 'psb':
                     # Layers stay in memory: no TIFF is written, read back and hashed per layer.
                     from .layer_package import build_layer_package
                     from .psb_export import export_psb_layers
+                    if strips:
+                        jpeg_pixels = np.empty(colour_rgb.shape, np.uint8)
                     package = build_layer_package(worker, source, parameters, package_display,
                         original_path, rgb=colour_rgb, colour_report=colour_report,
                         prominences=prominences, base_colour=base_colour, warmth=warmth, warmth_background=warmth_background,
                         general_warmth=general_warmth, reduce_green_sky=reduce_green_sky, green_reduction=green_reduction,
-                        composite_ready=composite_ready, crop=crop, color_correction=color_correction)
+                        composite_ready=None if strips else composite_ready, strip_preview=jpeg_pixels,
+                        crop=crop, color_correction=color_correction)
                     del base_colour
+                    if strips:
+                        img_16bit = package.combined
+                        jpeg_pixels = output_area(jpeg_pixels)
                     if package.correction:
                         memory.track(*package.correction[0])
                     # Transfer the live arrays before releasing the assembly
                     # workspace. Views and shared cache planes count only once.
                     _track_package(memory, package)
-                    memory.track(jpeg_pixels, colour_rgb)
+                    memory.track(jpeg_pixels)
+                    del colour_rgb
                     output.close()
                     stage('Writing and verifying PSB')
                     with stage_details('Writing and verifying PSB'):
                         export_psb_layers(package, candidate, color_correction=color_correction,
                                           memory=memory)
                     del package
+                    staging.close()
                     # Linear RGB float copies, validity, TIFF/JPEG codecs and preview.
-                    output.enter_context(memory.reserve('Writing companion images', output_pixels * 96))
+                    output.enter_context(memory.reserve('Writing companion images', output_pixels * (36 if strips else 96)))
                     layers_path = candidate
                 else:
                     layers_path = export_layer_package(worker, source, parameters, package_display,
@@ -269,8 +359,9 @@ def export_images(source, parameters, display, file_path, original_path,
                 stage('Composing final image')
                 print(f"[EXPORT] Full-resolution layer composition; {CPU_CORES} CPUs available")
                 from .presentation_edges import finish_presentation
-                base,colour=psb_base(source, parameters, package_display, colour_rgb)
-                img_norm=engine.render(worker,source,parameters,package_display,base=base)
+                prepared = prepare_base()
+                img_norm, colour = prepared.luminance, prepared.colour
+                del prepared
                 if colour is not None:img_norm=set_luminosity(colour,img_norm)
                 if post:
                     from .nxt import postprocess
@@ -308,12 +399,12 @@ def export_images(source, parameters, display, file_path, original_path,
                                        "colour_calibration": colour_report, "missing_samples": "opaque zero; 2-native-pixel observed-side edge antialias",
                                        "role": "Presented RGB16 composition; working float32 sources are a separate product"})
             if prominences is not None:
-                from .prominences import composite_prominences
+                from .prominences import prominence_tiff
                 image,mask,settings=prominences
                 image,mask=output_area(image),output_area(mask)
                 folder = staged_output.with_name(staged_output.stem + '_prominences')
                 folder.mkdir()
-                tifffile.imwrite(folder/'PROMINENCES.tif',to_u16(composite_prominences(np.zeros(mask.shape),image,mask)),
+                tifffile.imwrite(folder/'PROMINENCES.tif',prominence_tiff(image, mask),
                                  photometric='rgb',compression='zlib',metadata=settings)
                 tifffile.imwrite(folder/'PROMINENCES_MASK.tif',mask,compression='zlib',metadata=None)
             print(f"[EXPORT: DISK WRITE] Done in {time.time() - t0:.3f}s")

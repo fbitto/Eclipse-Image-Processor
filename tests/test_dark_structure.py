@@ -7,6 +7,27 @@ from core.dark_structure import _b3_smooth, dark_structure_enhance
 
 
 class DarkStructureTests(unittest.TestCase):
+    def test_strips_and_channel_reduction_match_full_rgb(self):
+        source = np.random.default_rng(42).random((271, 57, 3))
+        valid = np.ones(source.shape[:2], bool)
+        valid[123:135, 7:19] = False
+        source[~valid] = np.nan
+        observed = np.where(valid[..., None], source, 0.)
+        mask = np.maximum(_b3_smooth(observed, 4, valid) - observed, 0).mean(axis=2)
+        mask[~valid] = 0
+        mask /= mask.max()
+        mask = np.clip(_b3_smooth(mask, 1, valid), 0, 1)
+        mask[~valid] = 0
+        expected = observed.copy()
+        mid = .5 + .4 / 2
+        for _ in range(3):
+            dark = (mid - 1) * expected / ((2 * mid - 1) * expected - mid)
+            expected += mask[..., None] * (dark - expected)
+        expected[~valid] = np.nan
+        actual, coverage = dark_structure_enhance(source, layers=4, iterations=3, valid=valid)
+        np.testing.assert_array_equal(coverage, mask)
+        np.testing.assert_array_equal(actual, expected)
+
     def test_missing_samples_do_not_affect_observed_output(self):
         image = np.full((33, 49), .6)
         image[12:20, 23:26] = .25

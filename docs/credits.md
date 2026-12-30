@@ -11,7 +11,7 @@
 1. Credit the photographer or observing team, the data source and the calibration and stacking software. Record the eclipse date and location when known.
 2. Cite Bitto, Francisco. *[Eclipse Image Processor](https://github.com/fbitto/Eclipse-Image-Processor)*. Include the version you ran, or the commit ID for an unreleased checkout.
 3. Name the active variants and cite the papers below that apply to them. Include the implementation source when using adapted code. For AEL, use [Pere Guerra Serra’s software citation](../ATTRIBUTIONS.md#citation) and the component versions listed in the [attribution record](../ATTRIBUTIONS.md#agentic-eclipse-library-ael).
-4. Retain the original master and the [settings JSON](settings.md). Record the working area, export mode and any edits made after export. Check the JSON for local paths before sharing it.
+4. Retain the original master and the [settings JSON](settings.md). Record the working area, export mode, any radial opacity curves and edits made after export. Check the JSON for local paths before sharing it.
 
 For example, the README’s [Basic comparison](../README.md#process-an-image) uses a CoronaHDR FITS master, a 4,000 × 2,800 working area and a PSB preview at +0.70 EV. The grade uses corona temperature +12, sky temperature −42 and sky level 95%. The six layers include AEL’s multi-anchor NRGF, original NAFE, guided WOW, ISO 04 and Angular ACHF, plus EIP’s source-relative Tangential Detail. The adaptive ACHF variant was off.
 
@@ -97,6 +97,7 @@ Originally developed for comet imagery, this shift-difference technique emphasiz
 
 ## Other processing and presentation credits
 
+- **Radial opacity** uses SciPy’s shape-preserving cubic interpolator (`PchipInterpolator`). EIP adds the endpoint behavior and converts the [layer curves](processing.md#radial-opacity) into 16-bit masks. The underlying filter algorithms retain their individual credits.
 - **NoiseXTerminator** is an optional RC-Astro tool. EIP calls a separately installed and licensed copy for [preprocessing or postprocessing](noisexterminator.md).
 - **Gaussian filtering, histogram ranking, Asinh presentation** are established image-processing techniques. Their application-specific composition and controls are implemented here using NumPy and SciPy; no single new scientific authorship is claimed for these standard operations.
 - **Dark Structure Enhancement (DSE):** inspired by PixInsight's *DarkStructureEnhance v1.1*, copyright © 2009 **Carlos Sonnenstein and Oriol Lehmkuhl (PTeam)**. Credit to Sonnenstein for the original algorithm and Lehmkuhl for the JavaScript/PixInsight implementation. This application's Python approximation uses B3 multiscale mask extraction and masked midtones darkening, with different support handling and simplified mask cleanup. The original script is GPLv3; it is not bundled with this application.

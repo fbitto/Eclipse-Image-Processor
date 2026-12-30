@@ -71,12 +71,14 @@ class BackgroundExtraction(QObject):
     def geometry(self):
         return tuple(float(getattr(self.w,'txt_'+key).value_text()) for key in ('x','y','r'))
 
-    def warmth_parameters(self):
+    def warmth_parameters(self, *, read_only=False):
         """Copy native sky sampling settings for preview/export worker snapshots."""
-        self.ensure_grade_samples()
+        if not read_only:
+            self.ensure_grade_samples()
+        points = self._sample_grid() if read_only and self._needs_grade_samples() else self.points
         return dict(geometry=self.geometry(), radius=self.w.sl_background_radius.value()/10,
                     grid=self.w.sl_background_grid.value(),
-                    points=None if self.points is None else list(self.points))
+                    points=None if points is None else list(points))
 
     def _sample_grid(self):
         w = self.w
@@ -93,11 +95,14 @@ class BackgroundExtraction(QObject):
         self.points = None
         self.hidden_samples = []
 
+    def _needs_grade_samples(self):
+        w = self.w
+        return (w.chk_neutral_grade.isChecked() and w.full_source_rgb is not None
+                and w.full_raw_image is not None and not self.points and not self.hidden_samples)
+
     def ensure_grade_samples(self):
         """Initialize an empty grade recipe without replacing its saved samples."""
-        w = self.w
-        if (w.chk_neutral_grade.isChecked() and w.full_source_rgb is not None
-                and w.full_raw_image is not None and not self.points and not self.hidden_samples):
+        if self._needs_grade_samples():
             self.points = self._sample_grid()
             self.overlay()
 
@@ -188,6 +193,8 @@ class BackgroundExtraction(QObject):
             w.control_sidebar.setEnabled(False);w.zoom_toolbar.setEnabled(False)
             w.status_label.setText('Status: Preparing NXT…' if nxt else 'Status: Fitting background model…')
             self.thread.start()
+            if self.export_pending:
+                w.show_export_progress('Preparing export input…', cancellable=False)
         except Exception as error:
             self.thread=None;self.export_pending=False;w.lbl_background_fit.setText(str(error));w.status_label.setText(f'Status: Preparation failed — {error}')
 
@@ -208,6 +215,8 @@ class BackgroundExtraction(QObject):
             self.progress.deleteLater()
             self.progress = self.cancel_event = None
         w.control_sidebar.setEnabled(True);w.zoom_toolbar.setEnabled(True)
+        if self.export_pending:
+            w.hide_export_progress('Preparation finished')
         try:
             if w._closing:return
             if cancelled:

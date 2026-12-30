@@ -7,7 +7,7 @@ core.psb_export encodes them without writing, re-reading and hashing a TIFF
 file per layer. Pixels, order, names, modes and opacities are the same on
 both routes.
 """
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 import hashlib
 import json
 from pathlib import Path
@@ -43,8 +43,10 @@ class PackageLayer:
         """Digest of the pixels (see LAYER_SHA256), by blocks of rows."""
         planes = self.rgb if self.alpha is None else (*self.rgb, self.alpha)
         digest = hashlib.sha256()
-        for first in range(0, planes[0].shape[0], 256):
-            block = np.dstack([plane[first:first+256] for plane in planes])
+        rows = max(1, (4 << 20) // (planes[0].shape[1]*len(planes)*2))
+        for first in range(0, planes[0].shape[0], rows):
+            check_cancelled()
+            block = np.dstack([plane[first:first+rows] for plane in planes])
             digest.update(np.ascontiguousarray(block, dtype='<u2'))
         return digest.hexdigest()
 
@@ -80,13 +82,56 @@ def _inputs(source, params, rgb):
         valid &= mask
     if rgb is not None:
         rgb = np.asarray(rgb)
-        if rgb.shape != (*source.shape, 3) or not np.isfinite(rgb[valid]).all():
+        if rgb.shape != (*source.shape, 3):
             raise ValueError('RGB must match luminance and its observed-data mask')
+        for first in range(0, len(rgb), 128):
+            check_cancelled()
+            rows = slice(first, first + 128)
+            if not np.isfinite(rgb[rows][valid[rows]]).all():
+                raise ValueError('RGB must match luminance and its observed-data mask')
     return source, valid, rgb
 
 
+@dataclass(frozen=True)
+class PreparedBase:
+    """Composed float32 luminance and the original presentation planes."""
+    base: np.ndarray           # (H, W) unit float64
+    colour: np.ndarray | None  # (H, W, 3) unit float64 for RGB input
+    luminance: np.ndarray      # (H, W)
+
+
+class PreparedRGB(PreparedBase):
+    """Compact PSB variant with both presentation planes still in uint16."""
+
+
+def _strip_composite(colour, luminance, edge, preview, tints, prominences):
+    """Derive both outputs from the same unrounded float64 pixels."""
+    from .layer_export import to_u16
+    from .presentation_edges import finish_presentation
+    from .prominences import composite_prominences
+
+    merged = np.empty_like(colour)
+    corona = None if prominences is None else np.empty_like(colour)
+    height = len(colour)
+    step = min(128, max(1, height // 64))
+    for first in range(0, height, step):
+        check_cancelled()
+        rows = slice(first, first + step)
+        rgb = set_luminosity(colour[rows], luminance[rows], rgb16=True)
+        for name, (image, mask) in tints:
+            blend_warmth(rgb, (image[rows], mask[rows]), name, in_place=True)
+        rgb = finish_presentation(rgb, None if edge is None else edge[rows])
+        if prominences is not None:
+            corona[rows] = to_u16(rgb)
+            rgb = composite_prominences(rgb, prominences[0][rows], prominences[1][rows])
+        merged[rows] = to_u16(rgb)
+        preview[rows] = np.clip(rgb * 255., 0, 255)
+    return merged, corona
+
+
 def _produce_layers(worker, source, valid, params, display, rgb, colour_report, prominences, emit,
-                    base_colour=None, warmth=0., warmth_background=None, general_warmth=0., reduce_green_sky=False, green_reduction=.75):
+                    base_colour=None, warmth=0., warmth_background=None, general_warmth=0., reduce_green_sky=False, green_reduction=.75,
+                    strip_preview=None):
     """Compute every layer in Photoshop order and pass it to ``emit``.
 
     ``source``, ``valid`` and ``rgb`` come from _inputs. ``emit(name,
@@ -94,8 +139,8 @@ def _produce_layers(worker, source, valid, params, display, rgb, colour_report, 
     ``base_colour`` may carry the (base, colour) pair of presentation.psb_base
     for the same source, parameters and display, so a caller that needs it too
     computes it once. Returns the final display settings and parameters, the
-    merged float composite and, with prominences, the corona composite before
-    them.
+    merged composite (uint16 when writing strip_preview, otherwise float)
+    and, with prominences, the corona composite before them.
     """
     from .presentation import quantize_u16
     from .presentation import psb_presentation_settings, psb_base
@@ -104,54 +149,75 @@ def _produce_layers(worker, source, valid, params, display, rgb, colour_report, 
                        nxt_post=display.get('nxt_post'), dark_structure=display.get('dark_structure', {}), **({'neutral_grade': display['neutral_grade']} if 'neutral_grade' in display else {}))
         base_colour = None
     engine=engine_for(worker)
-    def write(label,image,alpha,mode,amount,**metadata):
+    from .radial_profile import layer_mask
+    def write(label,image,alpha,mode,amount,mask=None,**metadata):
+        if mask is not None:
+            metadata['mask_file'] = label + '_RADIAL_MASK.tif'
         name=f'{label}_{mode.replace(" ","")}'
         emit(name,(image,image,image),alpha,dict(mode=mode,opacity=amount,
-             opacity_255=round(amount*255),visible=amount>0,**metadata))
+             opacity_255=round(amount*255),visible=amount>0,**metadata),mask=mask)
     reference = source if rgb is None else rgb
-    finite = np.isfinite(reference) & (valid if reference.ndim == 2 else valid[..., None])
+    # _inputs checked every observed RGB sample. Share coverage with the base.
+    finite = valid if reference.ndim == 2 else valid[..., None]
     reference_scale = float(np.max(reference, where=finite, initial=0.)) / .98 or 1.
-    reference_u16 = quantize_u16(np.where(finite, reference / reference_scale, 0.))
+    reference_u16 = np.empty(reference.shape, np.uint16)
+    for first in range(0, len(source), 128):
+        check_cancelled()
+        rows = slice(first, first + 128)
+        reference_u16[rows] = quantize_u16(np.where(finite[rows], reference[rows] / reference_scale, 0.))
     reference_planes = ((reference_u16,)*3 if reference_u16.ndim == 2
                         else tuple(reference_u16[..., c] for c in range(3)))
-    emit('LINEAR_REFERENCE_Normal', reference_planes,
-         (finite if finite.ndim == 2 else finite.all(axis=-1)).astype(np.uint16)*65535,
+    observed_alpha = valid.astype(np.uint16)*65535
+    emit('LINEAR_REFERENCE_Normal', reference_planes, observed_alpha,
          dict(name='Scaled input preview (16-bit)',
               filter='linear_reference', mode='Normal', opacity=1., opacity_255=255,
               visible=False, reference_scale=reference_scale,
               role='Quantized viewing reference only; use separate working float32 sources for linear data',
               negative_values='clipped in 16-bit reference; float source retains signed values',
               colour_calibration=colour_report))
-    base, color = base_colour if base_colour is not None else psb_base(source,params,display,rgb)
-    observed_alpha = valid.astype(np.uint16)*65535
-    write('BASE',quantize_u16(base),observed_alpha,
+    prepared = isinstance(base_colour, PreparedRGB)
+    if isinstance(base_colour, PreparedBase):
+        base, color = base_colour.base, base_colour.colour
+    else:
+        base, color = base_colour if base_colour is not None else psb_base(source,params,display,rgb)
+    base_u16 = base if prepared else quantize_u16(base)
+    write('BASE',base_u16,observed_alpha,
           'Normal',1.,filter='base',name='Display base')
     engine.prepare(worker,source,params)
     for name,variant,p,enabled in requests(params):
         layer=engine.layer(worker,source,p,name,variant)
         amount=round(opacity(name,p,enabled)*float(display.get('blend',1))*255)/255
         write(LABELS.get(variant,name.upper()),layer['image'],layer['alpha'],layer['mode'],amount,
+              mask=layer_mask(p, variant or name, source.shape, lazy=strip_preview is not None),
               filter=name,variant=variant,normalization=layer['mapping'],
               operator_strength=p.get(name+'_str',100))
     timer=time.perf_counter()
-    combined=engine.render(worker,source,params,display,base=base)
+    combined = (base_colour.luminance if isinstance(base_colour, PreparedBase) else
+                engine.render(worker,source,params,display,base=base))
     if rgb is not None:
-        color_u16=quantize_u16(color)
+        color_u16 = color if prepared else quantize_u16(color)
         emit('RGB_Color',tuple(color_u16[..., c] for c in range(3)),observed_alpha,
              dict(filter='colour',mode='Color',opacity=1.,opacity_255=255,visible=True))
-        combined=set_luminosity(color,combined)
+        if strip_preview is None:
+            combined = set_luminosity(color, combined, rgb16=prepared)
         post = display.get('nxt_post')
         if post and (post['intensity'] or post['colour']):
             from .nxt import postprocess
-            combined, snapshot = postprocess(combined, source, params, post)
+            combined, snapshot = postprocess(combined, source, params, post, workspace_reserved=prepared)
             image = quantize_u16(combined)
             emit('NXT_POST_Normal', tuple(image[..., c] for c in range(3)), observed_alpha,
                  dict(name='NXT Postprocessing', filter='nxt_post', mode='Normal',
                       opacity=1., opacity_255=255, visible=True, normalization=snapshot.report,
                       role='Enhanced RGB snapshot; hide to restore underlying layers'))
             del snapshot
-        for name,tint in colour_layers(combined,warmth=warmth,general_warmth=general_warmth,
-                reduce_green_sky=reduce_green_sky,green_reduction=green_reduction,background=warmth_background,valid=valid, neutral_grade=display.get('neutral_grade'), grade_rgb=rgb):
+        if strip_preview is not None and display.get('neutral_grade') is not None:
+            from .neutral_grade import grade_layers
+            tints = grade_layers(combined, rgb, display['neutral_grade'], warmth_background,
+                                 valid=valid, colour16=color)
+        else:
+            tints = colour_layers(combined,warmth=warmth,general_warmth=general_warmth,
+                reduce_green_sky=reduce_green_sky,green_reduction=green_reduction,background=warmth_background,valid=valid, neutral_grade=display.get('neutral_grade'), grade_rgb=rgb)
+        for name,tint in tints:
             image,mask = tint
             mode = colour_layer_mode(name)
             if mode == 'Linear Light':
@@ -173,10 +239,13 @@ def _produce_layers(worker, source, valid, params, display, rgb, colour_report, 
                         'adjustable positive green excess above mean red/blue; supported sky only',
                         sampling=warmth_background if name=='reduce_green_sky' else None))
             emit(name.upper()+'_'+mode.replace(' ', ''),tuple(image[...,c] for c in range(3)),None,fields,mask=mask)
-            combined=blend_warmth(combined,tint,name)
+            # set_luminosity allocated this private float64 canvas. All tint
+            # planes have already been calculated from its ungraded pixels.
+            if strip_preview is None:
+                combined = blend_warmth(combined, tint, name, in_place=prepared)
     if display.get('dark_structure', {}).get('amount', 0.):
         from .dark_structure import presentation_dark_structure
-        combined, _ = presentation_dark_structure(combined, valid, display)
+        combined = presentation_dark_structure(combined, valid, display)[0]
         dse = quantize_u16(combined)
         planes = (dse,)*3 if dse.ndim == 2 else tuple(dse[..., c] for c in range(3))
         emit('DARK_STRUCTURE_Normal', planes, observed_alpha,
@@ -187,26 +256,30 @@ def _produce_layers(worker, source, valid, params, display, rgb, colour_report, 
     from .presentation_edges import finish_presentation, EDGE_WIDTH_NATIVE_PX
     edge=engine.edge_alpha(source,params)
     if edge is not None:
-        zeros=np.zeros(edge.shape,np.uint16)
+        zeros=np.broadcast_to(np.uint16(0), edge.shape)
         emit('EDGE_ANTIALIAS_Normal',(zeros,)*3,edge,
              dict(name='Edge Antialias',filter='edge_antialias',mode='Normal',opacity=1.,opacity_255=255,
                   visible=True,width_native_px=EDGE_WIDTH_NATIVE_PX,
                   role='Display-only lunar/missing boundary fade to opaque black'))
-    combined=finish_presentation(combined,edge)
-    if combined.ndim==2:
-        combined=np.repeat(combined[...,None],3,axis=-1)
-    corona=None
     if prominences is not None:
         from .prominences import composite_prominences
         image, mask, settings = prominences
         if image.shape != (*source.shape, 3) or mask.shape != source.shape:
             raise ValueError('Prominences must match the original canvas')
-        corona=combined
         emit('PROMINENCES_Normal',tuple(image[..., c] for c in range(3)),None,
              dict(name='Prominences and chromosphere',filter='prominences',mode='Normal',opacity=1.,
                   opacity_255=255,visible=True,mask_file='PROMINENCES_MASK.tif',normalization=settings),
              mask=mask)
-        combined=composite_prominences(combined,image,mask)
+    if strip_preview is not None:
+        combined, corona = _strip_composite(color, combined, edge, strip_preview, tints, prominences)
+    else:
+        combined=finish_presentation(combined,edge)
+        if combined.ndim==2:
+            combined=np.repeat(combined[...,None],3,axis=-1)
+        corona=None
+        if prominences is not None:
+            corona=combined
+            combined=composite_prominences(combined,image,mask)
     print(f'[LAYERS: COMPOSITE] Done in {time.perf_counter()-timer:.3f}s')
     return display, params, combined, corona
 
@@ -225,45 +298,64 @@ def _recipe(source, records, params, display, original_path, colour_report, prom
 
 
 def build_layer_package(worker, source, params, display, original_path, rgb=None, colour_report=None,
-                        prominences=None, base_colour=None, warmth=0., warmth_background=None, general_warmth=0., reduce_green_sky=False, green_reduction=.75, *, composite_ready=None, crop=None, color_correction=False):
+                        prominences=None, base_colour=None, warmth=0., warmth_background=None, general_warmth=0., reduce_green_sky=False, green_reduction=.75, *, composite_ready=None, crop=None, color_correction=False,
+                        strip_preview=None):
     """Every layer of the export in memory, in Photoshop order, with the recipe of the TIFF route.
 
     For core.psb_export.export_psb_layers. The rows name the files a TIFF
     package would have; their sha256 is added by the PSB writer (LAYER_SHA256).
     When requested, composite_ready receives the float and RGB16 composites
-    before the float canvas is released.
+    before the float canvas is released. For prepared RGB, strip_preview
+    instead receives uint8 pixels as the merged RGB16 image is built.
     """
     from .presentation import quantize_u16
     started=time.perf_counter()
     source,valid,rgb=_inputs(source,params,rgb)
+    if strip_preview is not None:
+        if (not isinstance(base_colour, PreparedRGB) or display.get('mode') != 'ael_presentation'
+                or rgb is None or strip_preview.shape != rgb.shape or strip_preview.dtype != np.uint8
+                or composite_ready is not None or color_correction or display.get('nxt_post')
+                or display.get('dark_structure', {}).get('amount')
+                or (display.get('neutral_grade') is None and (warmth or general_warmth or reduce_green_sky))):
+            raise ValueError('Strip assembly requires prepared RGB with optional neutral grades and prominences')
     layers=[]
     def keep(name,planes,alpha,fields,mask=None):
         check_cancelled()
         row=dict(order=len(layers)+1,file=f'{len(layers)+1:02d}_{name}.tif',**fields)
         layers.append(PackageLayer(row,planes,alpha,mask))
     display,params,combined,corona=_produce_layers(worker,source,valid,params,display,rgb,colour_report,
-                                                   prominences,keep,base_colour,warmth,warmth_background,general_warmth,reduce_green_sky,green_reduction)
+                                                   prominences,keep,base_colour,warmth,warmth_background,general_warmth,reduce_green_sky,green_reduction,
+                                                   strip_preview)
     recipe=_recipe(source,[layer.record for layer in layers],params,display,original_path,
                    colour_report,prominences)
-    package=LayerPackage(source.shape,layers,quantize_u16(combined),recipe,
-                         corona_combined=None if corona is None else quantize_u16(corona),valid=valid)
-    if crop and crop.mode == 'full':
-        _crop_package(package, crop, color_correction)
-        combined = crop.cut(combined)
+    merged = combined if strip_preview is not None else quantize_u16(combined)
+    if corona is not None and strip_preview is None:
+        corona = quantize_u16(corona)
+    package=LayerPackage(source.shape,layers,merged,recipe,corona_combined=corona,valid=valid)
+    trim = crop and crop.mode == 'full'
+    if composite_ready is not None:
+        if trim:
+            composite_ready(crop.cut(combined), crop.cut(package.combined))
+        else:
+            composite_ready(combined, package.combined)
+    del combined, corona
+    if color_correction and (trim or isinstance(base_colour, PreparedRGB)):
+        from .color_correction import correction_masks
+        # Fit on the whole pre-prominence canvas, before shifting crop geometry.
+        guide = package.corona_combined if package.corona_combined is not None else package.combined
+        package.correction = correction_masks(guide, package.valid, package.recipe['parameters'])
+    if trim:
+        _crop_package(package, crop)
     elif crop:
         recipe['export_crop'] = asdict(crop)
-    if composite_ready is not None:
-        composite_ready(combined, package.combined)
     print(f'[LAYERS PACKAGE: IN MEMORY] Done in {time.perf_counter()-started:.3f}s; {len(layers)} layers')
     return package
 
 
-def _crop_package(package, crop, color_correction):
+def _crop_package(package, crop):
     """Slice after presentation, retaining shared grayscale planes and alphas."""
-    if color_correction:
-        from .color_correction import correction_masks
-        rgb = package.corona_combined if package.corona_combined is not None else package.combined
-        masks, info = correction_masks(rgb, package.valid, package.recipe['parameters'])
+    if package.correction:
+        masks, info = package.correction
         package.correction = tuple(crop.cut(m).copy() for m in masks), info
     views = {}
     def plane(a):

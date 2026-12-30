@@ -34,6 +34,41 @@ class NRGFTests(unittest.TestCase):
         self.p=dict(sx=47.3,sy=39.7,sr=8.,nrgf_enabled=True,nrgf_str=100,
                     nrgf_opacity=39,nrgf_bin_px=2.,nrgf_min_count=12)
 
+    def test_banded_order_matches_stable_sort_with_ties_and_empty_rings(self):
+        from core.radial_continuous import radial_groups
+
+        y, x = np.ogrid[:317, :411]
+        radii = np.hypot(x-177, y-152)
+        mask = ((radii < 63) | (radii >= 192)) & (radii < 246)
+        observed = np.flatnonzero(mask)
+        expected = observed[np.argsort(radii[mask], kind='stable')]
+        count, cuts, pos = radial_groups(radii, mask, 1., sort_by_radius=True, block_size=997)
+        self.assertEqual(pos.dtype, np.uint32)
+        np.testing.assert_array_equal(pos, expected)
+        np.testing.assert_array_equal(count, np.bincount(radii[mask].astype(int)))
+        np.testing.assert_array_equal(cuts, np.r_[0, count.cumsum()])
+
+    def test_block_boundaries_preserve_fit_and_excluded_targets(self):
+        y, x = np.ogrid[:80, :96]
+        radii = np.hypot(x-42, y-34)
+        image = self.image.copy()
+        image[1::7, 5::11] = np.nan
+        image[12, 31] = np.inf
+        valid = np.isfinite(image) & (x > 14) & ((radii < 21) | (radii > 25))
+        support = valid.copy()
+        for mode, robust in (('ael_161', True), ('chain_anchored', False)):
+            with self.subTest(mode=mode):
+                def calculate():
+                    return nrgf_normalize(image, 42, 34, 8, valid, partial_annuli=mode,
+                                          target_valid=np.isfinite(image), robust=robust,
+                                          smooth_bins=.8, bin_px=.75)
+                expected = calculate()
+                with patch('core.nrgf._BLOCK', 97):
+                    actual = calculate()
+                self.assertTrue(np.isfinite(actual[~valid]).any())
+                np.testing.assert_array_equal(actual, expected)
+                np.testing.assert_array_equal(valid, support)
+
     def test_upstream_chain_oracle_reduces_cut_corona_rings_and_keeps_whole_annuli(self):
         # AEL 1.4.1 test_review's cut-corona control, Pere Guerra Serra (MIT).
         y,x=np.mgrid[:900,:1400]

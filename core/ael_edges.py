@@ -8,6 +8,27 @@ import numpy as np
 
 from .cancellation import check_cancelled
 from .parallelism import map_in_threads, memory_bounded_workers
+from .radial_continuous import sample_blocks
+
+
+FIT_ROWS = 1024  # Four complete edge bands.
+PRESET_HALO = 128  # Four sigma at the widest native preset.
+
+
+def _edge_workspace(hx, hy):
+    return (56 << 20) + 32 * (256 + 2*hy) * (512 + 2*hx)
+
+
+def native_fit_bytes(shape, sigma, cores):
+    """Unbiased native preset, one scale at a time. Ring encoding is budgeted separately."""
+    height, width = shape
+    pixels = height * width
+    strip = min(height, FIT_ROWS + 2*PRESET_HALO) * width
+    radius = int(np.ceil(4 * sigma))
+    # Global masks, radii, residual and detail, plus the float64 strip
+    # and concurrent edge solves. Encoding runs after fitting.
+    fit = 24 * pixels + 48 * strip + min(4, cores) * _edge_workspace(radius, radius)
+    return max(48 * pixels, fit) * 5 // 4
 
 
 def gaussian_kernel(sigma: float) -> np.ndarray:
@@ -19,7 +40,7 @@ def gaussian_kernel(sigma: float) -> np.ndarray:
 
 
 def local_fit(img: np.ndarray, valid: np.ndarray, kernel, order: int = 2, *, kernel_y=None, ridge: float = 1e-4,
-              chunk: int = 1 << 15):
+              chunk: int = 1 << 15, fit_rows=None):
     """A local mean that leans less on an edge of the data (since 1.5.0). Returns ``(mean, support)``.
 
     Every detail filter compares a pixel with a local reference: ``I − B``, with ``B`` the weighted mean of the pixels
@@ -56,15 +77,15 @@ def local_fit(img: np.ndarray, valid: np.ndarray, kernel, order: int = 2, *, ker
     m = np.asarray(valid, bool) & np.isfinite(img)
     mf = m.astype(np.float64); iz = np.where(m, img, 0).astype(np.float64)
     # Each worker owns one halo and one solve. Small frames stay serial.
-    halo = (256 + len(ky[0])-1) * (512 + len(kx[0])-1)
-    workspace = 56 * 1024**2 + 32 * halo
+    workspace = _edge_workspace(len(kx[0]) // 2, len(ky[0]) // 2)
     workers = min(4, memory_bounded_workers(workspace), 1 + (32 * m.size) // workspace)
 
     def convolve(source):
         return cv2.sepFilter2D(source, cv2.CV_64F, kx[0], ky[0], borderType=cv2.BORDER_CONSTANT)
 
     s00, raw = map_in_threads(convolve, (mf, iz), workers)
-    out = raw / np.maximum(s00, 1e-12)
+    out = np.maximum(s00, 1e-12)
+    np.divide(raw, out, out=out)
     if order == 0:
         return out, s00
     exps = [(0, 0), (1, 0), (0, 1)] + ([(2, 0), (1, 1), (0, 2)] if order == 2 else [])
@@ -98,7 +119,9 @@ def local_fit(img: np.ndarray, valid: np.ndarray, kernel, order: int = 2, *, ker
         for sel, bounds in _cut_tiles(s00, m, kx, ky, top):
             solve(sel, bounds)
 
-    map_in_threads(band, range(0, m.shape[0], 256), workers)
+    # Halo rows supply convolution samples but belong to another strip.
+    rows = fit_rows if fit_rows is not None else slice(0, m.shape[0])
+    map_in_threads(band, range(rows.start, rows.stop, 256), workers)
     return out, s00
 
 
@@ -156,29 +179,60 @@ def normalized_gaussian_fit(img: np.ndarray, valid: np.ndarray | None, sigma: fl
     check_cancelled()
     a = np.asarray(img, np.float32)
     m = np.isfinite(a) if valid is None else (valid.astype(bool) & np.isfinite(a))
-    b, s0 = local_fit(np.where(m, a, 0), m, gaussian_kernel(float(sigma)), order)
-    return np.where(m & (s0 >= min_support), b, np.nan).astype(np.float32)
+    kernel = gaussian_kernel(float(sigma))
+    # A common strip size lets the allocator reuse planes across scales.
+    halo = max(PRESET_HALO, len(kernel) // 2)
+    height = min(len(a), FIT_ROWS + 2*halo)
+    out = np.empty(a.shape, np.float32)
+    for sl in sample_blocks(len(a), FIT_ROWS):
+        start = min(max(0, sl.start - halo), len(a) - height)
+        strip = slice(start, start + height)
+        core = slice(sl.start - start, sl.stop - start)
+        mean, support = local_fit(a[strip], m[strip], kernel, order, fit_rows=core)
+        out[sl] = np.where(m[sl] & (support[core] >= min_support), mean[core], np.nan)
+        del mean, support
+    return out
 
 
-def chain_profile(a, m, geometry, ri, cnt, bins, med, lr, whole_share=.90, cells=180):
+def chain_profile(values, pos, width, geometry, cuts, bins, med, lr, whole_share=.90, cells=180):
     """Bridge cut inner rings using shared angular cells up to the first whole ring."""
     check_cancelled()
+    cnt = np.diff(cuts)
     cov=cnt/(2*np.pi*(np.arange(len(cnt))+.5)); whole=np.flatnonzero((cov>=whole_share)&(cnt>=12))
     if not len(whole):
         chain=dict(chained_annuli=0,note=f'no annulus holds {whole_share:.0%} of its pixels: medians as observed')
     else:
-        first=int(whole[0]); lv=np.log(a[m]); yy,xx=np.nonzero(m); inner=ri<=first+1
-        cells=int(np.clip(2*np.pi*first/8,24,cells))     # at least eight pixels per cell on the first whole annulus
-        ci=((np.arctan2(yy[inner]-geometry.sun_xy[1],xx[inner]-geometry.sun_xy[0])+np.pi)/(2*np.pi)*cells).astype(int)%cells
-        k0=int(ri[inner].min()); nk=first+2-k0; key=(ri[inner]-k0)*cells+ci
-        o=np.lexsort((lv[inner],key)); n=np.bincount(key,minlength=nk*cells); ini=np.r_[0,np.cumsum(n)][:-1]
-        vs=lv[inner][o]; cmed=np.full(nk*cells,np.nan); good=n>=4; cmed[good]=vs[(ini+n//2)[good]]; cmed=cmed.reshape(nk,cells)
-        cad=np.full(nk,np.nan); cad[first-k0]=med[bins==first][0]; chained=0
-        for k in range(first-1,k0-1,-1):
+        first = int(whole[0])
+        cells = int(np.clip(2*np.pi*first/8, 24, cells))
+        k0 = int(np.flatnonzero(cnt)[0])
+        cad = np.full(first+1-k0, np.nan)
+        cad[first-k0] = med[bins == first][0]
+        chained = 0
+
+        def cell_medians(i):
             check_cancelled()
-            com=np.isfinite(cmed[k-k0])&np.isfinite(cmed[k+1-k0])
+            sl = slice(cuts[i], cuts[i+1])
+            yy, xx = np.divmod(pos[sl].astype(np.intp), width)
+            angle = np.arctan2(yy-geometry.sun_xy[1], xx-geometry.sun_xy[0])
+            ci = ((angle+np.pi)/(2*np.pi)*cells).astype(int) % cells
+            lv = values[sl]
+            order = np.lexsort((lv, ci))
+            n = np.bincount(ci, minlength=cells)
+            # AEL takes the upper middle sample for even populations.
+            middle = np.cumsum(n) - n + n//2
+            result = np.full(cells, np.nan)
+            good = n >= 4
+            result[good] = lv[order[middle[good]]]
+            return result
+
+        outer = cell_medians(first)
+        for k in range(first-1, k0-1, -1):
+            inner = cell_medians(k)
+            com = np.isfinite(inner) & np.isfinite(outer)
             if com.sum()<5: break
-            cad[k-k0]=cad[k+1-k0]-np.median(cmed[k+1-k0][com]-cmed[k-k0][com]); chained+=1
+            cad[k-k0] = cad[k+1-k0] - np.median(outer[com]-inner[com])
+            outer = inner
+            chained += 1
         use=np.ones(len(bins),bool)
         for i,b in enumerate(bins):
             if b<first:

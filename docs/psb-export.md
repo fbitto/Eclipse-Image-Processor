@@ -35,7 +35,14 @@ Positive values above scale are not pre-clipped. A shared shoulder preserves the
 
 ## Package and layers
 
-Enable **Also export editable Photoshop layers** and select PSB (the default) or the TIFF package. The following list runs from the bottom of the Photoshop stack to the top.
+In the development build, leave **Also export editable layers** checked and choose a format before clicking **Export Final Image**. [View the controls in Standard mode](images/editable-layers.png)
+
+![Layer format menu with direct PSB and TIFF folder options](images/editable-layer-formats.png)
+
+- **PSB · Photoshop and Affinity (16-bit)** is the default. Open the file ending in `_PS_layers.psb` directly in either editor.
+- **TIFF layers + Photoshop script** writes separate TIFFs to the `_PS_layers/` folder. Run `Load_layers_Photoshop.jsx` in Photoshop to assemble them. Only Photoshop uses the script.
+
+Neither editor needs to be installed to export. The main TIFF holds EIP’s exact flat composition. The following list runs from the bottom of the layer stack to the top.
 
 1. Opaque **00_BACKGROUND_Black**.
 2. Hidden **Scaled input preview (16-bit)**.
@@ -49,6 +56,12 @@ Enable **Also export editable Photoshop layers** and select PSB (the default) or
 10. Optional **Prominences and chromosphere**, Normal at 100%, with an editable 16-bit pixel mask. Its RGB comes from the original loaded file, before working-source preparation or color grading.
 
 NXT Postprocessing and DSE are Normal layers containing snapshots of the image at their respective stages. Hide them to see changes to layers underneath. Recalculate in EIP to update the snapshots. The [NXT preprocessing pass](noisexterminator.md) changes the filter input. The separate `_sources/` folder keeps the working data before denoising, including any background equalization.
+
+### Opening the PSB in Affinity
+
+In Affinity 3.3.4 on macOS, use **File → Open** on `_PS_layers.psb`. In the **Layers** panel, expand a filter, grade or prominence layer to see its **Mask** child. The eye on the child toggles the mask independently. Hiding the prominence mask reveals the original layer across the frame. Hide its parent instead to remove the overlay.
+
+Use **Save As** to keep a native `.af` copy. Affinity recomposes the layers with small rounding differences. For EIP’s exact rendered values, open the main RGB16 TIFF. The JSX loader in the alternative TIFF layer package is for Photoshop. See [measurements and limitations](validation.md#affinity-334-on-macos).
 
 ### Original prominences
 
@@ -74,9 +87,11 @@ TIFF, JPEG and PSB display exports embed **sRGB**. EIP assigns that profile to i
 
 ## Verification and publication
 
-EIP streams the merged RGB16 image into the PSB one channel at a time through a reusable buffer of up to 4 MiB. It checks for cancellation between row blocks. Reopening still loads the merged image through psd-tools. EIP checks its exact byte length and compares each block against the prepared RGB pixels before publication. See the [memory measurements](performance-scheduling-results.md#streaming-the-merged-rgb).
+EIP writes a PSB version 2 document with full-canvas RGB16 layers, separate 16-bit transparency and optional editable masks. Layer records use Lr16. The merged image is opaque and needs no Mt16 transparency block. XMP stores the recipe.
 
-The writer creates PSB version 2, RGB16, full-canvas layers, separate 16-bit alpha and Lr16 records; its current opaque merged RGB needs no Mt16 merged-transparency block. Recipe metadata is embedded in XMP. Reopening verifies dimensions, names, modes, visibility, byte opacity, original channel bytes, hashes when supplied, background and cached reference. Every distinct channel plane is compressed once, on helper threads (zlib releases the GIL), with the same row prediction and zlib call as psd-tools, so the file is byte-identical to adding the layers one at a time. Verification decompresses each distinct stored channel once, on threads, by blocks of rows; thread counts are bounded by an eighth of physical memory. Optional adjustment/profile structures are verified separately. This is structural/pixel verification, not proof of Photoshop colour-managed recomposition.
+The writer compresses RGB, transparency and editable mask planes in parallel, using the same row prediction and ZIP format as psd-tools. Identical planes share compression work and retain separate channels in the file. It streams the merged RGB16 image one channel at a time through a reusable buffer of up to 4 MiB. The reader checks the exact byte length and compares each block against the prepared RGB pixels. Both paths check for cancellation between row blocks.
+
+Before publication, EIP checks dimensions, layer names, blend modes, visibility, opacity, masks, the black background and the merged reference. For repeated channels that share an expected plane, EIP verifies the first copy against the pixels while computing a digest of its compressed bytes. It checks every additional copy against that digest. A different byte stream must pass a separate pixel comparison. Optional adjustment layers and the embedded profile have their own checks. See the [verification measurements](performance-scheduling-results.md#verification-of-repeated-channels).
 
 ### What happens if an export stops
 
@@ -88,19 +103,27 @@ Once publication begins, EIP disables cancellation. It moves the staged items in
 
 ### Memory and validation
 
-The progress bar tracks completed work. Open **Log** to distinguish a long filter from PSB encoding or verification. EIP reserves memory separately for assembling layers, encoding channels and reopening the staged file. Reopening can need more memory than writing because the file contains repeated channels and the full merged image. See [diagnostic fields and recovery options](processing.md#diagnosing-a-slow-or-failed-job).
+Export starts with an amber spinner in the lower-right corner of the image. After three seconds, an amber progress bar, the current task and elapsed time replace the zoom controls above the image. The bar animates during preparation. Once the worker reports progress, the percentage tracks completed steps. It can hold steady during a long filter or file write. NAFE also shows the current intensity level. **Cancel export** appears with the bar during cancellable work and stays available until publication begins. The zoom controls return when the job ends, and the status line shows the outcome.
 
-The [writer comparisons](performance-scheduling-results.md#streaming-the-merged-rgb) produced byte-identical files on a synthetic 10242 × 7169 image and a real 5810 × 4587 FITS image. A separate synthetic 2.20 GB PSB passed export and verification. Both crop modes produced merged pixels matching the corresponding RGB16 TIFF in the real-image check. The full ten-filter combination at 10242 × 7169 and the 300,000-pixel dimension limit remain untested.
+Open **Log** to distinguish a long filter from PSB encoding or verification. EIP reserves memory separately for assembling layers, encoding channels and reopening the staged file. The development writer switches to disk-backed encoding when the distinct channel estimate reaches 512 MiB or memory headroom is low. Compressed channels share the staged output volume until the document has been written. The source and merged reference still use RAM. Under pressure, eligible RGB16 exports can generate radial masks in strips and store new filter layers temporarily on the export volume. **Estimate…** includes both temporary filter files and compressed channels when staging is planned. Keep that space free through verification.
 
-These checks cover file structure and stored pixels. Photoshop can produce small differences when it recomposes layers. The latest writer has not been checked in Photoshop. See [validation](validation.md) and [earlier native measurements](psb-validation-history.md).
+For RGB images at least 1024 working rows high, the [lower-memory assembly path](performance-scheduling-results.md#compact-psb-options) supports sky and corona grades, RGB alignment, atmospheric gradient correction and original prominences. These layers keep their editable masks. You can also use one of Dark Structure Enhancement, NXT postprocessing, TSE calibration or Photoshop Color Correction. Combining two or more of these four uses general assembly. TSE and Color Correction are export API options.
+
+Verification reads layer records and channel offsets from the staged file. Disk-backed encoding and verification size their worker pools using the memory needed for row blocks. Each pool targets at most one eighth of physical memory for worker buffers, subject to the available image budget. The reader targets the RGB16 layout written by EIP. See [diagnostic fields and recovery options](processing.md#diagnosing-a-slow-or-failed-job).
+
+The [writer comparisons](performance-scheduling-results.md#streaming-the-merged-rgb) produced byte-identical files on a synthetic 10242 × 7169 image and a real 5810 × 4587 FITS image. A separate synthetic 2.20 GB PSB passed export and verification. Both crop modes produced merged pixels matching the corresponding RGB16 TIFF in the real-image check. The [full ten-filter combination](roadmap/04-validation-results.md#full-size-staged-exports) passed on synthetic 10242 × 7169 RGB input with and without neutral grades and original prominences. The 300,000-pixel dimension limit remains untested.
+
+The development build passed [native Photoshop 2027 checks on macOS](validation.md#photoshop-2027-and-radial-masks) with ten editable masks in both crop modes and a full-size export. A second full-size test added both grades and original prominences for 13 masks. In Photoshop's recomposed images, 99% of channel values were within five levels of the embedded reference for the ten-mask tests and six levels for the graded test on a 16-bit scale. See [earlier native measurements](psb-validation-history.md) for previous versions.
 
 ## Crop for export
 
 Select **Crop for export** above the image. Drag to draw a rectangle, move it from the interior or resize it by an edge or corner. X and Y count native pixels from the top left of the current working image, starting at zero. Width and Height specify the output size. Middle-drag pans a zoomed image. **Center on Sun** keeps the rectangle inside the source. **Reset** clears the export rectangle, including a [paused selection](processing.md#combine-source-and-export-crops). It keeps the source crop.
 
-When exporting a selection, EIP asks which area to process. The displayed memory estimate covers output assembly. The estimate excludes resident images, filter workspaces, PSB encoding and verification. These also draw on the shared image budget.
+When exporting a selection, EIP asks which area to process. The memory figure in this chooser covers output assembly only. Use [**Estimate…**](performance-scheduling-results.md#estimate-assumptions) before exporting to compare filter workspaces, cached layers, time and disk allowances for both modes. PSB encoding and verification make separate memory reservations at runtime.
 
 - **Process the full working image, then crop** reuses compatible cached layers and preserves full-frame statistics, presentation and adjustment masks. Use this for an off-center detail that excludes the Sun. Filter memory requirements stay the same.
 - **Crop first, then calculate filters** starts from the prepared working source and runs the filters at native pixel scale in the selection. Keep the solar and lunar centers inside the rectangle. Automatic sky grids follow the new frame. Manual samples outside the crop are excluded. If there are too few samples, enlarge the crop or use full-image processing. Edge detail, exposure, color and radial contrast can change.
+
+For a large master on a memory-constrained computer, try **Crop first** and check **Estimate…** with the selection active. The original stays loaded. The filter workspace shrinks with the selection, while atmospheric correction still depends on the Sun’s radius in native pixels. The [73-megapixel example](roadmap/04-validation-results.md#crop-first-on-the-73-megapixel-master) includes measured memory and temporary disk use.
 
 All exported images, layers, masks and float source copies use the same bounds. The [project JSON](settings.md#crop-and-sky-sample-coordinates) keeps the original source path, working geometry, both crop selections when present and the most recent processing choice. Reopening restores the selection. Each export prompts again with full-image processing selected.

@@ -148,14 +148,23 @@ def neutral_layer(values, valid, statistics=None):
     selected = a[sample_mask]
     if not np.isfinite(a[mask]).all():
         raise ValueError("Observed layer samples must be finite")
-    center = float(np.median(selected))
-    residual = selected - center
-    mad = float(1.4826 * np.median(np.abs(residual)))
+    # Boolean indexing made a private copy. Reuse it for both medians.
     floor = max(float(np.max(np.abs(selected))) * 1e-6, np.finfo(float).tiny)
     constant = bool(np.ptp(selected) <= floor)
+    center = float(np.median(selected, overwrite_input=True))
+    selected -= center
+    np.abs(selected, out=selected)
+    mad = float(1.4826 * np.median(selected, overwrite_input=True))
+    del selected
     scale = max(mad, floor)
     if not constant:
-        result[mask] = .5 + .5 * np.tanh((a[mask]-center) / (2.5 * scale))
+        encoded = a[mask]
+        encoded -= center
+        encoded /= 2.5 * scale
+        np.tanh(encoded, out=encoded)
+        encoded *= .5
+        encoded += .5
+        result[mask] = encoded
     return result, dict(center=center, scale=scale, mad=mad,
                         relative_floor=floor, constant=constant,
                         formula='0.5 + 0.5*tanh((q-center)/(2.5*scale))')

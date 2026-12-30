@@ -5,6 +5,7 @@ Log-luminance radial spline or angular residual, outer Gaussian and AEL
 MAD/tanh encoding. Missing/nonpositive samples never enter the operator.
 """
 from .ael_edges import chain_profile, normalized_gaussian_fit
+from .radial_continuous import radial_groups, sample_blocks
 import cv2
 import numpy as np
 from scipy.interpolate import LSQUnivariateSpline
@@ -15,6 +16,7 @@ from .parallelism import filter_budget, filter_cpu_budget, map_in_threads
 # The fitpack spline evaluation holds the GIL (about 16 ns per sample); evaluating it over
 # chunks of rows of at most this many samples keeps every hold to a few milliseconds.
 SPLINE_CHUNK_SAMPLES = 1 << 18
+ANGULAR_WORKERS = 4
 
 def _blur(a: np.ndarray, sigma: float) -> np.ndarray:
     k = int(2 * np.ceil(4.0 * sigma) + 1)
@@ -50,10 +52,10 @@ def normalized_gaussian(img: np.ndarray, valid: np.ndarray | None, sigma: float,
     """
     a = np.asarray(img, dtype=np.float32)
     m = np.isfinite(a) if valid is None else (valid.astype(bool) & np.isfinite(a))
-    mf = m.astype(np.float32)
-    num = gaussian(np.where(m, a, 0.0).astype(np.float32), sigma)
-    den = gaussian(mf, sigma)
-    out = np.where(m & (den >= min_support), num / np.maximum(den, 1e-12), np.nan).astype(np.float32)
+    out = gaussian(np.where(m, a, 0.0), sigma)
+    den = gaussian(m, sigma)
+    out /= np.maximum(den, 1e-12)
+    out[~(m & (den >= min_support))] = np.nan
     return (out, den) if return_support else out
 
 
@@ -76,18 +78,24 @@ def radial_log_residual(luminance, valid, geometry, statistics=None, *, revised=
     observed=m
     if statistics is not None:m=m & np.asarray(statistics,bool)
     if m.sum()<64: raise ValueError('not enough positive observed pixels for radial profile')
-    ri = np.floor(r[m]).astype(int)
-    order = np.argsort(ri,kind='stable'); cnt = np.bincount(ri); cuts=np.r_[0,np.cumsum(cnt)]
-    values=np.log(a[m])[order]
-    bins=np.flatnonzero(cnt>=12)
-    if len(bins)<8: raise ValueError('radial spline needs at least eight populated annuli')
-    med=np.array([np.median(values[cuts[i]:cuts[i+1]]) for i in bins])
-    # Revised pairs medians consistently; compatibility retains the upstream mean radius.
-    lr_values=np.log(r[m].astype(np.float64))[order]
-    lr=np.array([(np.median if revised else np.mean)(lr_values[cuts[i]:cuts[i+1]]) for i in bins])
+    cnt, cuts, pos = radial_groups(r, m, 1.)
+    bins = np.flatnonzero(cnt >= 12)
+    if len(bins) < 8:
+        raise ValueError('radial spline needs at least eight populated annuli')
+    values = np.log(a.ravel()[pos])
+    radii = r.ravel()
+    med = np.empty(len(bins), np.float32)
+    lr = np.empty(len(bins))
+    for j, i in enumerate(bins):
+        check_cancelled()
+        sl = slice(cuts[i], cuts[i+1])
+        med[j] = np.median(values[sl])
+        # Compatibility uses the mean log radius in stable pixel order.
+        logs = np.log(radii[pos[sl]].astype(np.float64))
+        lr[j] = np.median(logs) if revised else np.mean(logs)
     chain = {}
     if edges == 'unbiased':
-        bins, med, lr, chain = chain_profile(a, m, geometry, ri, cnt, bins, med, lr)
+        bins, med, lr, chain = chain_profile(values, pos, a.shape[1], geometry, cuts, bins, med, lr)
         centre = float(np.median(med))
         med = med.astype(np.float64) - centre
     elif edges != 'classic':
@@ -103,22 +111,22 @@ def radial_log_residual(luminance, valid, geometry, statistics=None, *, revised=
         except ValueError:
             if not knots: raise
             knots=knots[::2] if len(knots)>1 else []
-    targets=m
-    if statistics is not None:
-        rings=np.floor(r).astype(int)
-        supported=(rings<len(cnt)) & (cnt[np.minimum(rings,len(cnt)-1)]>=12)
-        targets=m | (observed & supported)
     low, high = np.exp(lr[0]), np.exp(lr[-1])
     if revised:
-        # Fit representatives are not support boundaries: avoid a flat half-annulus at each end.
-        selected_r=r[m]
-        low=float(np.min(selected_r[ri==bins[0]]));high=float(np.max(selected_r[ri==bins[-1]]))
+        # Fit representatives are not support boundaries.
+        low = float(np.min(radii[pos[cuts[bins[0]]:cuts[bins[0]+1]]]))
+        high = float(np.max(radii[pos[cuts[bins[-1]]:cuts[bins[-1]+1]]]))
+    del pos, values
     out=np.empty(a.shape,np.float32)
     rows=max(1,SPLINE_CHUNK_SAMPLES//max(1,a.shape[1]))
     for y0 in range(0,a.shape[0],rows):
         check_cancelled()
         y1=min(a.shape[0],y0+rows)
-        mm=targets[y0:y1]
+        mm = m[y0:y1]
+        if statistics is not None:
+            rings = np.floor(r[y0:y1]).astype(int)
+            supported = (rings < len(cnt)) & (cnt[np.minimum(rings, len(cnt)-1)] >= 12)
+            mm = mm | (observed[y0:y1] & supported)
         ln=np.zeros(mm.shape,np.float32); ln[mm]=np.log(a[y0:y1][mm])
         profile=fit(np.log(np.clip(r[y0:y1],low,high)))
         if edges == 'unbiased':
@@ -144,21 +152,16 @@ def achf_isotropic(luminance, valid, geometry, *, sigmas=(1,2,4,8,16), outer_sig
     gaussian_mean = normalized_gaussian_fit if edges == 'unbiased' else normalized_gaussian
     m=np.isfinite(residual)
     detail=np.zeros(residual.shape,np.float32)
-    # Two independent moment/solve buffers fit the per-layer reservation
-    # only when the full-frame allowance covers the second tile as well.
+    # Unbiased fits use the worker budget within one scale at a time.
     sigmas = list(sigmas)
-    parallel = edges == 'classic' or (residual.size >= 2_000_000 and max(sigmas, default=0) <= 32)
-    in_flight = 2 if parallel and filter_cpu_budget() >= 2 else 1
+    in_flight = 2 if edges == 'classic' and filter_cpu_budget() >= 2 else 1
     per_scale = max(1, filter_cpu_budget() // in_flight)
     def smooth(s):
         check_cancelled()
         with filter_budget(per_scale):
             return gaussian_mean(residual,m,s,min_support=.01)
-    # Pair the two largest preset scales without changing the reduction order.
-    pending = sigmas
-    while pending:
-        count = 1 if edges == 'unbiased' and len(pending) % 2 else in_flight
-        group, pending = pending[:count], pending[count:]
+    for first in range(0, len(sigmas), in_flight):
+        group = sigmas[first:first+in_flight]
         for mean in map_in_threads(smooth,group,workers=in_flight):
             detail += (residual-mean)/len(sigmas)
             del mean
@@ -195,10 +198,8 @@ def display_detail_rings(detail, valid, geometry, *, width_px=2., min_count=50, 
     samples=good if statistics is None else good & np.asarray(statistics,bool)
     if not samples.any():raise ValueError("No supported ring display statistics")
     r=geometry.radius_map()
-    rv=r[samples]; k=np.floor(rv/width_px).astype(np.int32)              # 32-bit keys, one sorted copy of the detail
-    cnt=np.bincount(k); rsum=np.bincount(k,weights=rv); del rv
-    ds=detail[samples].astype(np.float64)[np.argsort(k,kind='stable')]; del k
-    start=np.concatenate([[0],np.cumsum(cnt)[:-1]]); sel=np.flatnonzero(cnt>=min_count)
+    cnt, cuts, pos = radial_groups(r, samples, width_px)
+    sel = np.flatnonzero(cnt >= min_count)
     if len(sel)<3:                                       # too few populated annuli (a narrow wedge of data): the
         if sparse_spread:
             selected=detail[samples]
@@ -208,23 +209,32 @@ def display_detail_rings(detail, valid, geometry, *, width_px=2., min_count=50, 
                 noise_floor=max(noise_floor,float(np.median(nonzero)))
         out,info=display_detail(detail,valid,noise_floor=noise_floor,statistics=statistics)
         return out,dict(info,display='one spread for the whole image (fewer than three populated annuli)')
+    radii, values = r.ravel(), detail.ravel()
+    rm = np.empty(len(sel))
     med=[];mad=[]
     for index,i in enumerate(sel):
         if index % 128 == 0: check_cancelled()
-        seg=ds[start[i]:start[i]+cnt[i]]; md=np.median(seg)
+        ids = pos[cuts[i]:cuts[i+1]]
+        # Match the sequential float64 additions of weighted bincount.
+        rm[index] = np.cumsum(radii[ids], dtype=np.float64)[-1] / cnt[i]
+        seg = values[ids].astype(np.float64)
+        md = np.median(seg)
         spread=1.4826*np.median(np.abs(seg-md))
         if sparse_spread and spread == 0:
             nonzero=np.abs(seg-md)
             nonzero=nonzero[nonzero > 0]
             spread=float(np.median(nonzero)) if nonzero.size else 0.
         med.append(md); mad.append(spread)
-    del ds
-    med,mad,rm=np.array(med),np.array(mad),rsum[sel]/cnt[sel]
+    del ids, pos
+    med,mad=np.array(med),np.array(mad)
     if smooth>1:
         ker=np.ones(smooth); norm=np.convolve(np.ones(len(med)),ker,'same')
         med=np.convolve(med,ker,'same')/norm; mad=np.convolve(mad,ker,'same')/norm
-    level=np.interp(r,rm,med).astype(np.float32); spread=np.maximum(np.interp(r,rm,mad),noise_floor).astype(np.float32)
-    out=np.where(good,.5+.5*np.tanh((detail-level)/(np.float32(2.5)*spread)),np.nan).astype(np.float32)
+    out = np.empty(detail.shape, np.float32)
+    for rows in sample_blocks(len(r), 256):
+        level = np.interp(r[rows], rm, med).astype(np.float32)
+        spread = np.maximum(np.interp(r[rows], rm, mad), noise_floor).astype(np.float32)
+        out[rows] = np.where(good[rows], .5+.5*np.tanh((detail[rows]-level)/(np.float32(2.5)*spread)), np.nan)
     return out,dict(display='level and spread per ring',ring_width_px=width_px,ring_min_count=min_count,
                     ring_smooth_annuli=smooth,display_annuli=int(len(sel)),tanh=2.5)
 
@@ -241,8 +251,13 @@ def signed_detail_layer(detail, valid, scale, gain=1., *, curve='tanh'):
         numerator=gain*np.where(good,detail,0).astype(float)
         encoded=np.where(good,.5+.5*numerator/np.hypot(2.5*scale,numerator),np.nan).astype(np.float32)
         return encoded,dict(display='bounded signed algebraic contrast',center=0.,scale=float(scale),denominator=2.5,gain=float(gain),gain_inside_curve=True,formula='0.5 + 0.5*z/hypot(1,z); z=gain*detail/(2.5*scale)')
-    encoded=np.where(good,.5+.5*np.tanh(gain*np.asarray(detail,dtype=float)/(2.5*scale)),np.nan).astype(np.float32)
-    return encoded,dict(display='signed fixed-scale detail',center=0.,scale=float(scale),tanh=2.5,gain=float(gain),gain_inside_tanh=True)
+    encoded = np.multiply(gain, detail, dtype=float)
+    encoded /= 2.5*scale
+    np.tanh(encoded, out=encoded)
+    encoded *= .5
+    encoded += .5
+    encoded[~good] = np.nan
+    return encoded.astype(np.float32),dict(display='signed fixed-scale detail',center=0.,scale=float(scale),tanh=2.5,gain=float(gain),gain_inside_tanh=True)
 
 
 BOUNDED_CONTRAST_LIMITS = {'ael_iso_01':2., 'ael_iso_04':4., 'ael_angular_4':4.}
@@ -271,10 +286,6 @@ def ael_achf_layer(image, cx, cy, radius, valid=None, scale=1.,
         mask &= valid
     if statistics is not None and np.shape(statistics)!=a.shape:
         raise ValueError("AEL statistics mask must match image")
-    y = (np.arange(a.shape[0], dtype=float)-cy)[:, None]
-    x = (np.arange(a.shape[1], dtype=float)-cx)[None, :]
-    r = np.hypot(x, y).astype(np.float32)
-    geometry = SimpleNamespace(sun_xy=(cx,cy), sun_radius_px=radius, radius_map=lambda: r)
     if variant not in AEL_PRESETS:
         raise ValueError('Unknown AEL ACHF variant')
     settings = dict(AEL_PRESETS[variant])
@@ -289,16 +300,24 @@ def ael_achf_layer(image, cx, cy, radius, valid=None, scale=1.,
     outer = float(settings['outer_sigma'])
     if not np.isfinite(outer) or not 0 <= outer <= 64:
         raise ValueError('AEL outer sigma must be in [0,64] native pixels')
+    def radial_geometry():
+        y = (np.arange(a.shape[0], dtype=float)-cy)[:, None]
+        x = (np.arange(a.shape[1], dtype=float)-cx)[None, :]
+        r = np.hypot(x, y).astype(np.float32)
+        return SimpleNamespace(sun_xy=(cx,cy), sun_radius_px=radius, radius_map=lambda: r)
+
     if variant == 'ael_angular_4':
         angular = float(settings['angular_sigma'])
         if not np.isfinite(angular) or not .1 <= angular <= 30:
             raise ValueError('AEL angular sigma must be in [0.1,30] degrees')
         logged = np.where(mask,np.log(np.maximum(a,1e-30)),np.nan)
         detail = angular_highpass(logged,mask,cx,cy,radius,angular)
+        del logged
         if outer:
             detail = normalized_gaussian(detail,np.isfinite(detail),outer*scale,min_support=.01)
         info = dict(angular_sigma=angular, native_outer_sigma=outer)
     else:
+        geometry = radial_geometry()
         sigmas = np.asarray(settings['sigmas'],dtype=float)
         if sigmas.shape != (5,) or not np.isfinite(sigmas).all() or np.any(sigmas<=0) or np.any(sigmas>128):
             raise ValueError('AEL isotropic needs five positive sigmas, at most 128 native pixels')
@@ -316,6 +335,8 @@ def ael_achf_layer(image, cx, cy, radius, valid=None, scale=1.,
         layer,display=signed_detail_layer(detail,mask,.05)
         display['scale_units']='natural-log intensity contrast'
     else:
+        if variant == 'ael_angular_4':
+            geometry = radial_geometry()
         layer, display = display_detail_rings(detail, mask, geometry, width_px=2.*scale,statistics=statistics)
     version, commit = '1.4.1', '17029c9284748c087adcd0d40241f7e3faf8d778'
     if edges == 'unbiased':
@@ -368,7 +389,10 @@ def angular_highpass(image, mask, cx, cy, radius, sigma_deg):
     ux,uy = np.sin(direction),-np.cos(direction)
     signal = np.where(mask,image,0).astype(np.float32)
     support = mask.astype(np.float32)
-    polar = np.full((nr,na),np.nan,np.float32)
+    pad = min(4, na)
+    values = np.empty((nr, na + 2*pad), np.float32)
+    polar = values[:, pad:-pad]
+    workers = min(ANGULAR_WORKERS, filter_cpu_budget())
     sigma = sigma_deg/(360/na)
     def remap(values, weights, x, y):
         kw = dict(borderMode=cv2.BORDER_CONSTANT,borderValue=0.)
@@ -386,13 +410,18 @@ def angular_highpass(image, mask, cx, cy, radius, sigma_deg):
         den = gaussian_filter1d(ok.astype(np.float32),sigma,axis=1,mode='wrap')
         smooth = np.where(ok & (den>=.3),num/np.maximum(den,1e-12),np.nan)
         polar[first:first+len(rs)] = samples-smooth
-    map_in_threads(forward, range(0,nr,64))
+    map_in_threads(forward, range(0,nr,64), workers)
+    del signal, support
     check_cancelled()
-    padded = np.concatenate([polar[:,-4:],polar,polar[:,:4]],axis=1)
-    del polar
-    weights = np.isfinite(padded).astype(np.float32)
-    values = np.nan_to_num(padded)
-    del padded
+    # Wrap the angular seam in place and keep the original bilinear support.
+    values[:, :pad] = polar[:, -pad:]
+    values[:, -pad:] = polar[:, :pad]
+    weights = np.empty_like(values)
+    for first in range(0, nr, 64):
+        check_cancelled()
+        rows = values[first:first+64]
+        weights[first:first+64] = np.isfinite(rows)
+        np.nan_to_num(rows, copy=False)
     output = np.full(image.shape,np.nan,np.float32)
     def inverse(first):
         check_cancelled()
@@ -403,7 +432,7 @@ def angular_highpass(image, mask, cx, cy, radius, sigma_deg):
         ri = ((r-r0)/(r1-r0)*(nr-1)).astype(np.float32)
         ci = (pa/(360/na)-.5+4).astype(np.float32)
         output[first:first+len(y)] = remap(values,weights,ci,ri)
-    map_in_threads(inverse, range(0,h,128))
+    map_in_threads(inverse, range(0,h,128), workers)
     check_cancelled()
     output[~mask] = np.nan
     return output

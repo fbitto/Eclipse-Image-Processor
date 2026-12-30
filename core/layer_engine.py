@@ -16,8 +16,9 @@ from .parallelism import CPU_CORES, layer_workers, filter_cpu_budget
 from .image_data import observed_image
 from .result_cache import mask_revisions, parameter_signature
 from .memory import IMAGE_MEMORY
+from .filter_history import FilterHistory
 from .presentation import normalized_base
-from .layer_scheduler import Task, dispatch
+from .layer_scheduler import Task, dispatch, serial_peak
 from .diagnostics import filter_memory, log, size, timing
 
 # AEL author's personal stack, with Tangential in the structure-detail layers.
@@ -99,6 +100,13 @@ SCRATCH_BPP = {'fnrgf': 208, 'rhef': 208, 'wow': 320, 'mgn': 256}
 _batch = ContextVar('layer_batch', default=None)
 
 
+def _native_radial_geometry(source, params):
+    h, w = source.shape
+    return (4_000_000 <= source.size <= np.iinfo(np.uint32).max
+            and max(h, w) <= 2 * min(h, w)
+            and 0 <= params.get('sx', -1) < w and 0 <= params.get('sy', -1) < h)
+
+
 def _scratch_bytes(name, source, params):
     # Native measurements include float intermediates and layer encoding.
     # Retain conservative defaults for legacy operators and parallel MGN scales.
@@ -108,7 +116,8 @@ def _scratch_bytes(name, source, params):
                 and params.get('rhef_quantiles', 257) == 257):
             # Monotonic radial distance spans at most the image diagonal.
             bins = int(np.ceil(np.hypot(*source.shape) / 2)) + 1
-            return scratch_bytes(source.size, table_bytes=bins * 257 * 8)
+            bounded = _native_radial_geometry(source, params) and not params.get('rhef_noise_confidence')
+            return scratch_bytes(source.size, table_bytes=bins * 257 * 8, bounded=bounded)
         return scratch_bytes(source.size)
     if (name == 'fnrgf' and params.get('fnrgf_mode') == 'continuous'
             and source.size >= 4_000_000 and params.get('fnrgf_ord', 6) <= 6):
@@ -117,23 +126,57 @@ def _scratch_bytes(name, source, params):
             and source.size >= 4_000_000 and params.get('fnrgf_ord') == 3
             and params.get('fnrgf_seg') == 32 and params.get('fnrgf_nbins', 0) >= 100
             and params.get('fnrgf_radial_binning', 'linear') == 'linear'
-            and params.get('fnrgf_rmax') == 60 and params.get('sr', np.inf)*6 <= min(source.shape)/2):
-        # Float64 polar coordinates, samples and output, stable sort indices,
-        # target lists and per-annulus harmonic matrices. Sector counts scale
-        # with the requested radial resolution, independently of pixel count.
-        return (112 * source.size + 64 * 32 * params['fnrgf_nbins']) * 5 // 4
+            and params.get('fnrgf_rmax') == 60):
+        table = 64 * 32 * params['fnrgf_nbins']
+        outer = 6 * params.get('sr', np.inf)
+        if _native_radial_geometry(source, params) and outer <= min(source.shape):
+            # At 100+ linear bins even the outermost ring occupies under
+            # 1/8 of this canvas. Clipping it at a crop edge only removes
+            # samples. The worker cap keeps all concurrent fits under 1/8.
+            return 72 * source.size + (64 << 20) + table * 5 // 4
+        if outer <= min(source.shape)/2:
+            return (112 * source.size + table) * 5 // 4
     if name == 'nrgf' and params.get('nrgf_partial_annuli') == 'ael_161' and source.size >= 4_000_000:
+        # The measured two-pixel rings use 26 B/sample for sorted data
+        # and residuals, plus two 8-byte run vectors, masks and output.
+        # Allow for block scratch, spline coefficients and angular cells.
+        if (_native_radial_geometry(source, params)
+                and params.get('nrgf_bin_px', 2.) * params.get('nrgf_scale', 1.) == 2.):
+            return 72 * source.size + (64 << 20)
         return 154 * source.size * 5 // 4
     if name == 'mgn' and source.size * 5 * 8 > 256 * 1024**2:
-        # Only one full-frame float64 scale runs at this size. Reserve
-        # fourteen planes including the weighted strip convolution buffers.
+        from .filter_settings import MGNSettings, MGN
+        from .masked_filters import MGN_ROWS
+        settings = MGNSettings.from_parameters(params)
+        if (_native_radial_geometry(source, params) and settings.sigmas == MGN.sigmas
+                and settings.truncate == MGN.truncate):
+            # One scale at a time. Both blurs need their full halo.
+            halo = 2 * int(max(settings.sigmas) * settings.truncate + .5)
+            strip = min(source.shape[0], MGN_ROWS + 2*halo) * source.shape[1]
+            fit = 32 * source.size + 72 * strip
+            return max(56 * source.size, fit) * 5 // 4 + (32 << 20)
         return 112 * source.size * 5 // 4
+    # Ring encoding follows the filter. Allow 64 B/px plus 25% for
+    # radii, masks, detail, row-major indices and strip scratch.
+    normalization = params.get('normalization_mode', 'compatible')
+    ring_display = 80 * source.size if normalization == 'compatible' else 0
     if name == 'achf' and params.get('achf_variant') == 'ael_angular_4':
         # The polar grid grows quadratically with the most distant corner.
         h, w = source.shape
         x, y = params['sx'], params['sy']
         farthest = np.hypot(max(x, w-x), max(y, h-y))
-        polar_cells = (int(np.ceil(farthest)) + 1) * (int(np.ceil(2*np.pi*farthest/1.5)) + 8)
+        columns = int(np.ceil(2*np.pi*farthest/1.5)) + 8
+        polar_cells = (int(np.ceil(farthest)) + 1) * columns
+        settings = params.get('achf_ael_parameters', {})
+        if (_native_radial_geometry(source, params) and params.get('achf_ael_scale', 1.) == 1.
+                and normalization in ('revised', 'compatible')
+                and settings.get('encoding', 'normalization') == 'normalization'
+                and settings.get('angular_sigma') == 1. and settings.get('outer_sigma') == 4.):
+            from .ael_achf import ANGULAR_WORKERS
+            # Two padded float32 polar planes and either forward or inverse strips.
+            strips = ANGULAR_WORKERS * max(64 * columns * 40, 128 * w * 56)
+            polar = 24 * source.size + 8 * polar_cells + strips
+            return max(ring_display, max(56 * source.size, polar) * 5 // 4 + (64 << 20))
         return max(112 * source.size, 48 * source.size + 16 * polar_cells)
     if name == 'wow' and params.get('wow_mode') == 'ael_bilateral':
         from .ael_wow import scratch_bytes
@@ -148,7 +191,13 @@ def _scratch_bytes(name, source, params):
         if (source.size >= 4_000_000 and variant in ('ael_iso_01', 'ael_iso_04')
                 and tuple(settings.get('sigmas', ())) == AEL_PRESETS[variant]['sigmas']
                 and settings.get('outer_sigma') == AEL_PRESETS[variant]['outer_sigma']):
-            # Two concurrent scales with up to four edge solves each.
+            if (_native_radial_geometry(source, params)
+                    and params.get('achf_ael_scale', 1.) == 1.
+                    and normalization in ('revised', 'compatible')
+                    and settings.get('encoding', 'normalization') == 'normalization'):
+                from .ael_edges import native_fit_bytes
+                return max(ring_display, native_fit_bytes(source.shape, max(settings['sigmas']), CPU_CORES))
+            # Retain the previous allowance outside the measured native route.
             halo = int(8 * max(settings['sigmas']))
             workspace = 56 * 1024**2 + 32 * (256 + halo) * (512 + halo)
             floor = 124 if variant == 'ael_iso_01' else 132
@@ -158,14 +207,41 @@ def _scratch_bytes(name, source, params):
         return 192 * source.size + 224 * min(source.size, 131072) + 768 * min(source.size, 32768)
     if name == 'tangential':
         from .tangential import scratch_bytes
-        return scratch_bytes(source.shape, params['sx'], params['sy'])
+        bounded = (_native_radial_geometry(source, params)
+                   and (normalization == 'revised' or
+                        (normalization == 'compatible' and params.get('nrgf_scale', 1.) == 1.))
+                   and params.get('tangential_encoding', 'normalization') == 'normalization'
+                   and not params.get('tangential_denoise', 0.))
+        scratch = scratch_bytes(source.shape, params['sx'], params['sy'], bounded=bounded)
+        return max(ring_display, scratch)
     return SCRATCH_BPP.get(name, 192) * source.size
 
 
+def plan_tasks(source, pending):
+    """Build the same priority order and memory choices for scheduling and estimates."""
+    # Longest first: the slowest layer never starts last behind short ones.
+    pending.sort(key=lambda item: -COSTS.get(item[1] or item[0], 1))
+    tasks = []
+    for name, variant, settings in pending:
+        levels = ()
+        native_nafe = False
+        if name == 'nafe':
+            from .ael_nafe import NATIVE_PIXELS, preferred_workers, scratch_bytes
+            native_nafe = source.size >= NATIVE_PIXELS
+            maximum = preferred_workers(source.shape, settings)
+            levels = tuple(scratch_bytes(source.shape, settings, n) for n in range(1, maximum+1))
+        scratch = levels[-1] if levels else _scratch_bytes(name, source, settings)
+        tasks.append(Task(name, variant, settings, LABELS.get(variant, name.upper()), scratch, levels,
+                          output=4 * source.size, native_nafe=native_nafe))
+    return tasks
+
+
 class LayerEngine:
-    def __init__(self, memory=IMAGE_MEMORY):
+    def __init__(self, memory=IMAGE_MEMORY, *, history=None):
+        self.history = history if history is not None else FilterHistory()
         self.sources=OrderedDict()
         self._preparation_lock = RLock()
+        self.staging = None
         self.memory = memory
         self._lock = memory.lock
         with self._lock:
@@ -191,7 +267,7 @@ class LayerEngine:
 
     def snapshot(self, source, copied_source):
         """Share immutable layer arrays with an isolated export-worker cache."""
-        result=LayerEngine(self.memory)
+        result=LayerEngine(self.memory, history=self.history)
         self.memory.track(source, copied_source)
         with self._lock:
             cached=self.sources.get(id(source))
@@ -275,9 +351,9 @@ class LayerEngine:
                 if limits is not None:
                     controls['native_normalization_range'] = np.asarray(limits)
         signature=parameter_signature(controls)
-        entries=self._entries(source)
         slot=(name,variant)
         with self._lock:
+            entries = self._entries(source) if calculate else self.sources.get(id(source), (None, {}))[1]
             cached=entries.get(slot)
         if cached is not None and cached[0] == signature:
             return cached[1]
@@ -308,21 +384,63 @@ class LayerEngine:
             except Exception:
                 log('ERROR', f'{label} failed after {time.perf_counter()-started:.3f} s')
                 raise
-            (batch[2] if in_batch else self.memory).track(value['image'], value['alpha'])
+            if self.staging is not None:
+                from .psb_stream import RowPlane
+                for key in ('image', 'alpha'):
+                    value[key] = RowPlane.stage(self.staging, value[key])
+            else:
+                (batch[2] if in_batch else self.memory).track(value['image'], value['alpha'])
+                self._share_alpha(entries, value)
         check_cancelled()
         with self._lock:
             entries[slot]=(signature,value)
+        elapsed = time.perf_counter() - started
+        self.history.record(name, variant, params, source.size, elapsed)
         durations=value.get('timings',{})
         detail=(f" (filter {durations['filter']:.3f}s, encoding {durations['encoding']:.3f}s)" if durations else '')
-        timing(f'[FILTER: {LABELS.get(variant,name.upper())}] Calculated in {time.perf_counter()-started:.3f}s{detail}')
+        timing(f'[FILTER: {LABELS.get(variant,name.upper())}] Calculated in {elapsed:.3f}s{detail}')
         return value
+
+    def _share_alpha(self, entries, value):
+        # Charge before sharing. Never hold the memory lock during comparisons.
+        with self._lock:
+            alphas = {id(layer['alpha']): layer['alpha'] for (key, _), (_, layer) in entries.items()
+                      if key in STACK_ORDER}
+        for alpha in alphas.values():
+            if alpha.flags.writeable or value['alpha'].flags.writeable:
+                continue
+            for start in range(0, len(alpha), 128):
+                check_cancelled()
+                rows = slice(start, start + 128)
+                if not np.array_equal(alpha[rows], value['alpha'][rows]):
+                    break
+            else:
+                value['alpha'] = alpha
+                return
+
+    @staticmethod
+    def _observation_signature(params):
+        controls = {k: v for k, v in params.items()
+                    if k in ('sx', 'sy', 'sr', 'limb', 'inner_limit', 'valid_mask') or k.startswith('statistics_')}
+        return parameter_signature(controls)
+
+    def batch_storage(self, source, params, count, *, cold=False):
+        """Return held observations and additional preparation bytes."""
+        cached = None
+        if count and not cold:
+            signature = self._observation_signature(params)
+            with self._lock:
+                entries = self.sources.get(id(source), (None, {}))[1]
+                entry = entries.get(('observations', None))
+                if entry is not None and entry[0] == signature:
+                    cached = entry[1]
+        shared = 6 * source.size if count and cached is None else 0
+        return cached, shared
 
     def _observations(self, source, params):
         """One immutable float32 canvas and masks per source/support revision."""
         from .statistics_support import statistics_support
-        controls = {k: v for k, v in params.items()
-                    if k in ('sx', 'sy', 'sr', 'limb', 'inner_limit', 'valid_mask') or k.startswith('statistics_')}
-        signature = parameter_signature(controls)
+        signature = self._observation_signature(params)
         entries = self._entries(source)
         slot = ('observations', None)
         with self._lock:
@@ -360,8 +478,12 @@ class LayerEngine:
         normalization=params.get('normalization_mode','compatible')
         if normalization not in ('compatible','revised'):raise ValueError('Unknown filter normalization')
         revised=normalization=='revised'
-        with self._preparation_lock:
-            prepared, valid, statistics = self._observations(source, params)
+        batch = _batch.get()
+        held = batch[3] if batch and batch[:2] == (self, id(source)) else None
+        if held is None:
+            with self._preparation_lock:
+                held = self._observations(source, params)
+        prepared, valid, statistics = held
         p=dict(params,valid_mask=valid)
         if not statistics.all():
             p["statistics_mask"]=statistics
@@ -523,13 +645,13 @@ class LayerEngine:
         result["timings"]=dict(filter=filter_seconds,encoding=time.perf_counter()-encoding_start)
         return result
 
-    def prepare(self, worker, source, params):
+    def prepare(self, worker, source, params, *, assembly=0):
         """Calculate only cache misses concurrently; never blend in finish order."""
         check_cancelled()
         with self.memory.pin(source, params.get('valid_mask'), params.get('statistics_mask')), mask_revisions(params):
-            return self._prepare(worker, source, params)
+            return self._prepare(worker, source, params, assembly)
 
-    def _prepare(self, worker, source, params):
+    def _prepare(self, worker, source, params, assembly):
         pending = []
         cached = []
         for name, variant, settings, _ in requests(params):
@@ -558,29 +680,26 @@ class LayerEngine:
 
             for p in iso:
                 p['_shared_iso_profile'] = shared_profile
-        # Longest first: the slowest layer never starts last behind short ones.
-        pending.sort(key=lambda item: -COSTS.get(item[1] or item[0], 1))
-        fixed = (6 + 4 * len(pending)) * source.size
-        label = pending[0][0].upper() + ' filter batch'
-        workers = layer_workers(source, len(pending))
-        tasks = []
-        for name, variant, settings in pending:
-            levels = ()
-            if name == 'nafe':
-                from .ael_nafe import preferred_workers, scratch_bytes
-                maximum = preferred_workers(source.shape, settings)
-                levels = tuple(scratch_bytes(source.shape, settings, n) for n in range(1, maximum+1))
-            scratch = levels[-1] if levels else _scratch_bytes(name, source, settings)
-            tasks.append(Task(name, variant, settings, LABELS.get(variant, name.upper()), scratch, levels))
-        minimum = max(task.minimum for task in tasks)
-        with self.memory.reserve_layers(label, fixed, minimum) as batch:
-            token = _batch.set((self, id(source), batch))
+        tasks = plan_tasks(source, pending)
+        if self.staging is not None:
+            tasks = [task.staged() for task in tasks]
+        held, shared = self.batch_storage(source, params, len(tasks))
+        outputs = sum(t.output for t in tasks)
+        minimum, stage = serial_peak(tasks, assembly)
+        label = stage + ' filter batch' if stage != 'Output assembly' else stage
+        log('MEMORY', f'{label} | First queued {tasks[0].label} | Preparation {size(shared)} | '
+            f'{len(tasks)} pending outputs {size(outputs)} | Serial peak {size(minimum)} | '
+            f'Assembly {size(assembly)}')
+        workers = layer_workers(source, len(tasks))
+        with self.memory.reserve_layers(label, shared, minimum) as batch:
+            # Keep matching observations alive if another job replaces the cache entry.
+            token = _batch.set((self, id(source), batch, held))
             try:
-                return self._dispatch(worker, source, tasks, workers, batch)
+                return self._dispatch(worker, source, tasks, workers, batch, assembly)
             finally:
                 _batch.reset(token)
 
-    def _dispatch(self, worker, source, tasks, workers, batch):
+    def _dispatch(self, worker, source, tasks, workers, batch, assembly):
         log('FILTER', f'{len(tasks)} layers to calculate | Up to {workers} concurrent workers')
         print(f'[FILTERS] Calculating {len(tasks)} layers at {source.shape[1]}×{source.shape[0]}; up to {workers} in parallel')
 
@@ -588,7 +707,7 @@ class LayerEngine:
             settings = dict(task.settings, _admitted_scratch=task.scratch)
             self.layer(worker, source, settings, task.name, task.variant)
 
-        return dispatch(tasks, workers, CPU_CORES, batch, calculate)
+        return dispatch(tasks, workers, CPU_CORES, batch, calculate, assembly)
 
     def render(self, worker, source, params, display, calculate=True, base=None):
         if source is None or np.ndim(source) != 2 or not np.size(source):
@@ -598,7 +717,7 @@ class LayerEngine:
             # Filters finish before we allocate the composition workspace. Keep
             # their cached outputs pinned and charged across the handoff.
             if calculate:
-                computed = self.prepare(worker, source, params)
+                computed = self.prepare(worker, source, params, assembly=source.size * 40)
                 if not computed and requests(params):
                     print('[FUSION] Reusing calculated layers; no filters recalculated')
             with self.memory.reserve('Layer composition', source.size * 40):
@@ -614,6 +733,7 @@ class LayerEngine:
         reveal=float(display.get('blend',1.))
         if not np.isfinite(reveal) or not 0 <= reveal <= 1:
             raise ValueError('Reveal must be between zero and one')
+        from .radial_profile import active_profile, mask_rows
         layers=[]
         for name,variant,p,enabled in requests(params):
             check_cancelled()
@@ -626,25 +746,37 @@ class LayerEngine:
             if layer is None:
                 return None
             if amount:
-                layers.append((layer['image'],layer['alpha'],layer['mode'],amount))
+                layers.append((layer['image'],layer['alpha'],layer['mode'],amount,active_profile(p, variant or name)))
         # Every blend works per pixel: fixed row strips on helper threads, each strip
         # blending the layers in order, give the same values bit for bit.
         base=np.asarray(base)
-        if any(np.shape(image)!=base.shape or np.shape(alpha)!=base.shape for image,alpha,_,_ in layers):
+        if any(np.shape(image)!=base.shape or np.shape(alpha)!=base.shape for image,alpha,_,_,_ in layers):
             # Mismatched canvases: whole-frame blending, with the same result or error as before.
             result=base.copy()
-            for image,alpha,mode,amount in layers:
-                result=blend(result,image.astype(float)/65535,alpha.astype(float)/65535,mode,amount)
+            for image,alpha,mode,amount,points in layers:
+                coverage = alpha.astype(float)/65535
+                if points:
+                    coverage *= mask_rows(params, points, base.shape[1], 0, len(base))/65535
+                result=blend(result,image.astype(float)/65535,coverage,mode,amount)
             return result.astype(np.float32)
         result=np.empty(base.shape,np.float32)
         def strip(bounds):
             check_cancelled()
             y0,y1=bounds
             part=base[y0:y1].copy()
-            for image,alpha,mode,amount in layers:
-                part=blend(part,image[y0:y1].astype(float)/65535,alpha[y0:y1].astype(float)/65535,mode,amount)
+            for image,alpha,mode,amount,points in layers:
+                coverage = alpha[y0:y1].astype(float)/65535
+                if points:
+                    coverage *= mask_rows(params, points, base.shape[1], y0, y1)/65535
+                part=blend(part,image[y0:y1].astype(float)/65535,coverage,mode,amount)
             result[y0:y1]=part
-        map_in_threads(strip,row_strips(base.shape[0]))
+        # Keep the temporary radial distance/interpolation arrays bounded on
+        # wide masters. Uniform curves take exactly the original strip path.
+        if any(layer[-1] for layer in layers):
+            rows = min(256, max(1, 262144 // base.shape[1]))
+            map_in_threads(strip, row_strips(base.shape[0], rows))
+        else:
+            map_in_threads(strip, row_strips(base.shape[0]))
         return result
 
 
