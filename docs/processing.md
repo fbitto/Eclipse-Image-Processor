@@ -155,7 +155,7 @@ The implementation is inspired by **DarkStructureEnhance v1.1 (2009)** for PixIn
 
 ## Editing and saved settings
 
-The development build adds these controls above the image. The v0.7.4 downloads predate this toolbar.
+Use the toolbar above the image to compare edits, save presets and estimate export costs.
 
 - **Undo** and **Redo** move through up to 60 project edits per open image. Use the platform undo and redo shortcuts or the buttons. A drag counts as one edit. The source crop dialog keeps its own history until you apply a crop. Undoing that crop rebuilds the working canvas from the decoded original.
 - **Set A** stores the current settings. Make changes, then use **Set B**. Click **A** or **B** to recall either complete project state. Each slot belongs to the current source. Zoom and pan stay in place for comparisons on the same canvas. Changing the source crop returns the view to Fit. With automatic calculation disabled, press Calculate after changing a numerical filter.

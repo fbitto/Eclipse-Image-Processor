@@ -1,14 +1,14 @@
 # Eclipse Image Processor roadmap and session handoff
 
-**30 December 2026 · Local v0.7.5 candidate · [06 — GitHub builds pending](06-release-readiness.md#local-candidate-checks)**
+**30 December 2026 · [v0.7.5](https://github.com/fbitto/Eclipse-Image-Processor/releases/tag/v0.7.5) · [06 — Both GitHub packages verified](06-release-readiness.md#verified-github-packages)**
 
 This is the starting point for a new Codex chat. The immediate goal is to complete large, editable exports safely when RAM is tight. Pixel fidelity, editability and clean cancellation take priority. There is **no time target**. Earlier 120- and 130-second figures are historical measurements or goals.
 
 ## Resume in a new chat
 
-> Read AGENTS.md and docs/roadmap/README.md in the current Eclipse Image Processor checkout. Inspect and preserve the existing working tree. For a 73-megapixel source the intended workflow is Crop first. Start with the Windows and macOS replay in 04-validation-results.md and record NAFE workers, concurrent filters and memory after loading. Both full-frame synthetic stress tests passed on the 24 GiB Mac. Keep automatic memory checks enabled. Check a real native 10,242 × 7,169 master and additional hardware when available. Retry the Affinity 3.3.4 graded import when desktop control is available. Review the local evidence in 06 before any build. Update the session log with new results. Do not commit, push, dispatch a workflow or publish unless I ask.
+> Read AGENTS.md and docs/roadmap/README.md in the current Eclipse Image Processor checkout. Inspect and preserve the existing working tree. For a 73-megapixel source the intended workflow is Crop first. Start with the Windows and macOS replay in 04-validation-results.md and record NAFE workers, concurrent filters and memory after loading. Both full-frame synthetic stress tests passed on the 24 GiB Mac. Keep automatic memory checks enabled. Check a real native 10,242 × 7,169 master and additional hardware when available. Retry the Affinity 3.3.4 graded import when desktop control is available. See 06 for the release commit and verified package hashes. Update the session log with new results. Do not commit, push, dispatch a workflow or publish unless I ask.
 
-The branch for v0.7.5 is `candidate/v0.7.5`, based on `main` at `8c933a5` (v0.7.4). The project format remains 5. Check the current branch and working tree before editing. The base commit alone lacks the candidate changes.
+The v0.7.5 tag points to `23c7217`. The project format remains 5. Check the current branch and working tree before editing.
 
 ```bash
 git status --short --branch
@@ -28,7 +28,7 @@ Check for `core/export_estimate.py`, `core/psb_stream.py`, `gui/edit_session.py`
 | 03 | [Compact PSB for remaining options](03-compact-psb.md) | [Verified individually](../performance-scheduling-results.md#compact-psb-options) | DSE, NXT postprocessing, TSE and Color Correction matched in 24 pairs with lower assembly allocations |
 | 04 | [Full 10,242 × 7,169 validation](04-large-image-validation.md) | [Verified on synthetic RGB, macOS](04-validation-results.md#full-size-staged-exports) | Both full exports and Photoshop checks passed. Crop first passed at [4096 × 3072 with 2 GiB additional budget](04-validation-results.md#crop-first-on-the-73-megapixel-master) and [5450 × 4000 with automatic admission](04-validation-results.md#larger-crop-with-automatic-admission). Native Windows, other physical RAM sizes, full-size Affinity and a real master at this size remain open |
 | 05 | [Affinity-aware export controls](05-affinity-controls.md) | [Verified on macOS](05-affinity-controls.md#verification-results) | Both choices, keyboard access, settings and real-image exports verified |
-| 06 | [Regression and release preparation](06-release-readiness.md) | [In progress · local checks verified](06-release-readiness.md#local-candidate-checks) | Push the approved candidate branch, build both packages on GitHub and verify them. Publication is separate |
+| 06 | [Regression and release preparation](06-release-readiness.md) | [Verified packages](06-release-readiness.md#publication-checks) | Windows export controls and hardware validation remain open |
 
 [Long-term plan and six follow-up briefs](long-term/README.md) continue the original product priorities. These proposals have no assigned release dates. They do not block v0.7.5.
 
@@ -142,3 +142,5 @@ At each stopping point, update the table and append a dated entry below. Record 
 - Next use the [Windows replay](04-validation-results.md#synthetic-ten-filter-replay) on native x64 hardware and record live headroom and NAFE concurrency. Additional RAM sizes are modeled. A real 73-megapixel source and full-size Affinity 3.3.4 checks remain open. No commit, push, workflow or publication. GitHub builds require explicit authorization.
 
 **30 December 2026 — 06 In progress, upstream checked.** Read-only GitHub API queries confirmed that `main` matches local HEAD `8c933a5`. The [latest successful build](https://github.com/fbitto/Eclipse-Image-Processor/actions/runs/52269221724) used that base commit and the [published downloads](https://github.com/fbitto/Eclipse-Image-Processor/releases/tag/v0.7.4) are for v0.7.4. The [candidate inventory](06-release-readiness.md#source-inventory-and-environment) on the Mac has 76 modified project files and 38 additions. Keep the separate local assistant notes out of the candidate. A scan of added text found no machine-specific home, volume or temporary paths. The three new guide PNGs contained only DPI metadata. `git diff --check` passed. The index remains unchanged. Await authorization before creating the candidate commit, pushing a branch and requesting builds.
+
+**30 December 2026 — 06 Candidate branch, builds and launch checks verified.** With approval, created and pushed `candidate/v0.7.5` at `23c7217` with package hashing and a Windows launch check. Dispatched `gh workflow run build.yml --ref candidate/v0.7.5`. [Both jobs and package checks passed](06-release-readiness.md#verified-github-packages). On the 24 GiB Mac a clean archive of the commit passed `PYTHONNOUSERSITE=1 PYTHONPATH=tests QT_QPA_PLATFORM=offscreen python -B -m unittest discover -s tests -v` with 829 tests. Local assistant notes stayed out of the commit. The post-build evidence is local so the remote branch stays at the tested SHA. No merge, tag or release. Next check the Windows export controls and [04 hardware matrix](04-validation-results.md#remaining-work-for-release-review) when available.

@@ -12,7 +12,7 @@ Keep the original image and any matching CoronaHDR metadata. The JSON contains r
 
 ### Automatic recovery
 
-In the development build, EIP saves a local recovery JSON after about 1.5 seconds of inactivity following a recorded change. It keeps one snapshot per running instance in the application data directory under `recovery/`. The snapshot includes the original path and project controls. The original image and any required companion must remain available. History and A/B slots last only for the open image.
+EIP saves a local recovery JSON after about 1.5 seconds of inactivity following a recorded change. It keeps one snapshot per running instance in the application data directory under `recovery/`. The snapshot includes the original path and project controls. The original image and any required companion must remain available. History and A/B slots last only for the open image.
 
 After an interruption, use **Recover…** above the image and choose **Restore** by timestamp and source name. Save the recovered settings in your project folder. Use **Discard** to remove the old snapshot once the saved project reopens correctly. A normal exit removes the current session’s temporary snapshot. Closing normally still requires **Save Settings Only** or an export to keep your work.
 

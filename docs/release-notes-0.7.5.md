@@ -1,11 +1,18 @@
 # Eclipse Image Processor v0.7.5
 
-**Draft for the local candidate.** No v0.7.5 packages have been published from this checkout. The [v0.7.4 downloads](https://github.com/fbitto/Eclipse-Image-Processor/releases/tag/v0.7.4) have their own [release notes](release-notes-0.7.4.md).
+30 December 2026 · [GitHub release and SHA-256 checksums](https://github.com/fbitto/Eclipse-Image-Processor/releases/tag/v0.7.5) · [Previous release](release-notes-0.7.4.md)
+
+## Downloads
+
+- [**macOS on Apple Silicon**](https://github.com/fbitto/Eclipse-Image-Processor/releases/download/v0.7.5/Eclipse-Image-Processor-0.7.5-macOS-arm64.dmg) · Open the disk image and drag Eclipse Image Processor into Applications.
+- [**Windows x64**](https://github.com/fbitto/Eclipse-Image-Processor/releases/download/v0.7.5/Eclipse_Image_Processor.exe) · Run the standalone executable. It unpacks its dependencies at startup.
+
+The macOS build has an ad-hoc signature and no Apple notarization. The Windows build is unsigned.
 
 ## Editing a corona
 
 - **Undo** and **Redo** keep up to 60 edits for the open image. Use **Set A** and **Set B** to store two versions, then **A** and **B** to compare them. Opening a different image clears history and both slots.
-- **Presets** transfers filters, opacity, statistics settings and radial curves. The destination image keeps its geometry, crop, sky samples and appearance.
+- Use **Presets** to transfer filters, opacity, statistics settings and radial curves. The destination image keeps its geometry, crop, sky samples and appearance.
 - **Radial opacity…** changes the strength of a layer with distance from the solar center. Start with a few points, preview the mask and check the limb at native resolution. Steep changes on Multiply layers can create brightness rings. Changing a curve can reuse the calculated filter. [Editing guide and examples](processing.md#radial-opacity)
 
 ## Saving and recovering work
@@ -31,6 +38,6 @@ When RAM is tight, large RGB16 PSB exports can assemble the image in strips and 
 - On a 24 GiB Apple Silicon Mac, the 5810 × 4587 reference produced a graded PSB with 18 layers and 13 masks. [Photoshop 2027 and Affinity 3.3.4 checks](validation.md#photoshop-2027-and-radial-masks) cover specific macOS configurations. Windows editor behavior and Affinity handling of Photoshop adjustment groups remain unverified.
 - A 24 GiB Mac completed [two 10,242 × 7,169 synthetic exports](roadmap/04-validation-results.md#full-size-staged-exports) with all ten filters. Photoshop 2027 opened the 15-layer plain PSB and 18-layer graded PSB. Both stored composites exactly matched the RGB16 TIFFs. The [memory estimates](roadmap/04-validation-results.md#assembly-under-pressure) for other RAM sizes are simulations.
 - On the same Mac, **Crop first** produced graded 18-layer PSBs at [4096 × 3072](roadmap/04-validation-results.md#crop-first-on-the-73-megapixel-master) and [5450 × 4000](roadmap/04-validation-results.md#larger-crop-with-automatic-admission) from the full synthetic input. Both checks used Compatible normalization. Crop first recalculates contrast and sky samples within the selection, so it can differ from trimming a full-frame result.
-- The [release checklist](roadmap/06-release-readiness.md) tracks pending Apple Silicon and Windows x64 builds and packaged tests. The configured macOS build uses an ad-hoc signature without notarization. The Windows build is unsigned.
+- [Apple Silicon and Windows x64 packages](roadmap/06-release-readiness.md#verified-github-packages) passed version, resource and launch checks. Windows export performance remains unverified.
 
 See [algorithm credits](credits.md) and [third-party notices](../ATTRIBUTIONS.md) for the original methods, the Agentic Eclipse Library ports by Pere Guerra Serra and the software used by EIP.

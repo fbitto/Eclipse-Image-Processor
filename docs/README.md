@@ -1,6 +1,6 @@
 # Technical documentation
 
-These guides follow the [v0.7.5 development candidate](release-notes-0.7.5.md). See the [v0.7.4 release notes](release-notes-0.7.4.md) for the available downloads and their project compatibility.
+[Download v0.7.5 for macOS or Windows](https://github.com/fbitto/Eclipse-Image-Processor/releases/tag/v0.7.5) · [Release notes and project compatibility](release-notes-0.7.5.md)
 
 ## Development handoff
 
@@ -8,7 +8,7 @@ Start a new session with the [v0.7.5 roadmap and six task briefs](roadmap/README
 
 ## Common tasks
 
-- In the development build, [compare projects, reuse settings and edit radial opacity](processing.md#editing-and-saved-settings), [recover a session](settings.md#automatic-recovery) or [review performance measurements](performance-scheduling-results.md#development-build-measurements).
+- [Compare edits, reuse settings and edit radial opacity](processing.md#editing-and-saved-settings), [recover a session](settings.md#automatic-recovery) or [review performance measurements](performance-scheduling-results.md#development-build-measurements).
 
 - [Open an image or a CoronaHDR companion](settings.md#opening-a-coronahdr-master) and [check the disk geometry](processing.md#solar-coordinates-and-the-lunar-boundary).
 - [Choose a source crop or an export crop](../README.md#choose-what-to-crop) and [revise the working area](processing.md#source-crop).
@@ -54,7 +54,7 @@ Each report describes the build that was tested. Use the current guides above fo
 
 | Report | Scope |
 | --- | --- |
-| [v0.7.5 draft release notes](release-notes-0.7.5.md) | Editing, recovery, radial masks, memory checks and [release status](roadmap/06-release-readiness.md) |
+| [v0.7.5 release notes](release-notes-0.7.5.md) | Editing, recovery, radial masks, memory checks and [release status](roadmap/06-release-readiness.md) |
 | [v0.7.4 release notes](release-notes-0.7.4.md) | Reversible crops, filter scheduling, PSB memory, diagnostics and NoiseXTerminator |
 | [v0.7.3 release notes](release-notes-0.7.3.md) | Solar and lunar geometry, RGB alignment, gradient correction and preview feedback |
 | [v0.7.2 release notes](release-notes-0.7.2.md) | AEL defaults, color grading, CPU and export changes, and migration advice |

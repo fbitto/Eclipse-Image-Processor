@@ -1,8 +1,13 @@
 # Eclipse Image Processor
 
-**Francisco Bitto** · [**Download v0.7.4 for macOS or Windows**](https://github.com/fbitto/Eclipse-Image-Processor/releases/tag/v0.7.4) · [Documentation](docs/README.md) · [MIT license](LICENSE)
+**Francisco Bitto** · [**Release v0.7.5**](https://github.com/fbitto/Eclipse-Image-Processor/releases/tag/v0.7.5) · [Documentation](docs/README.md) · [MIT license](LICENSE)
 
 Eclipse Image Processor (EIP) brings out faint streamers and fine structure in photographs of the solar corona. Start with a stacked image, blend independent filter layers and export a 16-bit TIFF or an editable PSB for Photoshop or Affinity.
+
+| Download v0.7.5 | Get started |
+| --- | --- |
+| [**macOS · Apple Silicon**](https://github.com/fbitto/Eclipse-Image-Processor/releases/download/v0.7.5/Eclipse-Image-Processor-0.7.5-macOS-arm64.dmg) | Open the DMG and drag the app into Applications. The app has an ad-hoc signature and no Apple notarization. |
+| [**Windows · x64**](https://github.com/fbitto/Eclipse-Image-Processor/releases/download/v0.7.5/Eclipse_Image_Processor.exe) | Run the standalone EXE. It is unsigned and unpacks its dependencies at startup. |
 
 [Run EIP](#run-from-a-terminal) · [First image](#process-an-image) · [Cropping](#choose-what-to-crop) · [Export](#settings-and-export) · [Troubleshooting](#troubleshooting) · [Papers](#scientific-papers) · [Credits](#software-credits)
 
@@ -12,7 +17,7 @@ Eclipse Image Processor (EIP) brings out faint streamers and fine structure in p
 
 *Two Fit previews of the same 4,000 × 2,800 pixel area of a CoronaHDR FITS master at +0.70 EV. Follow the long streamer toward the upper left. Open either image for a larger view.*
 
-The [v0.7.4 downloads](docs/release-notes-0.7.4.md) support reversible crops, separate export selections and a session log. The [v0.7.5 candidate](docs/release-notes-0.7.5.md) adds radial opacity, editing history, recovery, A/B comparison, presets and export estimates. These changes are still in development.
+**[New in v0.7.5](docs/release-notes-0.7.5.md)** · Vary a filter’s strength with distance from the Sun, compare two edits, recover an interrupted session and estimate memory and disk space before exporting. Large editable PSBs can use temporary files when RAM is tight.
 
 ## Run from a terminal
 
@@ -71,7 +76,7 @@ For the same 3,200 × 2,000 output, the dialog offers two ways to process the 4,
 - **Process the full working image, then crop** preserves the full-frame rendering. Use it for matching details or a crop away from the Sun.
 - **Crop first, then calculate filters** reduces the filter workspace. Include both disk centers and enough sky. Contrast, radial detail and edges can change.
 
-The two memory figures estimate assembly alone. Filters, PSB encoding and verification have separate requirements. [Export crop options](docs/psb-export.md#crop-for-export)
+The two memory figures in the screenshot cover assembly alone. Use **Estimate…** to compare both processing modes, including filter workspace and temporary disk space. For a large master, try **Crop first** and check the limb and sky at 100% before exporting. [Export crop options](docs/psb-export.md#crop-for-export)
 
 ## Presentation
 
@@ -89,20 +94,24 @@ In Standard or Expert, increase **Dark structures (DSE)** gradually and check fo
 
 ## Settings and export
 
-**In the development build**, the toolbar above the image adds [Undo, Redo, A/B comparison, presets and radial opacity](docs/processing.md#editing-and-saved-settings). **Estimate…** compares export costs before you write files. After an interrupted session, look for [Recover…](docs/settings.md#automatic-recovery). These additions are newer than the v0.7.4 downloads.
+Choose **Set A** before making changes and **Set B** afterward. Switch between **A** and **B** to compare the results. **Undo** and **Redo** keep up to 60 edits for the open image. Use [Presets](docs/processing.md#editing-and-saved-settings) to reuse filter settings on another master. After an interruption, look for [Recover…](docs/settings.md#automatic-recovery) on the next launch.
+
+Use [**Radial opacity…**](docs/processing.md#radial-opacity) to adjust a layer near the limb without changing its strength across the entire corona. **Show mask** previews the curve. The PSB stores it as an editable layer mask.
+
+![Radial opacity editor for ACHF ISO 04 with a control point near two solar radii](docs/images/radial-opacity.png)
 
 **Save Settings Only** writes an [EIP version 5 project](docs/settings.md) with the source path, crop selections, sky samples and adjustments. Keep the original image and any matching CoronaHDR metadata. Reopen the project JSON with **Open Image / Settings**. Keep an earlier copy if you use v0.7.4, which rejects projects containing the new radial curves, even when bypassed.
 
 Choose **Export Final Image** and select a TIFF destination. EIP writes a native-resolution 16-bit RGB TIFF, a JPEG preview, settings JSON and a `_sources/` folder with float32 working images and a validity mask. All image products use the selected output bounds.
 
-For editable layers, leave **Also export editable layers** checked. The development build uses the labels below. In v0.7.4, look for the Photoshop checkbox and choose PSB to open the document in either editor.
+For editable layers, leave **Also export editable layers** checked and choose a format.
 
 | Format | How to open it |
 | --- | --- |
 | **PSB · Photoshop and Affinity (16-bit)** | Open the file ending in `_PS_layers.psb` directly in Photoshop or Affinity. This is the default. |
 | **TIFF layers + Photoshop script** | Open the separate TIFFs individually or run `Load_layers_Photoshop.jsx` in Photoshop to assemble the stack. |
 
-**Affinity 3.3.4 on macOS** opened the development build’s `_PS_layers.psb` directly with 18 layers and 13 editable masks. Expand a filter in **Layers** to edit its mask. Use **File → Save As** to keep an editable `.af` copy, or open the main TIFF for EIP’s exact flattened image. [Affinity compatibility tests](docs/validation.md#affinity-334-on-macos)
+**Affinity 3.3.4 on macOS** opened a graded `_PS_layers.psb` directly with 18 layers and 13 editable masks. Expand a filter in **Layers** to edit its mask. Use **File → Save As** to keep an editable `.af` copy, or open the main TIFF for EIP’s exact flattened image. [Affinity compatibility tests](docs/validation.md#affinity-334-on-macos)
 
 ![Illustrated 16-bit Photoshop layer stack with enhancement layers highlighted and the exported composite beside it](docs/images/Photoshop_Layers.png)
 

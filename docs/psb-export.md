@@ -35,7 +35,7 @@ Positive values above scale are not pre-clipped. A shared shoulder preserves the
 
 ## Package and layers
 
-In the development build, leave **Also export editable layers** checked and choose a format before clicking **Export Final Image**. [View the controls in Standard mode](images/editable-layers.png)
+Leave **Also export editable layers** checked and choose a format before clicking **Export Final Image**. [View the controls in Standard mode](images/editable-layers.png)
 
 ![Layer format menu with direct PSB and TIFF folder options](images/editable-layer-formats.png)
 
@@ -105,7 +105,7 @@ Once publication begins, EIP disables cancellation. It moves the staged items in
 
 Export starts with an amber spinner in the lower-right corner of the image. After three seconds, an amber progress bar, the current task and elapsed time replace the zoom controls above the image. The bar animates during preparation. Once the worker reports progress, the percentage tracks completed steps. It can hold steady during a long filter or file write. NAFE also shows the current intensity level. **Cancel export** appears with the bar during cancellable work and stays available until publication begins. The zoom controls return when the job ends, and the status line shows the outcome.
 
-Open **Log** to distinguish a long filter from PSB encoding or verification. EIP reserves memory separately for assembling layers, encoding channels and reopening the staged file. The development writer switches to disk-backed encoding when the distinct channel estimate reaches 512 MiB or memory headroom is low. Compressed channels share the staged output volume until the document has been written. The source and merged reference still use RAM. Under pressure, eligible RGB16 exports can generate radial masks in strips and store new filter layers temporarily on the export volume. **Estimate…** includes both temporary filter files and compressed channels when staging is planned. Keep that space free through verification.
+Open **Log** to distinguish a long filter from PSB encoding or verification. EIP reserves memory separately for assembling layers, encoding channels and reopening the staged file. The PSB writer switches to disk-backed encoding when the distinct channel estimate reaches 512 MiB or memory headroom is low. Compressed channels share the staged output volume until the document has been written. The source and merged reference still use RAM. Under pressure, eligible RGB16 exports can generate radial masks in strips and store new filter layers temporarily on the export volume. **Estimate…** includes both temporary filter files and compressed channels when staging is planned. Keep that space free through verification.
 
 For RGB images at least 1024 working rows high, the [lower-memory assembly path](performance-scheduling-results.md#compact-psb-options) supports sky and corona grades, RGB alignment, atmospheric gradient correction and original prominences. These layers keep their editable masks. You can also use one of Dark Structure Enhancement, NXT postprocessing, TSE calibration or Photoshop Color Correction. Combining two or more of these four uses general assembly. TSE and Color Correction are export API options.
 

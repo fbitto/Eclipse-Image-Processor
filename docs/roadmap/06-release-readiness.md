@@ -37,15 +37,15 @@ Record the result, limitations and next action in the [session log](README.md#se
 
 ## Local candidate checks
 
-29 December 2026 · [Draft release notes](../release-notes-0.7.5.md) · Local working tree based on `8c933a5dc1d8b9ca63fe0b95b30e74667f250a9c` (v0.7.4). This SHA identifies the starting point. The candidate has no commit SHA yet.
+30 December 2026 · [Release notes](../release-notes-0.7.5.md) · [Candidate 23c7217](https://github.com/fbitto/Eclipse-Image-Processor/commit/23c721704a1fe8da040aa7dc62a4727e345ecaab) is based on `8c933a5dc1d8b9ca63fe0b95b30e74667f250a9c` (v0.7.4).
 
 | Milestone | Evidence |
 | --- | --- |
 | Local checks | [Crop-first revision](#crop-first-revision) passed 829 tests on macOS. Earlier checks passed 802 after the assembly fix, [807](#radial-filter-revision), [809](#achf-iso-revision), [812](#fnrgf-and-mgn-revision), [814](#rhef-wow-and-angular-revision), [822](#staged-export-revision) and [825](#pressure-diagnostics-revision). Native source launch and file checks below. |
-| Candidate pushed | No. Changes are local and uncommitted. |
-| GitHub builds | No dispatch. No candidate workflow URL, build SHA, artifact or package hash exists. |
-| Packaged smoke tests | Pending for both macOS arm64 and Windows x64. No Windows application or Windows editor run in this session. |
-| Published | No. The [v0.7.4 release](https://github.com/fbitto/Eclipse-Image-Processor/releases/tag/v0.7.4) still lists both installers. |
+| Candidate pushed | Verified on `candidate/v0.7.5` at `23c7217`. Remote `main` stayed at `8c933a5`. |
+| GitHub builds | [Run 52706453552](https://github.com/fbitto/Eclipse-Image-Processor/actions/runs/52706453552) succeeded on both runners. [Downloaded package hashes](#verified-github-packages) matched the build logs. |
+| Packaged smoke tests | The downloaded Mac app painted its main window. The Windows runner opened and closed the versioned window. Both packages passed architecture, version and resource checks. Windows exports and editor checks remain open. |
+| Published | [v0.7.5 release page](https://github.com/fbitto/Eclipse-Image-Processor/releases/tag/v0.7.5) · [Publication checks](#publication-checks) |
 
 ### What the candidate includes
 
@@ -144,8 +144,28 @@ The workflow still requires manual dispatch. The available Windows virtual machi
 
 Automatic admission passed the [5450 × 4000 crop](04-validation-results.md#larger-crop-with-automatic-admission) of the 73-megapixel synthetic master. The 4096 × 3072 diagnostic replay also passed with 2 GiB of additional image workspace. These are source runs on the 24 GiB Mac. The native editor results predate these crop changes. No commit, build or publication was performed.
 
+### Verified GitHub packages
+
+30 December 2026 · The approved branch, local commit and [workflow run](https://github.com/fbitto/Eclipse-Image-Processor/actions/runs/52706453552) all referenced `23c721704a1fe8da040aa7dc62a4727e345ecaab`. Both builders used PyInstaller 6.22.3 and Python 3.14.11. The workflow now records package hashes and tests the Windows executable after upload. The workflow change accounts for the new [source fingerprint](#source-inventory-and-environment) of `57596366c104e9129a1ad7d1f4edeb2a42e7c99b571afc45423ace8086545787`. A clean `git archive` of the commit passed the offline dependency check and all 829 discovery tests on the 24 GiB M4 Mac without failures, errors or skips.
+
+Both artifact ZIP files matched GitHub's reported byte counts and SHA-256 digests. Each contained exactly the expected file. The extracted files independently matched these job log hashes.
+
+| Package | Bytes | SHA-256 |
+| --- | ---: | --- |
+| [Eclipse Image Processor.dmg](https://github.com/fbitto/Eclipse-Image-Processor/actions/runs/52706453552/artifacts/18220934568) | 128,953,347 | `252334f8c5fc9f8d061dd1553d19bff0186e3b97c3eef15af7ccb8559ee457d1` |
+| [Eclipse_Image_Processor.exe](https://github.com/fbitto/Eclipse-Image-Processor/actions/runs/52706453552/artifacts/18222861459) | 170,590,824 | `765e3e76d09a2f4b97fa7645613bedf1d14f89015b398577e083f74aac98f948` |
+
+- [macOS 15 arm64](https://github.com/fbitto/Eclipse-Image-Processor/actions/runs/52706453552/job/163117954963) built the disk image. Local verification covered the DMG checksum, Applications shortcut, arm64 Mach-O executable, both 0.7.5 bundle versions and the deep, strict ad-hoc signature check. Launching from the read-only volume on macOS 27.3.1 produced a 1180 × 780 main-window paint in Qt's Cocoa diagnostics. The harness then stopped its test process and the volume was unmounted. This build has no Developer ID signature or notarization.
+- [Windows Server 2025 x64](https://github.com/fbitto/Eclipse-Image-Processor/actions/runs/52706453552/job/163117955422) launched the packaged executable. The runner verified the v0.7.5 window title, requested a normal close and checked for exit code zero. The downloaded file is a PE32+ x64 GUI application with file and product versions 0.7.5 and no certificate entry. It is unsigned.
+- Both packages contained the seven new runtime modules, application entry point, export engine, NAFE, psd-tools and watroo. The native icons, PNG, license, attribution file and both third-party notices matched the candidate after allowing for text line endings. Local copies are in the ignored `artifacts/v0.7.5-52706453552/` directory.
+- GitHub reported that checkout and upload actions targeting Node.js 20 ran under Node.js 24. Both succeeded. Review their versions before a future build.
+
+### Publication checks
+
+The release tag `v0.7.5` points to the exact GitHub Actions commit `23c721704a1fe8da040aa7dc62a4727e345ecaab`. The documentation update on `main` follows that commit. The installer names match the [README](../../README.md) and [release notes](../release-notes-0.7.5.md). GitHub reported matching sizes and SHA-256 digests for both uploaded files. The DMG retains the versioned naming convention of v0.7.4. The Windows executable keeps its original name.
+
 ### Remaining decisions
 
-Limit the full-size result to the [tested synthetic recipes](04-validation-results.md#full-size-staged-exports) on macOS. Use the [crop-first replay](04-validation-results.md#synthetic-ten-filter-replay) for the intended workflow. Obtain Windows measurements before making Windows capacity claims. Obtain explicit authorization before committing, pushing and dispatching GitHub Actions. Check both downloaded packages against the tested commit, then report platform and editor results separately. Publication needs its own request.
+Limit the full-size result to the [tested synthetic recipes](04-validation-results.md#full-size-staged-exports) on macOS. Use the [crop-first replay](04-validation-results.md#synthetic-ten-filter-replay) for the intended workflow. The Windows launch check leaves interactive export controls, hardware capacity, NAFE processing and editor compatibility unverified. A real 73-megapixel source and full-size Affinity check also remain open. Rebuild and retest both packages if application code changes.
 
 The [long-term plan](long-term/README.md) remains in sequence. Measure retained storage and compatibility in L1 and filter peaks in L2 before calibrating estimates in L3. Recovery, comparisons and radial changes in L4–L6 remain proposals.
