@@ -164,6 +164,8 @@ Both artifact ZIP files matched GitHub's reported byte counts and SHA-256 digest
 
 The release tag `v0.7.5` points to the exact GitHub Actions commit `23c721704a1fe8da040aa7dc62a4727e345ecaab`. The documentation update on `main` follows that commit. The installer names match the [README](../../README.md) and [release notes](../release-notes-0.7.5.md). GitHub reported matching sizes and SHA-256 digests for both uploaded files. The DMG retains the versioned naming convention of v0.7.4. The Windows executable keeps its original name.
 
+GitHub published [v0.7.5](https://github.com/fbitto/Eclipse-Image-Processor/releases/tag/v0.7.5) on 30 December 2026 at 08:14 UTC. The public Latest link resolved to this release with HTTP 200. Neither the draft nor the prerelease flag was set. Downloading both files without authentication through the README links reproduced the exact bytes and SHA-256 digests of the verified GitHub Actions packages. Both [v0.7.4 files](https://github.com/fbitto/Eclipse-Image-Processor/releases/tag/v0.7.4) remained available.
+
 ### Remaining decisions
 
 Limit the full-size result to the [tested synthetic recipes](04-validation-results.md#full-size-staged-exports) on macOS. Use the [crop-first replay](04-validation-results.md#synthetic-ten-filter-replay) for the intended workflow. The Windows launch check leaves interactive export controls, hardware capacity, NAFE processing and editor compatibility unverified. A real 73-megapixel source and full-size Affinity check also remain open. Rebuild and retest both packages if application code changes.
