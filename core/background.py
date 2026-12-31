@@ -4,6 +4,11 @@ from .cancellation import check_cancelled
 from .image_data import resize_observed, observed_bounds
 
 
+def default_sky_grid(cropped):
+    """Candidate positions per axis before excluding the corona."""
+    return 15 if cropped else 5
+
+
 def sample_allowed(point,shape,geometry,radius,*,patch_half=None):
     """Test a native (x, y) pair or parallel arrays of sample coordinates."""
     h,w=shape;cx,cy,sr=geometry;x,y=point
@@ -23,12 +28,11 @@ def sample_grid(shape, geometry, radius, count):
     if not np.isfinite([cx,cy,sr,radius]).all() or sr<=0 or radius<1:
         raise ValueError('Background extraction needs valid geometry and an exclusion radius >= 1')
     half=max(2,min(32,int(min(h,w)/200)))
-    points=[]
-    for y in np.linspace(half,h-half-1,count):
-        for x in np.linspace(half,w-half-1,count):
-            if sample_allowed((x,y),shape,geometry,radius):
-                points.append((int(round(x)),int(round(y))))
-    return points
+    # Test the same native pixel centers the fit uses, once per patch.
+    xs = np.unique(np.rint(np.linspace(half, w-half-1, count)).astype(int))
+    ys = np.unique(np.rint(np.linspace(half, h-half-1, count)).astype(int))
+    rows, cols = np.nonzero(sample_allowed((xs, ys[:, None]), shape, geometry, radius))
+    return list(zip(xs[cols].tolist(), ys[rows].tolist()))
 
 
 def fit_background(image, geometry, radius, grid, points=None, degree=1, *, patch_half=None):

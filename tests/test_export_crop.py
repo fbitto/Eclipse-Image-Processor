@@ -379,6 +379,67 @@ class CropTests(unittest.TestCase):
                 stored = channel.get_data(crop.width, crop.height, 16, 2)
                 np.testing.assert_array_equal(np.frombuffer(stored, '>u2').reshape(expected.shape), expected)
 
+    def test_lunar_transition_changes_alpha_only_and_keeps_editable_mask(self):
+        self.p.update(limb=dict(mode='manual', axes=[63.4,47.5,13.,10.,32.]), mgn_str=100,
+                      radial_profiles=dict(mgn=dict(enabled=True, points=[[1., .7], [5., .3]])))
+        original = self.rgb.copy()
+        original[44:49, 76:82] = [3., .15, .12]
+        options = dict(original_rgb=original, export_prominences=True, prominence_edge_softness=2.)
+        for mode in ('first', 'full'):
+            crop = ExportCrop(*self.crop.bounds, mode=mode)
+            self.p['limb_width_px'] = 0
+            before = self.write(mode+'off', crop, **options)
+            self.p['limb_width_px'] = 2.5
+            after = self.write(mode+'on', crop, **options)
+            self.assertTrue((before != after).any())
+            np.testing.assert_array_equal(after, self.write(mode+'psb', crop, 'psb', **options))
+            for name in ('PROMINENCES.tif', 'PROMINENCES_MASK.tif'):
+                off, on = [tifffile.imread(self.root/(mode+s+'_prominences')/name) for s in ('off','on')]
+                self.assertTrue(off.any())
+                np.testing.assert_array_equal(off, on)
+            def read(suffix):
+                folder = self.root/(mode+suffix+'_PS_layers')
+                return tifffile.imread(next(folder.glob('*MGN*Overlay.tif')))
+            old, new = read('off'), read('on')
+            np.testing.assert_array_equal(old[..., :3], new[..., :3])
+            self.assertTrue((new[..., 3] < old[..., 3]).any())
+            self.assertTrue((new[..., 3] <= old[..., 3]).all())
+            doc = PSDImage.open(self.root/(mode+'psb_PS_layers.psb'))
+            layer = next(layer for layer in doc if 'MGN' in layer.name)
+            for info, channel in zip(layer._record.channel_info, layer._channels):
+                if int(info.id) in (-1, -2):
+                    stored = channel.get_data(crop.width, crop.height, 16, 2)
+                    expected = new[..., 3] if int(info.id) == -1 else tifffile.imread(
+                        next((self.root/(mode+'off_PS_layers')).glob('*RADIAL_MASK.tif')))
+                    np.testing.assert_array_equal(np.frombuffer(stored, '>u2').reshape(expected.shape), expected)
+
+    def test_contrast_in_both_crop_modes_changes_only_filter_pixels(self):
+        from core.radial_profile import layer_mask, mask_rows
+        points = [[1., .15], [2., .9], [4., .4]]
+        self.p.update(nrgf_enabled=True, mgn_enabled=False, nrgf_opacity=40,
+                      radial_profiles=dict(nrgf=dict(enabled=True, points=[[1., .7], [5., .3]])))
+        weights = self.crop.cut(mask_rows(self.p, points, 128, 0, 96))/65535.
+        mask = self.crop.cut(layer_mask(self.p, 'nrgf', self.a.shape))
+        for mode in ('first', 'full'):
+            crop = ExportCrop(*self.crop.bounds, mode=mode)
+            self.p.pop('radial_contrast', None)
+            old = self.write(mode+'old', crop)
+            self.p['radial_contrast'] = dict(nrgf=dict(enabled=True, points=points))
+            new = self.write(mode, crop)
+            self.assertTrue(np.any(new != old))
+            baseline = tifffile.imread(next((self.root/(mode+'old_PS_layers')).glob('*NRGF_Multiply.tif')))
+            expected = np.rint((.5+weights*(baseline[..., 0]/65535.-.5))*65535).astype(np.uint16)
+            pixels = tifffile.imread(next((self.root/(mode+'_PS_layers')).glob('*NRGF_Multiply.tif')))
+            np.testing.assert_array_equal(pixels[..., 0], expected)
+            np.testing.assert_array_equal(pixels[..., 3], baseline[..., 3])
+            self.write(mode+'psb', crop, 'psb')
+            doc = PSDImage.open(self.root/(mode+'psb_PS_layers.psb'))
+            layer = next(layer for layer in doc if 'NRGF' in layer.name)
+            for info, channel in zip(layer._record.channel_info, layer._channels, strict=True):
+                raw = channel.get_data(crop.width, crop.height, 16, 2)
+                plane = {-2:mask, -1:baseline[..., 3]}.get(int(info.id), expected)
+                np.testing.assert_array_equal(np.frombuffer(raw, '>u2').reshape(mask.shape), plane)
+
     def test_first_matches_independent_native_crop_and_never_takes_full_snapshot(self):
         c = ExportCrop(*self.crop.bounds, mode='first')
         engine = LayerEngine()
@@ -410,6 +471,21 @@ class CropTests(unittest.TestCase):
         self.assertEqual(ExportCrop.read(recipe['export_crop']), c)
         self.assertEqual(recipe['parameters']['sx'], 55.25)
         self.assertEqual(recipe['shape'], [73, 91])
+
+    def test_crop_first_uses_more_default_sky_points_without_changing_original(self):
+        from core.background import sample_grid
+        crop = ExportCrop(9, 13, 91, 73, 'first')
+        geometry = (64.25, 48.25, 10.)
+        points = sample_grid(self.a.shape, geometry, 2, 5)
+        source = dict(geometry=geometry, grid=5, radius=2, points=points)
+        local = crop.export_background(source, self.a.shape, neutral_grade=True)
+        self.assertEqual(local['grid'], 15)
+        self.assertEqual(local['points'], sample_grid((73, 91), (55.25, 35.25, 10.), 2, 15))
+        self.assertGreater(len(local['points']), len(points))
+        self.assertEqual(source['grid'], 5)
+        manual = crop.background(dict(source, points=[(20, 20)]), self.a.shape)
+        self.assertEqual(manual['points'], [(11, 7)])
+        self.assertEqual(manual['grid'], 5)
 
     def test_limits_geometry_and_samples(self):
         c = self.crop

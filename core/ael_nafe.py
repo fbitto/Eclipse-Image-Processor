@@ -172,18 +172,18 @@ def nafe(image, valid, sigma, *, n=129, level_step=.005, target_valid=None, kern
     half = n//2
     ph, pw = _fft_shape(a.shape, n)
     kf = sfft.rfft2(kernel.astype(np.float32), s=(ph,pw), workers=filter_cpu_budget())
-    mf = m.astype(np.float32)
 
     def conv(x):
         check_cancelled()
         spectrum = sfft.rfft2(x, s=(ph,pw), workers=filter_cpu_budget())
+        del x  # Release the float32 input before allocating inverse FFT workspace.
         check_cancelled()
         # Only this convolution owns spectrum. The shared kernel stays immutable.
         spectrum *= kf
         y = sfft.irfft2(spectrum, s=(ph,pw), overwrite_x=True, workers=filter_cpu_budget())
         return y[half:half+h, half:half+w]
 
-    norm = np.maximum(conv(mf), 1e-12)
+    norm = np.maximum(conv(m.astype(np.float32)), 1e-12)
     # Query-only targets need real neighborhood support, not FFT roundoff in an empty kernel.
     supported = m | (norm >= .01*kernel.sum())
     targets = targets & supported
@@ -229,7 +229,7 @@ def nafe(image, valid, sigma, *, n=129, level_step=.005, target_valid=None, kern
     flat = a0.ravel()
     out = np.full(h*w,np.nan,np.float32)
 
-    def level(index):
+    def level_input(index):
         tj = t[index]
         dtype = np.float64 if gate < np.finfo(np.float32).tiny else np.float32
         d = np.subtract(tj,a0,dtype=dtype)
@@ -246,9 +246,11 @@ def nafe(image, valid, sigma, *, n=129, level_step=.005, target_valid=None, kern
             ndtr(d, out=d)
         weighted = d.astype(np.float32, copy=False)
         del d
-        weighted *= mf
-        response = conv(weighted)
-        del weighted
+        weighted *= m
+        return weighted
+
+    def level(index):
+        response = conv(level_input(index))
         # Level i contributes only to targets in bins i-1 and i. Gather
         # before normalizing so queued results hold no full FFT planes.
         start = cuts[max(index-1, 0)]

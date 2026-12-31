@@ -3,12 +3,11 @@
 from typing import Optional, Tuple
 import math
 
-from gui.components import ScrollSafeSlider
+from gui.components import FilterGroup, ScrollSafeSlider
 
 from PySide6.QtCore import Qt, QSignalBlocker
 from PySide6.QtGui import QFontDatabase
 from PySide6.QtWidgets import (
-    QFrame,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -266,54 +265,22 @@ def create_stepper_input(
 
 
 def create_filter_group(group_title: str, control_layout: QVBoxLayout) -> QVBoxLayout:
-    """Create a labeled filter group with header."""
-    group_frame = QFrame()
-    group_layout = QVBoxLayout(group_frame)
-    group_layout.setContentsMargins(0, 10, 0, 0)
-    group_layout.setSpacing(0)
-
-    group_header = QFrame()
-    group_header.setStyleSheet("""
-        QFrame {
-            background-color: #303030;
-            border-top: 1px solid #3d3d3d;
-            border-bottom: none;
-        }
-    """)
-    header_layout = QHBoxLayout(group_header)
-    header_layout.setContentsMargins(8, 4, 8, 4)
-
-    title_label = QLabel(group_title.upper())
     group_help={
         'PREPARATION':'Choose the input type and check the solar geometry and sky samples for the working image before enhancing detail.',
         'APPEARANCE':'Adjust exposure, color and detail for preview and export. The working source files keep their original numerical units.',
         'EXPORT':'Save the image and its settings or just the settings. For editable layers, choose PSB for Photoshop or Affinity, or a TIFF folder with a Photoshop script.',
         'FILTER STATISTICS & NORMALIZATION':'Choose which pixels inform the filter models and how layers display contrast. Excluding samples here preserves the source pixels. These settings stay active in Basic.',
         'RADIAL ENHANCEMENT':'Reveal the faint outer corona by reducing the brightness drop with distance from the Sun. Check the solar center and radius first.',
-        'RADIAL HISTOGRAM EQUALIZATION':'Bring out detail by comparing brightness at similar distances from the Sun.',
+        'HISTOGRAM & LOCAL CONTRAST':'Use RHEF to compare brightness within rings or NAFE to enhance local contrast.',
         'MULTI-SCALE / WAVELETS':'Enhance fine and broad structures independently. Each filter starts from the same prepared image.',
         'SHARPENING':'Reveal bright and dark detail in separate layers. Adjust each layer’s opacity to control how strongly it contributes.',
         'PHOTOSHOP PRESENTATION':'Set the exposure for TIFF, JPEG and layered exports. The presentation preview switch changes only the view.',
     }
-    title_label.setToolTip(group_help[group_title])
-    title_label.setStyleSheet("""
-        QLabel {
-            background: transparent;
-            color: #aaaaaa;
-            font-weight: 600;
-            font-size: 10px;
-            letter-spacing: 0.8px;
-        }
-    """)
-    header_layout.addWidget(title_label)
-    group_layout.addWidget(group_header)
-
-    inner_container = QWidget()
-    inner_layout = QVBoxLayout(inner_container)
-    inner_layout.setContentsMargins(0, 2, 0, 0)
-    group_layout.addWidget(inner_container)
-    control_layout.addWidget(group_frame)
-    return inner_layout
+    expanded = group_title not in ('FILTER STATISTICS & NORMALIZATION', 'APPEARANCE', 'EXPORT')
+    group = FilterGroup(group_title, expanded)
+    group.toggle_btn.setToolTip(group_help[group_title] + ' Click to show or hide settings.')
+    control_layout.addWidget(group)
+    return group.content_layout
 
 
 def create_dyadic_slider(

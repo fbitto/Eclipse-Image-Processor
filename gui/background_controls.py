@@ -3,12 +3,12 @@ from functools import partial
 import numpy as np
 from . import nxt_controls
 from core.nxt import prepare as prepare_nxt
-from PySide6.QtCore import QObject
+from PySide6.QtCore import QObject, QSignalBlocker
 from PySide6.QtWidgets import QCheckBox,QLabel,QPushButton
-from core.background import equalize_background,sample_grid,sample_allowed
+from core.background import default_sky_grid, equalize_background,sample_grid,sample_allowed
 from .background_tasks import TaskThread
 from .components import CollapsibleSection,ScrollSafeComboBox
-from .factories import create_slider,create_slider_float
+from .factories import create_slider,create_slider_float, update_slider_display
 
 
 def _prepare(base, *args, nxt):
@@ -27,7 +27,7 @@ class BackgroundExtraction(QObject):
 
     def build(self,layout):
         w=self.w
-        w.sec_background=CollapsibleSection('BACKGROUND GRADIENT',has_checkbox=False,is_expanded=False)
+        w.sec_background=CollapsibleSection('Background Gradient',has_checkbox=False,is_expanded=False)
         panel=w.sec_background.content_layout
         w.sec_background.toggle_btn.setToolTip('Choose clear sky patches for color grading and gradient correction. For linear input, you can also even out sky brightness before filtering.')
         w.chk_background=QCheckBox('Equalize background gradient')
@@ -44,8 +44,8 @@ class BackgroundExtraction(QObject):
         w.combo_background_degree.currentIndexChanged.connect(lambda _:self.invalidate(False))
         w.sl_background_radius,_=create_slider_float('Exclude corona (disk radii)',15,60,30,10.,panel,
             tooltip='Keep sky patches outside this distance from the Sun, measured in solar radii. Increasing it can protect faint rays. Changing it replaces your sample positions.')
-        w.sl_background_grid,_=create_slider('Samples per row',5,25,5,panel,
-            tooltip='Set grid positions per axis. EIP keeps patches outside the circle with at least 90% valid pixels, including measured zeros. Changing density replaces manual edits.')
+        w.sl_background_grid,_=create_slider('Samples per row',5,25,default_sky_grid(False),panel,
+            tooltip='The default grid uses 5 positions per axis for a full image and 15 for a crop. Only patches outside the circle with at least 90% valid pixels contribute. Changing density replaces manual edits.')
         w.btn_background_generate=QPushButton('Regenerate samples')
         w.btn_background_generate.setToolTip('Replace all sky patches, including manual edits, with a fresh grid. EIP shows the patches and updates the fit if equalization is on.')
         panel.addWidget(w.btn_background_generate)
@@ -165,6 +165,17 @@ class BackgroundExtraction(QObject):
 
     def reset_source(self,loaded,project):
         self.base=loaded;self.report=None
+        slider = self.w.sl_background_grid
+        default = default_sky_grid(self.w.source_crop is not None and not self.w.source_crop.entire)
+        grid = slider.value()
+        if project is None and grid == slider.property('reset_value'):
+            grid = default
+        elif project is not None:
+            grid = project['controls']['sl_background_grid']['value']
+        slider.setProperty('reset_value', default)
+        with QSignalBlocker(slider):
+            slider.setValue(grid)
+        update_slider_display(slider)
         self.linear_baseline = self.nxt_report = None
         self.w.btn_nxt_diff.setEnabled(False)
         if project is None:

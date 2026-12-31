@@ -4,7 +4,7 @@
 
 **Recommendation.** Add an optional **Radial opacity** curve to each enhancement layer, including separate curves for all four ACHF variants. Start with Overlay and Linear Light. Keep NRGF and FNRGF uniform by default and evaluate a separate mid-gray contrast option for them. Changing the opacity of these two Multiply layers can create a visible brightness profile even when the layer contains no detail.
 
-This study describes the original proposals. See the [implemented radial opacity editor](processing.md#radial-opacity) for the controls available in v0.7.5. Radial contrast remains a research comparison. Open the HTML file locally to compare a simulated flat field under all three blend modes. Select **Uniform 100%** to see the baseline. With **Linear Light**, try 100% layer gray to see how clipping changes the two responses.
+This study describes the original proposals. See the [implemented radial opacity editor](processing.md#radial-opacity) for the controls available in v0.7.5. The [L6 study](radial-quality.md) led to optional [radial contrast](processing.md#radial-contrast) for Multiply layers in the development build. Open the HTML file locally to compare a simulated flat field under all three blend modes. Select **Uniform 100%** to see the baseline. With **Linear Light**, try 100% layer gray to see how clipping changes the two responses.
 
 ## Place in the v0.7.5 plan
 

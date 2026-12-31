@@ -107,12 +107,14 @@ class ExportCrop:
             x, y, r = result['geometry']
             result['geometry'] = (x-self.x, y-self.y, r)
         if result.get('points') is not None:
-            from .background import sample_grid
+            from .background import default_sky_grid, sample_grid
             if (original_shape is not None and 'grid' in background and
                     list(map(tuple, result['points'])) == sample_grid(original_shape,
                         background['geometry'], background['radius'], background['grid'])):
                 # A regular grid follows the processing canvas. Manual edits
                 # are retained verbatim wherever their samples fit.
+                if result['grid'] == default_sky_grid(False):
+                    result['grid'] = default_sky_grid(True)
                 result['points'] = sample_grid((self.height, self.width), result['geometry'],
                                                result['radius'], result['grid'])
                 return result

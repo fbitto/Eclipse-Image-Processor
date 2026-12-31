@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EIP · Prominences</title>
+<style>
+*{box-sizing:border-box}body{background:#121519;color:#ece9e1;max-width:1600px;margin:auto;padding:1.2rem;font:15px/1.45 system-ui}
+h1{font-size:1.5rem;margin:0} header,nav{display:flex;align-items:center;gap:.7rem;flex-wrap:wrap;margin-bottom:.6rem}
+small,summary{color:#bdc6cf}select,button{background:#222830;color:inherit;border:1px solid #49515b;border-radius:6px;padding:.45rem;max-width:100%;font:inherit}
+button,summary{cursor:pointer}a,output,b{color:#ffc480}a{margin-right:1rem}input{flex:1;accent-color:#ffc480}
+#view{height:61vh;overflow:auto;background:black;cursor:grab;touch-action:none}
+#frame{margin:auto;position:relative}#frame img{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+#edge{position:absolute;height:100%;width:1px;background:#ffe4b388}
+</style>
+<header><h1>Original prominences</h1><small>CoronaHDR × EIP &nbsp; / &nbsp; L7.16 &nbsp; / &nbsp; private study</small></header>
+<nav>
+<select id="camera" aria-label="Acquisition"><option value="A">Nikon Z50 II</option><option value="J">Canon EOS 90D</option><option>Sony</option><option>EcMov</option></select>
+<select id="group" aria-label="Study"><option value="">Native crop</option><option value="neutral">Neutral grade</option><option value="amber">Amber grade</option><option value="warm">General warmth</option><option value="field">Full field</option><option value="rim">Unwrapped limb</option><option value="maps">Mask and differences</option></select>
+<label>Left <select id="left"></select></label><label>Right <select id="right"></select></label>
+<select id="zoom" aria-label="Zoom"><option value="0">Fit</option><option value="1">1:1</option><option value="2">2×</option><option value="4">4×</option></select>
+<output id="scale"></output></nav>
+<div id="view" tabindex="0" aria-label="Comparison. Drag to pan, press space to switch"><div id="frame">
+<img id="a" alt="Left"><img id="b" alt="Right"><div id="edge"></div></div></div>
+<nav><button id="onlyA">Left</button><input id="split" type="range" min="0" max="100" value="50" aria-label="Split">
+<button id="onlyB">Right</button><button id="blink">Switch · space</button><button id="reset">50 / 50</button></nav>
+<p id="note"></p>
+<p>Drag to pan. Compare the same area with Space. Natural and Rose share the same curve at 0 EV, with 65% and 85% saturation. A is the original +3 EV at 43%. Default uses 0 EV at 65%. Mid-gray means zero difference from A. The unwrapped view starts at right and moves clockwise. EcMov has no selected emission.</p>
+<details><summary>Core profile, anonymous native samples and measurements</summary>
+<img id="profile" alt="Horizontal display brightness"><img id="blind" alt="Shuffled rows">
+<p id="links"></p></details>
+<script>
+const $=id=>document.getElementById(id);
+const view=$('view'),frame=$('frame'),split=$('split'),left=$('left'),right=$('right');
+const labels={A:'A · Legacy',B:'B · Tone',C:'C · Tone + balance',D:'D · Detail',E:'E · Detail + mask',F:'F · Channel curve',context:'Local corona',local:'Scale separation',soft:'C + mask'};
+let camera,group,drag,epoch=0;
+function choose(){
+ camera=$('camera').value;
+ group=$('group').value;
+ const keys=['neutral','amber'].includes(group)?['A','Natural','Rose','Off']:group==='field'?['Legacy','Natural','Rose']:group==='maps'?['Mask','NaturalDelta','RoseDelta']:
+ ['A','Natural','Rose','Off','Default','B','C','D','E','F',...(camera==='EcMov'?[]:['context','local','soft'])];
+ for(const menu of [left,right]){
+  menu.length=0;
+  keys.forEach(key=>menu.add(new Option(labels[key]||key,key)));
+ }
+ right.selectedIndex=1;
+ $('zoom').value=0;
+ $('blind').src=camera+'/blind.png';
+ $('profile').src=camera+'/profile.png';
+ const files=['key.txt',...(camera==='EcMov'?[]:['plates.csv','baseline.csv','layers.csv']),...(['A','J'].includes(camera)?['repeats.csv','sensor.csv']:[])];
+ $('links').innerHTML=files.map(f=>'<a href="'+camera+'/'+f+'">'+f+'</a>').join(' ');
+ draw();
+}
+function slide(value){
+ if(value!==undefined)split.value=value;
+ $('b').style.clipPath='inset(0 0 0 '+split.value+'%)';
+ $('edge').style.left=split.value+'%';
+ $('edge').hidden=+split.value===0||+split.value===100;
+}
+function zoom(center=false){
+ const img=$('a');
+ if(!img.naturalWidth)return;
+ const x=center?.5:(view.scrollLeft+view.clientWidth/2)/Math.max(frame.offsetWidth,view.clientWidth);
+ const y=center?.5:(view.scrollTop+view.clientHeight/2)/Math.max(frame.offsetHeight,view.clientHeight);
+ const z=+$('zoom').value||Math.min(view.clientWidth/img.naturalWidth,view.clientHeight/img.naturalHeight);
+ frame.style.width=img.naturalWidth*z+'px';frame.style.height=img.naturalHeight*z+'px';
+ view.scrollLeft=frame.offsetWidth*x-view.clientWidth/2;view.scrollTop=frame.offsetHeight*y-view.clientHeight/2;
+ frame.style.imageRendering=z>1?'pixelated':'auto';
+ $('scale').textContent=img.naturalWidth+' × '+img.naturalHeight+' · '+Math.round(z*100)+'%';
+}
+async function draw(){
+ const rev=++epoch;
+ const path=k=>camera+'/'+(group==='maps'?'':group)+k+'.png';
+ const urls=[path(left.value),path(right.value)];
+ frame.style.visibility='hidden';$('note').textContent='Loading…';
+ try{
+  const center=$('a').naturalWidth;
+  $('a').src=urls[0];$('b').src=urls[1];
+  await Promise.all([$('a').decode(),$('b').decode()]);
+  if(rev!==epoch)return;
+  zoom(center!==$('a').naturalWidth);slide();frame.style.visibility='visible';
+  $('note').textContent=left.selectedOptions[0].text+'   /   '+right.selectedOptions[0].text;
+ }catch(e){if(rev===epoch)$('note').textContent='Unable to load this pair. '+e}
+}
+$('camera').onchange=$('group').onchange=choose;
+left.onchange=right.onchange=draw;
+$('zoom').onchange=()=>zoom();window.onresize=()=>zoom();
+split.oninput=()=>slide();$('onlyA').onclick=()=>slide(100);$('onlyB').onclick=()=>slide(0);$('reset').onclick=()=>slide(50);
+$('blink').onclick=()=>slide(+split.value>=50?0:100);
+document.onkeydown=e=>{if(e.code==='Space'&&!e.repeat&&!['INPUT','SELECT'].includes(e.target.tagName)){e.preventDefault();$('blink').click()}};
+view.onpointerdown=e=>{view.setPointerCapture(e.pointerId);drag=[view.scrollLeft+e.clientX,view.scrollTop+e.clientY]};
+view.onpointermove=e=>{if(drag){view.scrollLeft=drag[0]-e.clientX;view.scrollTop=drag[1]-e.clientY}};
+view.onlostpointercapture=()=>drag=null;
+choose();
+</script></html>

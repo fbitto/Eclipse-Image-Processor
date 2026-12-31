@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
     QButtonGroup,
     QCheckBox,
     QFileDialog,
+    QFormLayout,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -50,7 +51,7 @@ from core.project_settings import MissingSourceImage, read_settings, write_setti
 from gui.project_settings import capture_settings, restore_settings, validate_settings, initialize_filter_defaults, reset_filter_defaults, apply_basic_starter
 from gui.filter_controls import add_controls, collect_controls, add_advanced_mode, add_achf_variants, collect_achf_variants, add_layer_opacities
 from gui.ui_levels import build_achf_cards, add_ui_levels, apply_ui_level, update_dse_visibility
-from gui.components import BUTTON_STYLE, CHECKBOX_STYLE, CollapsibleSection, InWindowTooltips, ScrollSafeComboBox, StatusLabel
+from gui.components import BUTTON_STYLE, CHECKBOX_STYLE, CollapsibleSection, FilterGroup, InWindowTooltips, ScrollSafeComboBox, StatusLabel
 from gui.factories import (
     create_filter_group,
     create_slider,
@@ -144,6 +145,7 @@ class EclipseProcessorApp(QMainWindow):
         self._reference_is_draft = False
         self.background=BackgroundExtraction(self)
         self.radial_profiles = {}
+        self.radial_contrast = {}
         self._build_ui()
         initialize_filter_defaults(self)
         for checkbox in self.findChildren(QCheckBox):
@@ -183,12 +185,23 @@ class EclipseProcessorApp(QMainWindow):
             self.zoom_buttons.addButton(button,0 if zoom is None else int(100*zoom))
             zoom_row.addWidget(button)
         self.zoom_buttons.button(0).setChecked(True)
-        zoom_row.addStretch()
-        self.lbl_view_state=QLabel('Open an image')
+        preview_row = QHBoxLayout()
+        preview_row.setContentsMargins(12, 0, 0, 0)
+        preview_row.setSpacing(20)
+        self.lbl_view_state = QLabel()
         self.lbl_view_state.setToolTip('Check the zoom, preview mode and calculation resolution before judging fine detail.')
-        zoom_row.addWidget(self.lbl_view_state)
+        preview_row.addWidget(self.lbl_view_state)
+        preview_row.addStretch()
         self.zoom_toolbar=QWidget()
-        self.zoom_toolbar.setLayout(zoom_row)
+        toolbar = QFormLayout(self.zoom_toolbar)
+        # WrapLongRows omits inter-column spacing when deciding whether both rows fit.
+        toolbar.setHorizontalSpacing(0)
+        toolbar.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
+        toolbar.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
+        zoom_controls = QWidget()
+        zoom_row.setContentsMargins(0, 0, 0, 0)
+        zoom_controls.setLayout(zoom_row)
+        toolbar.addRow(zoom_controls, preview_row)
         self.view_header = QStackedLayout()
         self.view_header.addWidget(self.zoom_toolbar)
         self.preview_panel = JobProgress('preview')
@@ -272,23 +285,23 @@ class EclipseProcessorApp(QMainWindow):
         self.btn_auto_calc = QPushButton("Auto Calculate")
         self.btn_auto_calc.setCheckable(True)
         self.btn_auto_calc.setChecked(True)
-        self.btn_auto_calc.setToolTip('Recalculate after a 650 ms pause in filter or geometry edits. Turn this off to make several changes before clicking Calculate.')
+        self.btn_auto_calc.setToolTip('Recalculate after a 650 ms pause in filter or geometry edits. Turn this off to make several changes, then click the circular arrow to calculate.')
         self.btn_auto_calc.clicked.connect(self.toggle_auto_calc_mode)
         btn_row.addWidget(self.btn_auto_calc)
 
         self.btn_recalc = QPushButton("🔄")
         self.btn_recalc.setFixedSize(32, 26)
-        self.btn_recalc.setToolTip('Preview the current settings. EIP reuses unchanged layers and queues your latest edits if a calculation is running.')
+        self.btn_recalc.setToolTip('Calculate the preview with the current settings. EIP reuses unchanged layers and queues your latest edits if a calculation is running.')
         self.btn_recalc.clicked.connect(self.dispatch_pipeline_request)
         self.btn_recalc.setVisible(False)
         btn_row.addWidget(self.btn_recalc)
 
         top_header_layout.addLayout(btn_row)
-        self.chk_verify_preview = QCheckBox('Full-resolution preview')
-        self.chk_verify_preview.setChecked(False)
-        self.chk_verify_preview.setToolTip('Use native pixels for calculations in Fit view. This needs more memory. Export can reuse matching layers. At 50%, calculations always use half resolution.')
+        self.chk_verify_preview = QCheckBox('Full-resolution preview (Fit)')
+        self.chk_verify_preview.setEnabled(False)
+        self.chk_verify_preview.setToolTip('In Fit, calculate at full resolution using more memory. At 50% the preview always uses half resolution. At 100% and 200% it always uses full resolution.')
         self.chk_verify_preview.toggled.connect(self.dispatch_pipeline_request_if_auto)
-        zoom_row.addWidget(self.chk_verify_preview)
+        preview_row.addWidget(self.chk_verify_preview)
         right_layout.addWidget(top_header_panel)
 
         scroll_area = QScrollArea()
@@ -336,6 +349,10 @@ class EclipseProcessorApp(QMainWindow):
         self._update_prominence_mode()
         self.sl_wow_scales.valueChanged.connect(lambda _: self.update_wow_controls())
         self.update_wow_controls()
+        self.sidebar_groups = control_panel.findChildren(FilterGroup)
+        for group in self.sidebar_groups:
+            group.watch_filters()
+        control_layout.addStretch()
         add_ui_levels(self,top_header_layout)
         section_help = {
             self.sec_geo: 'Set the solar center and radius for radial filters. The lunar boundary controls where enhancement begins.',
@@ -358,7 +375,7 @@ class EclipseProcessorApp(QMainWindow):
 
     def _build_geometry_section(self, layout: QVBoxLayout):
         """Build the solar disk geometry section."""
-        self.sec_geo = CollapsibleSection("SOLAR DISK GEOMETRY", has_checkbox=False, is_expanded=True)
+        self.sec_geo = CollapsibleSection("Solar Disk Geometry", has_checkbox=False, is_expanded=True)
         coord_layout = QHBoxLayout()
         self.txt_x = create_stepper_input(
             "Center X:", "0", coord_layout, 'Enter the solar center in native pixels from the left edge of the working image. A source crop shifts this origin.',
@@ -399,11 +416,31 @@ class EclipseProcessorApp(QMainWindow):
         self.sec_geo.content_layout.addLayout(detection_row)
         from .limb_controls import LimbControls
         self.limb = LimbControls()
+        self._coverage_dialog = None
+        self.limb.inspect_coverage.clicked.connect(self._inspect_coverage)
         self.limb.inspect.clicked.connect(self._inspect_inner_limit)
         self.limb.overlays_changed.connect(self.trigger_circle_redraw)
         self.limb.changed.connect(self._on_limb_changed)
         self.sec_geo.content_layout.addWidget(self.limb)
         layout.addWidget(self.sec_geo)
+        self.sec_limb = CollapsibleSection("Lunar Limb Protection", has_checkbox=False, is_expanded=False)
+        tip = ('Soften the onset of NRGF, FNRGF, RHEF, MGN and AEL bilateral WOW where '
+               'their inner limit leaves observed pixels unenhanced. Zero bypasses protection. '
+               'Try 2 native pixels and check brightness and fine detail at 100%.')
+        self.sec_limb.toggle_btn.setToolTip(tip)
+        self.sl_limb_width, _ = create_slider_float(
+            'Transition (native px)', 0, 25, 0, 10., self.sec_limb.content_layout, tooltip=tip)
+        self.sl_limb_width.setProperty('mix_only', True)
+        self.sl_limb_width.valueChanged.connect(self.on_layer_mix_changed)
+        paused = QLabel('Transition paused while Protect emission is on in Expert.')
+        paused.setToolTip('Combining both effects can hide inner detail. Turn off Protect emission '
+                          'in Expert to restore the saved transition width.')
+        paused.setWordWrap(True)
+        paused.hide()
+        self.sec_limb.content_layout.addWidget(paused)
+        self.limb.protect.toggled.connect(paused.setVisible)
+        self.limb.protect.toggled.connect(self.sl_limb_width.parameter_row.setDisabled)
+        layout.addWidget(self.sec_limb)
 
     def _build_filter_statistics(self, layout: QVBoxLayout):
         """Build shared statistical support controls outside disk geometry."""
@@ -537,7 +574,7 @@ class EclipseProcessorApp(QMainWindow):
         self.sec_fnrgf.toggled_active.connect(self.on_filter_toggled)
         radial_group.addWidget(self.sec_fnrgf)
 
-        histogram_group = create_filter_group("RADIAL HISTOGRAM EQUALIZATION", layout)
+        histogram_group = create_filter_group("HISTOGRAM & LOCAL CONTRAST", layout)
         self.sec_rhef = CollapsibleSection("RHEF", has_checkbox=True, is_expanded=False, is_active=False)
         self.combo_rhef_mode = ScrollSafeComboBox()
         self.combo_rhef_mode.addItem("Legacy / compatible", "legacy")
@@ -632,11 +669,11 @@ class EclipseProcessorApp(QMainWindow):
         multiscale_group.addWidget(self.sec_wow)
 
         sharpening_group = create_filter_group("SHARPENING", layout)
-        self.sec_tangential = CollapsibleSection("TANGENTIAL DETAIL", has_checkbox=True, is_expanded=False, is_active=False)
+        self.sec_tangential = CollapsibleSection("Tangential Detail", has_checkbox=True, is_expanded=False, is_active=False)
         self.sec_tangential.toggled_active.connect(self.on_filter_toggled)
         sharpening_group.addWidget(self.sec_tangential)
 
-        self.sec_larson_sekanina = CollapsibleSection("LARSON-SEKANINA", has_checkbox=True, is_expanded=False, is_active=False)
+        self.sec_larson_sekanina = CollapsibleSection("Larson-Sekanina", has_checkbox=True, is_expanded=False, is_active=False)
         self.sl_larson_sekanina_str, _ = create_slider(
             "Gain (%)", 0, 200, 10, self.sec_larson_sekanina.content_layout,
             on_release_callback=lambda: self.on_filter_slider_released(self.sec_larson_sekanina),
@@ -736,6 +773,17 @@ class EclipseProcessorApp(QMainWindow):
             divisor=100, formatter=None,
             tooltip='Adjust exposure for TIFF, JPEG and layered exports. Zero uses automatic exposure. +1 EV doubles it before tone mapping and −1 EV halves it.')
         self.sl_psb_exposure.valueChanged.connect(self._on_psb_exposure_changed)
+        self.btn_psb_preview = QPushButton('Preview PSB presentation')
+        self.btn_psb_preview.setCheckable(True)
+        self.btn_psb_preview.setChecked(True)
+        self.btn_psb_preview.setToolTip('Preview the Asinh tone curve used for export. Turn this off to inspect the working composition. TIFF, JPEG and layered exports still use the presentation.')
+        self.btn_psb_preview.toggled.connect(self.render_matrix_to_screen)
+        psb_group.addWidget(self.btn_psb_preview)
+        self.lbl_psb_presentation = QLabel('Auto scale + exposure compensation · Asinh 10')
+        self.lbl_psb_presentation.setWordWrap(True)
+        self.lbl_psb_presentation.setToolTip('Automatic exposure uses the 99.5th percentile of positive brightness sampled beyond 1.2 solar radii. Preview and export share the same native measurement.')
+        psb_group.addWidget(self.lbl_psb_presentation)
+        psb_group.addSpacing(6)
         self._build_color_grade_controls()
         self.sl_dark_structure_amount, _ = create_slider(
             'Dark structures (DSE)', 0, 99, 0, psb_group, divisor=100,
@@ -749,24 +797,46 @@ class EclipseProcessorApp(QMainWindow):
         for slider in (self.sl_dark_structure_amount, self.sl_dark_structure_layers, self.sl_dark_structure_iterations):
             slider.valueChanged.connect(lambda _: self.presentation_timer.start(100))
         self.sl_dark_structure_amount.valueChanged.connect(lambda _: update_dse_visibility(self))
-        self.chk_prominences = QCheckBox('Original prominences and chromosphere')
+        from .prominence_inspector import RenderingButton, SaturationSlider
+        section = CollapsibleSection('Prominences', has_checkbox=True, is_active=False)
+        psb_group.addWidget(section)
+        self.prominence_layout = panel = section.content_layout
+        self._prominence_dialog = None
+        self._prominence_pending = False
+        self.chk_prominences = section.chk_active
         self.chk_prominences.setEnabled(False)
-        self.chk_prominences.setToolTip('Restore red emission from the original RGB through a separate mask. Color grading and channel shifts leave this layer unchanged. Adjust its exposure and saturation below.')
-        psb_group.addWidget(self.chk_prominences)
+        self.chk_prominences.setToolTip('Restore prominences and chromosphere from original RGB. Clear to bypass without losing settings.')
+        modes = QHBoxLayout()
+        panel.addLayout(modes)
+        self.prominence_original = RenderingButton('Original')
+        self.prominence_original.setToolTip('Use the original highlight curve at the current settings.')
+        self.chk_natural_prominences = RenderingButton('Natural')
+        self.chk_natural_prominences.setToolTip(
+            'Lift emission and soften bright cores. Try 0 EV with 65% saturation for soft pink or 85% for deeper rose.')
+        self.prominence_original.clicked.connect(lambda: self.chk_natural_prominences.setChecked(False))
+        self.chk_natural_prominences.toggled.connect(self._on_prominence_changed)
+        modes.addWidget(self.prominence_original)
+        modes.addWidget(self.chk_natural_prominences)
+        self.chk_prominence_fine_tones = QCheckBox('Fine tones')
+        self.chk_prominence_fine_tones.setToolTip(
+            'Natural only. Keep more rose color in midtones and soften color in bright knots. '
+            'This can make noise more visible. Check at 100%.')
+        self.chk_prominence_fine_tones.toggled.connect(self._on_prominence_changed)
+        panel.addWidget(self.chk_prominence_fine_tones)
         self.sl_prominence_exposure, _ = create_slider(
-            'Prominences (EV)', -300, 500, 0, psb_group, divisor=100,
+            'Exposure (EV)', -300, 500, 0, panel, divisor=100,
             tooltip='Adjust only the original prominence layer from −3 to +5 EV. Each additional EV doubles exposure before highlight compression.')
         # Keep one recipe value; the Basic editor never clamps a saved negative exposure.
         self.prominence_exposure_basic, _ = create_slider(
-            'Prominences (EV)', 0, 500, 0, psb_group, divisor=100,
+            'Exposure (EV)', 0, 500, 0, panel, divisor=100,
             tooltip='Brighten the original prominences by up to 5 EV. Switch to Expert to use negative values.')
         self.lbl_prominence_ev_retained = QLabel()
         self.lbl_prominence_ev_retained.setWordWrap(True)
         self.lbl_prominence_ev_retained.setToolTip('Your saved negative exposure is still active. Edit it in Expert or move this slider to replace it with a value of zero or higher.')
         self.lbl_prominence_ev_retained.setStyleSheet('color: #aaaaaa; font-size: 10px;')
-        psb_group.addWidget(self.lbl_prominence_ev_retained)
+        panel.addWidget(self.lbl_prominence_ev_retained)
         self.sl_prominence_contrast, _ = create_slider(
-            'Prominence contrast', 10, 40, 20, psb_group, divisor=20,
+            'Contrast', 10, 40, 20, panel, divisor=20,
             tooltip='Increase contrast above 1 or soften it below 1. The default is 1. Strong contrast can emphasize noise in the prominences.')
         self.prominence_exposure_basic.valueChanged.connect(self.sl_prominence_exposure.setValue)
         self.prominence_exposure_basic.sliderReleased.connect(
@@ -776,11 +846,11 @@ class EclipseProcessorApp(QMainWindow):
         self.sl_prominence_exposure.valueChanged.connect(self._update_prominence_mode)
         self.sl_prominence_contrast.valueChanged.connect(self._on_prominence_changed)
         self.sl_prominence_saturation, _ = create_slider(
-            'Prominence saturation (%)', 0, 100, 65, psb_group,
-            tooltip='Set the color intensity of the prominence layer. Zero gives grayscale, 65% softens strong reds and 100% keeps the source saturation.')
+            'Saturation (%)', 0, 100, 65, panel, slider_class=SaturationSlider,
+            tooltip='Set the color intensity of the prominence layer. Zero gives grayscale, 100% uses the full color of the selected curve. Natural softens bright highlights.')
         self.sl_prominence_saturation.valueChanged.connect(self._on_prominence_changed)
         self.sl_prominence_edge_softness, _ = create_slider(
-            'Prominence edge softness (px)', 0, 200, 30, psb_group, divisor=10,
+            'Edge softness (px)', 0, 200, 30, panel, divisor=10,
             tooltip='Soften the mask inward by up to 20 native pixels. The default is 3 px. Zero keeps a hard edge. Thin chromosphere features receive less softening.')
         self.sl_prominence_edge_softness.valueChanged.connect(self._on_prominence_changed)
         self.prominence_view = ScrollSafeComboBox()
@@ -788,23 +858,23 @@ class EclipseProcessorApp(QMainWindow):
         self.prominence_view.addItem('Preview prominences on black', 'image')
         self.prominence_view.addItem('Preview prominence mask', 'mask')
         self.prominence_view.setToolTip('Inspect the composition, prominences on black or the mask. White reveals the original prominences and black keeps the underlying image. This choice affects only the preview.')
-        psb_group.addWidget(self.prominence_view)
+        panel.addWidget(self.prominence_view)
+        actions = QHBoxLayout()
+        panel.addLayout(actions)
+        self.prominence_inspect = QPushButton('Inspect limb…')
+        self.prominence_inspect.setToolTip('Inspect three regions and the unwrapped limb. Hold a comparison button to preview another rendering. Choose “Use native corona” to switch the main view to 100%.')
+        self.prominence_inspect.clicked.connect(self._inspect_prominences)
+        actions.addWidget(self.prominence_inspect, 1)
+        self.prominence_reset = QPushButton('Reset')
+        self.prominence_reset.setToolTip('Restore Original with Fine tones off, 0 EV, contrast 1, saturation 65% and edge softness 3 px. Return to the composition view.')
+        self.prominence_reset.clicked.connect(self._reset_prominences)
+        actions.addWidget(self.prominence_reset)
         self.chk_prominences.toggled.connect(self._on_prominence_changed)
         self.sl_prominence_exposure.valueChanged.connect(self._on_prominence_changed)
         self.prominence_view.currentIndexChanged.connect(self._on_prominence_changed)
         self._on_prominence_changed()
-        self.btn_psb_preview = QPushButton('Preview PSB presentation')
-        self.btn_psb_preview.setCheckable(True)
-        self.btn_psb_preview.setChecked(True)
-        self.btn_psb_preview.setToolTip('Preview the Asinh tone curve used for export. Turn this off to inspect the working composition. TIFF, JPEG and layered exports still use the presentation.')
-        self.btn_psb_preview.toggled.connect(self.render_matrix_to_screen)
-        psb_group.addWidget(self.btn_psb_preview)
-        self.lbl_psb_presentation = QLabel('Auto scale + exposure compensation · Asinh 10')
-        self.lbl_psb_presentation.setWordWrap(True)
-        self.lbl_psb_presentation.setToolTip('Automatic exposure uses the 99.5th percentile of positive brightness sampled beyond 1.2 solar radii. Preview and export share the same native measurement.')
-        psb_group.addWidget(self.lbl_psb_presentation)
-        layout.addSpacing(8)
-        layout=create_filter_group('EXPORT',layout)
+        sidebar = layout
+        layout=create_filter_group('EXPORT', sidebar)
 
         self.chk_export_layers = QCheckBox("Also export editable layers")
         self.chk_export_layers.setChecked(True)
@@ -875,7 +945,7 @@ class EclipseProcessorApp(QMainWindow):
         self.btn_save_settings.setToolTip('Save the source path, crop and adjustments as an EIP settings JSON. Keep the original file to reopen the project. EIP can ask for its new location if it moves.')
         self.btn_save_settings.clicked.connect(self.save_settings_action)
         layout.addWidget(self.btn_save_settings)
-        layout.addWidget(self.btn_export)
+        sidebar.addWidget(self.btn_export)
 
     def _show_status_log(self):
         self.status_log_window.flush()
@@ -984,6 +1054,7 @@ class EclipseProcessorApp(QMainWindow):
         self._restoring_settings = True
         try:
             self.radial_profiles = {}
+            self.radial_contrast = {}
             reset_filter_defaults(self, ael=True)
             self.combo_normalization_mode.setCurrentIndex(0)
             self.chk_statistics_lunar.setChecked(True)
@@ -1057,6 +1128,25 @@ class EclipseProcessorApp(QMainWindow):
             self.background.clear_samples();self.background.dirty=True
         self.background.overlay()
         self._on_limb_changed()
+
+    def _inspect_coverage(self):
+        from .coverage_inspector import CoverageDialog
+        if self.original is None or self._coverage_dialog is not None or self._closing:
+            return
+        try:
+            params = self.collect_filter_parameters(self.full_raw_image.shape, include_mask=False, inspection=True)
+        except (ValueError, OverflowError) as error:
+            QMessageBox.warning(self, 'CoronaHDR coverage', str(error))
+            return
+        dialog = CoverageDialog(self, self.original, self.source_crop, self.full_raw_image,
+                                params, self.limb.contour, getattr(self.filter_worker, 'layer_engine', None))
+        self._coverage_dialog = dialog
+        dialog.finished.connect(self._coverage_closed)
+        dialog.open()
+
+    def _coverage_closed(self):
+        self._coverage_dialog = None
+        self._finish_close()
 
     def _inspect_inner_limit(self):
         from core.inner_limit import diagnostics
@@ -1256,7 +1346,7 @@ class EclipseProcessorApp(QMainWindow):
         self.filter_worker.prepare_job()
         self.request_processing_signal.emit(job_image, params)
 
-    def collect_filter_parameters(self, target_shape, *, include_mask=True, unscaled=False):
+    def collect_filter_parameters(self, target_shape, *, include_mask=True, unscaled=False, inspection=False):
         """Snapshot UI once; prepare the same recipe for preview or export."""
         wow_scales = self.sl_wow_scales.value() or (8 if self.combo_wow_bilateral.currentIndex() == 2 else self.sl_wow_scales.maximum())
         params = {
@@ -1336,9 +1426,13 @@ class EclipseProcessorApp(QMainWindow):
         params['background_extraction']=self.background.report
         if self.background.nxt_report is not None and not self.background.dirty:
             params['nxt'] = self.background.nxt_report
+        from copy import deepcopy
         if self.radial_profiles:
-            from copy import deepcopy
             params['radial_profiles'] = deepcopy(self.radial_profiles)
+        if self.radial_contrast:
+            params['radial_contrast'] = deepcopy(self.radial_contrast)
+        if self.sl_limb_width.value():
+            params['limb_width_px'] = self.sl_limb_width.value()/10
         if unscaled:
             return params
         params = prepare_parameters(params, self.full_raw_image.shape[:2],
@@ -1363,8 +1457,10 @@ class EclipseProcessorApp(QMainWindow):
             candidate = InnerLimit(raw, self.limb.boundary(), float(self.txt_r.value_text()))
             current = self.limb.protection
             if current is None or current.source is not raw or current.signature != candidate.signature:
-                self.limb.protection = candidate
-            params.update(inner_limit=candidate.signature, _inner_limit=self.limb.protection)
+                current = candidate
+                if not inspection:
+                    self.limb.protection = current
+            params.update(inner_limit=candidate.signature, _inner_limit=current)
         if self.source_crop and not self.source_crop.entire:
             from dataclasses import asdict
             params['source_crop'] = asdict(self.source_crop)
@@ -1563,9 +1659,10 @@ class EclipseProcessorApp(QMainWindow):
         self.control_sidebar.setEnabled(False)
         self.zoom_toolbar.setEnabled(False)
         detect = self.detect_lunar_limb
+        moon = (self.limb.model or {}).get('metadata', {}).get('moon')
         def redetect(image):
             from core.eclipse_geometry import fit_gap
-            return detect(image), fit_gap(image)
+            return detect(image), fit_gap(image, moon)
         reference = (self.background.base['full'] if self.background.linear_baseline is not None
                      else self.full_raw_image)
         self._geometry_thread = TaskThread(redetect, reference, parent=self)
@@ -1581,13 +1678,17 @@ class EclipseProcessorApp(QMainWindow):
         if not self._closing and thread.source_identity is self.full_raw_image:
             if thread.error is not None:
                 self.status_label.setText(f'Status: Lunar detection failed — {thread.error}')
+            elif (self.limb.model and self.limb.boundary()['mode'] in ('contour', 'ellipse')
+                  and not thread.result[1][0]):
+                self.status_label.setText('Status: No closed gap detected. Keeping the measured boundary.')
             else:
                 (cx, cy, radius), (fit, contour) = thread.result
                 initial = self.limb.model is None
                 model = self.limb.model or dict(shape=list(self.full_raw_image.shape), metadata={},
                                                 solar_reference=[cx, cy, radius], header={})
                 model = dict(model, fit=fit, reference=model['metadata'].get('moon', [cx, cy, radius]))
-                self.limb.install(model, contour, self.limb.coverage.get(tuple(model['shape'])))
+                previous = self.limb.snapshot() if not initial and fit.get('nested') else None
+                self.limb.install(model, contour, self.limb.coverage.get(tuple(model['shape'])), previous)
                 self.trigger_circle_redraw()
                 self._on_limb_changed()
                 if initial:
@@ -1598,7 +1699,7 @@ class EclipseProcessorApp(QMainWindow):
         self._finish_close()
 
     @staticmethod
-    def detect_lunar_limb(raw_img: np.ndarray) -> Tuple[int, int, int]:
+    def detect_lunar_limb(raw_img: np.ndarray, *, allow_fallback=True) -> Tuple[int, int, int]:
         """Estimate a circular data boundary or a contrast-normalized lunar limb.
 
         The robust stretch below is a detection-only working image: it never
@@ -1618,6 +1719,12 @@ class EclipseProcessorApp(QMainWindow):
             img_gray = raw_img
 
         h, w = img_gray.shape
+
+        def fallback():
+            if not allow_fallback:
+                raise ValueError('No disk found. Move the selection manually.')
+            return w // 2, h // 2, min(w, h) // 4
+
         # A calibrated stack can have an unobserved lunar disc instead of a
         # black disc. Fit only a closed, nearly circular missing-data boundary;
         # edge gaps and isolated defective pixels are not lunar candidates.
@@ -1650,10 +1757,10 @@ class EclipseProcessorApp(QMainWindow):
         # compress the detection image before quantizing it to eight bits.
         observed = clean_img[np.isfinite(img_gray)]
         if not observed.size:
-            return w // 2, h // 2, min(w, h) // 4
+            return fallback()
         lower, upper = np.percentile(observed, [1, 99.8])
         if upper <= lower:
-            return w // 2, h // 2, min(w, h) // 4
+            return fallback()
         contrast = np.clip((clean_img.astype(np.float64)-lower)/(upper-lower), 0, 1)
         # Retain floating-point samples for full-resolution radial refinement.
         norm = (255*np.arcsinh(10*contrast)/np.arcsinh(10)).astype(np.float32)
@@ -1695,7 +1802,7 @@ class EclipseProcessorApp(QMainWindow):
                                       float(r) / scale)
 
         if best_candidate is None:
-            return w // 2, h // 2, min(w, h) // 4
+            return fallback()
 
         init_cx, init_cy, init_r = best_candidate
         r_search = int(init_r * 0.15)
@@ -1862,6 +1969,8 @@ class EclipseProcessorApp(QMainWindow):
                 presentation=dict(psb_preview=self.btn_psb_preview.isChecked(),
                     psb_exposure_ev=self.sl_psb_exposure.value()/100,
                     prominences_enabled=self.chk_prominences.isChecked(),
+                    natural_prominences=self.chk_natural_prominences.isChecked(),
+                    prominence_fine_tones=self.chk_prominence_fine_tones.isChecked(),
                     prominence_exposure_ev=self.sl_prominence_exposure.value()/100,
                     prominence_saturation=self.sl_prominence_saturation.value()/100,
                     prominence_contrast=self.sl_prominence_contrast.value()/20,
@@ -1972,6 +2081,7 @@ class EclipseProcessorApp(QMainWindow):
                 restore_settings(self, project, source_shape=loaded['full'].shape)
             self.original, self.source_crop = thread.original, thread.crop
             self.edit_source.setEnabled(True)
+            self.chk_verify_preview.setEnabled(True)
             self._crop_backdrop = thread.preview_backdrop
             if prepared is None or thread.preview is not None:
                 self._set_filtered_reference(thread.preview, thread.crop, draft=thread.preview_is_draft)
@@ -1991,6 +2101,7 @@ class EclipseProcessorApp(QMainWindow):
             self._display_reference_source=self.full_raw_image
             self._display_bounds=working['display_bounds']
             self.full_source_rgb = working['rgb']
+            self._clear_prominence_views()
             self.original_source_rgb = loaded['rgb']
             self._colour_cache = None
             self._preview_colour_cache = None
@@ -2014,6 +2125,10 @@ class EclipseProcessorApp(QMainWindow):
                 self.sl_sky_temperature.setValue(0)
                 self.sl_sky_level.setValue(100)
                 self.reset_corona_colour()
+                with QSignalBlocker(self.chk_natural_prominences):
+                    self.chk_natural_prominences.setChecked(False)
+                with QSignalBlocker(self.chk_prominence_fine_tones):
+                    self.chk_prominence_fine_tones.setChecked(False)
                 with QSignalBlocker(self.sl_prominence_saturation):
                     self.sl_prominence_saturation.setValue(65)
             self.combo_input_state.setVisible(True)
@@ -2173,6 +2288,8 @@ class EclipseProcessorApp(QMainWindow):
                 source_rgb=self.full_source_rgb,
                 original_rgb=self.original_source_rgb,
                 export_prominences=self.chk_prominences.isEnabled() and self.chk_prominences.isChecked(),
+                natural_prominences=self.chk_natural_prominences.isChecked(),
+                prominence_fine_tones=self.chk_prominence_fine_tones.isChecked(),
                 prominence_exposure_ev=self.sl_prominence_exposure.value()/100,
                 prominence_saturation=self.sl_prominence_saturation.value()/100,
                 prominence_contrast=self.sl_prominence_contrast.value()/20,
@@ -2251,6 +2368,7 @@ class EclipseProcessorApp(QMainWindow):
         self.presentation_timer.stop()
         if self.raw_image is None or self.full_raw_image is None or self._closing or getattr(self,'_restoring_settings',False):
             return
+        self._prominence_pending = False
         self._presentation_revision += 1
         if self.image_label.zoom is not None:
             self.image_label.set_pending(True)
@@ -2288,6 +2406,12 @@ class EclipseProcessorApp(QMainWindow):
                 linear_baseline=self.background.linear_baseline,
                 original_rgb=self.original_source_rgb,
                 prominences_enabled=self.chk_prominences.isChecked() and not self.show_original_mode,
+                natural_prominences=self.chk_natural_prominences.isChecked(),
+                prominence_fine_tones=self.chk_prominence_fine_tones.isChecked(),
+                inspection=(None if self._prominence_dialog is None else
+                            (self._prominence_dialog.pins, self.limb.contour,
+                             self.limb.coverage.get(self.full_raw_image.shape[:2]),
+                             self._prominence_dialog.path.currentData())),
                 prominence_exposure_ev=self.sl_prominence_exposure.value()/100,
                 prominence_saturation=self.sl_prominence_saturation.value()/100,
                 prominence_contrast=self.sl_prominence_contrast.value()/20,
@@ -2331,18 +2455,59 @@ class EclipseProcessorApp(QMainWindow):
             f'Saved exposure {value/100:+.2f} EV is active. Move the slider to select 0 to +5 EV, or use Expert.')
         self.lbl_prominence_ev_retained.setVisible(not advanced and value < 0 and self.chk_prominences.isChecked())
 
+    def _reset_prominences(self):
+        self.chk_natural_prominences.setChecked(False)
+        self.chk_prominence_fine_tones.setChecked(False)
+        for slider in (self.sl_prominence_exposure, self.sl_prominence_contrast,
+                       self.sl_prominence_saturation, self.sl_prominence_edge_softness):
+            slider.setValue(slider.property('reset_value'))
+        self.prominence_view.setCurrentIndex(0)
+        self.edits.schedule()
+
+    def _inspect_prominences(self):
+        if self._prominence_dialog is not None:
+            self._prominence_dialog.raise_()
+            self._prominence_dialog.activateWindow()
+            return
+        from .prominence_inspector import ProminenceInspector
+        self._prominence_dialog = dialog = ProminenceInspector(
+            self, fitted=bool(self.limb.model and self.limb.model['fit']),
+            circle=self.limb.mode.currentData() == 'circle')
+        dialog.finished.connect(self._prominence_closed)
+        dialog.refresh.connect(self.render_matrix_to_screen)
+        dialog.native_requested.connect(lambda: self.set_preview_zoom(1.))
+        dialog.show()
+        if self.btn_compare.isChecked():
+            self.btn_compare.setChecked(False)
+        else:
+            self.render_matrix_to_screen()
+
+    def _prominence_closed(self):
+        self._prominence_dialog = None
+
+    def _clear_prominence_views(self):
+        self.sl_prominence_saturation.colours = ()
+        self.sl_prominence_saturation.update()
+        if self._prominence_dialog is not None:
+            self._prominence_dialog.reject()
+
     def _on_prominence_changed(self, *_):
         enabled=self.chk_prominences.isEnabled() and self.chk_prominences.isChecked()
         if enabled and self.prominence_view.currentData() != 'composition' and self.btn_compare.isChecked():
             self.btn_compare.setChecked(False)
-        self.sl_prominence_exposure.parameter_row.setEnabled(enabled)
-        self.sl_prominence_edge_softness.parameter_row.setEnabled(enabled)
-        self.sl_prominence_saturation.parameter_row.setEnabled(enabled)
-        self.prominence_exposure_basic.parameter_row.setEnabled(enabled)
-        self.sl_prominence_contrast.parameter_row.setEnabled(enabled)
+        self.prominence_original.setChecked(not self.chk_natural_prominences.isChecked())
+        self.chk_prominence_fine_tones.setEnabled(self.chk_natural_prominences.isChecked())
+        self.prominence_layout.parentWidget().setEnabled(enabled)
+        if not enabled and not getattr(self, '_restoring_settings', False):
+            self._clear_prominence_views()
         self._update_prominence_mode()
-        self.prominence_view.setEnabled(enabled)
-        self.presentation_timer.start(100)
+        if self._prominence_dialog is None:
+            self.presentation_timer.start(100)
+        elif self._presentation_thread is not None:
+            # Let this proof reach the screen during a drag, then sample the latest values.
+            self._prominence_pending = True
+        elif not self.presentation_timer.isActive():
+            self.presentation_timer.start(30)
 
     def _start_presentation(self):
         if self._presentation_thread is not None or self._presentation_request is None or self._closing:
@@ -2384,11 +2549,20 @@ class EclipseProcessorApp(QMainWindow):
                 self.nxt_post_cache = job.get('nxt_result') if thread.error is None else None
                 self.btn_nxt_post_diff.setEnabled(self.nxt_post_cache is not None)
             if thread.error is not None:
+                if self._prominence_dialog is not None:
+                    self._prominence_dialog.present(None)
+                    self._prominence_dialog.status.setText('Preview failed · see status')
                 self.status_label.setText(f'Status: Presentation failed — {thread.error}')
                 self.image_label.set_pending(True,'Native rendering failed · see status')
             else:
                 final, pixels, self._colour_cache, self._preview_colour_cache, colour_error, native_pixels, psb_settings, grade_error = thread.result
                 self.last_preview_presentation = final
+                self.sl_prominence_saturation.colours = job.get('prominence_colours', ())
+                self.sl_prominence_saturation.update()
+                if self._prominence_dialog is not None:
+                    self._prominence_dialog.present(job.get('prominence_proof'))
+                    if job['show_original']:
+                        self._prominence_dialog.status.setText('Choose View Processed to resume')
                 if psb_settings is not None:
                     pending = ' · filters pending calculation' if psb_settings.get('pending_filters') else ''
                     self.lbl_psb_presentation.setText(f"Auto scale: {psb_settings['automatic_scale']:.5g} · Exposure: {psb_settings['exposure_ev']:+.2f} EV\nPSB preview{pending}")
@@ -2420,6 +2594,8 @@ class EclipseProcessorApp(QMainWindow):
         thread.args = ()
         thread.deleteLater()
         self._start_presentation()
+        if self._prominence_pending and not self._closing and self._export_thread is None:
+            self.presentation_timer.start(30)
         self._update_preview_render()
         self._finish_close()
 
@@ -2436,6 +2612,7 @@ class EclipseProcessorApp(QMainWindow):
     def _update_view_scale_label(self):
         if not hasattr(self,'lbl_scale_info') or self.full_raw_image is None:
             return
+        self.chk_verify_preview.setEnabled(self.image_label.zoom is None)
         h,w=self.full_raw_image.shape[:2]
         rect=self.image_label.image_rect()
         physical_width=rect.width()*self.image_label.devicePixelRatioF()
@@ -2445,7 +2622,7 @@ class EclipseProcessorApp(QMainWindow):
         self.lbl_scale_info.setText(f'Pipeline: {buffer_scale:.2f}x | Display: {100*zoom:.1f}% ({w}×{h}px native)')
         self.lbl_view_state.setText('Fit' if self.image_label.zoom is None else
                                    f'{100*self.image_label.zoom}% · '+('half resolution' if self.image_label.zoom == .5 else 'native') if self.image_label._native is not None else
-                                   'Preparing native view…')
+                                   self.image_label.preparing_text())
         if self.chk_prominences.isChecked() and not self.show_original_mode and self.prominence_view.currentData() != 'composition':
             self.lbl_view_state.setText(self.lbl_view_state.text()+' · '+('Prominence mask' if self.prominence_view.currentData() == 'mask' else 'Prominences'))
         elif self.btn_psb_preview.isChecked():
@@ -2494,10 +2671,13 @@ class EclipseProcessorApp(QMainWindow):
     def closeEvent(self, event: QCloseEvent):
         """Defer closing until background tasks finish; keep Qt responsive."""
         self._closing = True
+        self._clear_prominence_views()
         if self.edits.editor:
             self.edits.editor.reject()
         if self._source_dialog is not None:
             self._source_dialog.reject()
+        if self._coverage_dialog is not None:
+            self._coverage_dialog.reject()
         if self._load_thread is not None and hasattr(self._load_thread, 'cancel'):
             self._load_thread.cancel.set()
         if self.nxt_test_thread is not None:
@@ -2515,7 +2695,8 @@ class EclipseProcessorApp(QMainWindow):
         self.filter_worker.cancel()
         if self._export_thread is not None:self._export_thread.cancel()
         self.persistent_thread.quit()
-        busy = (self._source_dialog is not None or self._export_thread is not None or self._load_thread is not None
+        busy = (self._coverage_dialog is not None or self._source_dialog is not None
+                or self._export_thread is not None or self._load_thread is not None
                 or self._half_thread is not None or self._geometry_thread is not None or self._presentation_thread is not None
                 or self.background.thread is not None or self.nxt_test_thread is not None
                 or self.persistent_thread.isRunning() or not self.edits.close())

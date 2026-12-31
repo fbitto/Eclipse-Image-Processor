@@ -29,6 +29,22 @@ def scene(rgb=False):
 
 
 class BackgroundTests(unittest.TestCase):
+    def test_grid_checks_rounded_patch_centers_at_exclusion_boundary(self):
+        from core.background import fit_background
+        image = np.ones((156, 156), np.float32)
+        geometry = (78, 78, 30)
+        points = sample_grid(image.shape, geometry, 3, 15)
+        self.assertNotIn((131, 2), points)
+        self.assertNotIn((2, 131), points)
+        accepted, _ = fit_background(image, geometry, 3, 15, points)
+        self.assertEqual(accepted, points)
+
+    def test_dense_grid_counts_each_native_pixel_once_on_narrow_crops(self):
+        points = sample_grid((60, 9), (4, 30, 2), 3, 15)
+        self.assertTrue(points)
+        self.assertEqual(len(points), len(set(points)))
+        self.assertTrue(all(2 <= x <= 6 and 2 <= y <= 57 for x, y in points))
+
     def test_known_rgb_and_mono_slopes_recovered_and_corona_preserved(self):
         for rgb in (False,True):
             base,slopes,corona=scene(rgb)

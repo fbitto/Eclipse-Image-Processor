@@ -279,6 +279,9 @@ class ColourUIAcceptance(unittest.TestCase):
 
     def test_grade_controls_follow_enabled_state_in_all_interface_levels(self):
         w = self.w
+        appearance = next(group for group in w.sidebar_groups if group.title_text == 'APPEARANCE')
+        self.assertFalse(appearance.is_expanded)
+        appearance.toggle_btn.click()
         self.assertFalse(w.chk_neutral_grade.isEnabled())
         w.full_source_rgb, _ = scene()
         w.on_input_state_changed()

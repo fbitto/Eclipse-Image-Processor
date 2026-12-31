@@ -248,6 +248,8 @@ class GuiInteractionTests(unittest.TestCase):
         self.assertEqual(w.combo_input_state.currentData(), "linear")
         self.assertTrue(w.chk_neutral_grade.isChecked())
         self.assertFalse(w.chk_verify_preview.isChecked())
+        self.assertFalse(w.chk_verify_preview.isEnabled())
+        self.assertEqual(w.lbl_view_state.text(), "")
         w.auto_calculate = False
         yy, xx = np.mgrid[:80, :100]
         mono = (100 + 20000*np.exp(-np.hypot(xx-50, yy-40)/12)).astype(np.uint16)
@@ -270,6 +272,7 @@ class GuiInteractionTests(unittest.TestCase):
                 self.assertEqual(header.indexOf(w.lbl_input_linearity), header.indexOf(w.combo_input_state)+1)
                 self.assertFalse(w.combo_input_state.isHidden())
                 self.assertFalse(w.chk_verify_preview.isChecked())
+                self.assertTrue(w.chk_verify_preview.isEnabled())
                 self.assertEqual(w.chk_neutral_grade.isChecked(), image.ndim == 3)
                 self.assertEqual(w.chk_neutral_grade.isEnabled(), image.ndim == 3)
                 np.testing.assert_array_equal(w.full_source_rgb, image if image.ndim == 3 else None)
@@ -427,7 +430,7 @@ class GuiInteractionTests(unittest.TestCase):
     def test_version_and_layer_model_tooltips_match_current_behavior(self):
         from config import APP_VERSION
         w=self.window
-        self.assertEqual(APP_VERSION,'0.7.5')
+        self.assertEqual(APP_VERSION,'0.7.6')
         self.assertIn('v'+APP_VERSION,w.windowTitle())
         self.assertFalse(hasattr(w,'combo_stretch_mode'))
         self.assertTrue(w.btn_psb_preview.isChecked())

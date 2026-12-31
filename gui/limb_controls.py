@@ -27,6 +27,10 @@ class LimbControls(QWidget):
         self.summary.setWordWrap(True)
         self.summary.setToolTip('Check the measured gap in native pixels. It includes any margin added during stacking. Set the solar radius separately.')
         layout.addWidget(self.summary)
+        self.inspect_coverage = QPushButton('Inspect CoronaHDR coverage and motion')
+        self.inspect_coverage.setToolTip('Compare the measured gap, lunar track, exposure contributions and filter support in the working image. No edits are applied.')
+        self.inspect_coverage.hide()
+        layout.addWidget(self.inspect_coverage)
         self.expert = QWidget()
         layout.addWidget(self.expert)
         controls = QVBoxLayout(self.expert)
@@ -105,6 +109,7 @@ class LimbControls(QWidget):
     def install(self, model, contour, coverage, saved=None):
         self.protection = None
         self.model, self.contour = model, contour
+        self.inspect_coverage.setVisible(bool(model and model['metadata'].get('coverage_sha256')))
         self.coverage = {} if coverage is None else {coverage.shape: coverage}
         if model is None:
             self.expert.setEnabled(False)
@@ -116,8 +121,12 @@ class LimbControls(QWidget):
             enabled = meta.get('filter_margin') is not None if key == 'conservative' else bool(fit)
             self.mode.model().item(self.mode.findData(key)).setEnabled(enabled)
         self.use_coverage.setEnabled('covered' in meta)
-        self.restore(saved or dict(mode='auto', axes=fit.get('ellipse', self.circle()),
-                                   coverage='covered' in meta))
+        state = saved or dict(mode='auto', axes=fit.get('ellipse', self.circle()),
+                              coverage='covered' in meta)
+        # Older automatic projects used the reference on these stacks.
+        if fit.get('nested') and state['mode'] == 'auto' and not (state.get('model') or {}).get('fit'):
+            state = dict(state, mode='circle')
+        self.restore(state)
 
     def circle(self):
         x, y, r = self.model['reference']
@@ -159,6 +168,8 @@ class LimbControls(QWidget):
             return
         meta, fit = self.model['metadata'], self.model['fit']
         text = ['Lunar boundary · ' + self.boundary()['mode']]
+        if fit.get('nested') and self.mode.currentData() == 'circle':
+            text.append('Stack gap measured inside missing frame. Select Observed contour in Expert to use it.')
         if self.protect.isChecked():
             text.append('Experimental emission protection · inspect before export')
         if 'sha256' in meta:

@@ -90,6 +90,13 @@ class SourceView(ImageView):
 
 class SourceControls(CropControls):
     changed = Signal()
+    center_requested = Signal()
+
+    def center(self):
+        if self.view.circle_x is None:
+            self.center_requested.emit()
+        else:
+            super().center()
 
     def __init__(self, view):
         super().__init__(view, None)
@@ -99,7 +106,10 @@ class SourceControls(CropControls):
         self.export_frame = None
         self.summary.setToolTip('Compare the original and selected dimensions. The estimate covers buffers that scale with pixel count. EIP keeps the decoded original in memory.')
 
-    def set_crop(self, crop, *, constrain=True):
+    def set_crop(self, crop, *, constrain=None):
+        if constrain is None and crop:
+            # Moving a locked rectangle must not round its dimensions a second time.
+            constrain = not self.selection or crop.bounds[2:] != self.selection.bounds[2:]
         if constrain and crop and self.ratio:
             x, y, w, h = crop.bounds
             if self.sender() is self.fields[3] or (self.drag and self.drag[0] in ('t', 'b')):
@@ -215,7 +225,6 @@ class SourceDialog(QDialog):
         self.controls = SourceControls(self.view)
         self.view.setAccessibleName('Source crop. Drag edges to resize. Middle-drag to pan.')
         self.view.setToolTip('Drag to select the working area. Drag inside to move it, an edge to resize it, or outside to start again. Middle-drag to pan.')
-        self.controls.center_button.setVisible(bool(job))
         self.undo = QPushButton('Undo')
         self.redo = QPushButton('Redo')
         for button, key in ((self.undo, QKeySequence.StandardKey.Undo),
@@ -322,7 +331,14 @@ class SourceDialog(QDialog):
         if job:
             x,y,r = job['background'][0]
             self.view.set_circle_parameters(x+current.x, y+current.y, r)
-            self.view.set_disk_overlay_visible(False)
+        elif 'sun' in original.metadata:
+            self.view.set_circle_parameters(*original.metadata['sun'])
+        else:
+            self.controls.center_requested.connect(self.estimate_center)
+            self.controls.center_button.setToolTip(
+                'Estimate the center from the lunar disk in the preview and move the selection without resizing it. Check the framing before applying.')
+        self.view.set_disk_overlay_visible(False)
+        self.controls.center_button.setEnabled(self.controls.selection is not None)
         # History owns only immutable rectangles and aspect indices. The
         # independent preview cache bounds the memory spent on display pixels.
         self.history = [(self.controls.selection, self.aspect.currentIndex())]
@@ -338,6 +354,34 @@ class SourceDialog(QDialog):
         if current:
             self.changed()
 
+    def estimate_center(self):
+        detect = self.parent().detect_lunar_limb
+        self.controls.center_button.setEnabled(False)
+        self.apply.setEnabled(False)
+        self.status.setText('Finding the disk in the preview…')
+        self.thread = TaskThread(lambda image: detect(image, allow_fallback=False),
+                                 self.original.thumbnail, parent=self)
+        self.thread.cancel = Event()
+        self.thread.finished.connect(self.center_ready)
+        self.thread.start()
+
+    def center_ready(self):
+        thread, self.thread = self.thread, None
+        thread.deleteLater()
+        if self.pending_result is not None:
+            self.done(self.pending_result)
+            return
+        self.changed()
+        if not thread.cancel.is_set() and not self.controls.drag:
+            if thread.error is not None:
+                self.status.setText(thread.error)
+                return
+            # The thumbnail samples original pixels at integer strides from (0, 0).
+            self.view.set_circle_parameters(*(v * self.original.thumbnail_stride for v in thread.result))
+            self.controls.center()
+            if self.apply.isEnabled():
+                self.status.setText('Estimated from the lunar disk. Check the framing before applying.')
+
     def selected(self):
         canvas = self.original.canvas
         crop = self.controls.selection
@@ -345,7 +389,7 @@ class SourceDialog(QDialog):
 
     def change_aspect(self):
         self.controls.ratio = self.aspect.currentData()
-        self.controls.set_crop(self.controls.selection or self.original.canvas.rect)
+        self.controls.set_crop(self.controls.selection or self.original.canvas.rect, constrain=True)
         self.record_crop()  # The aspect lock can change without moving any edge.
 
     def record_crop(self):
@@ -450,6 +494,8 @@ class SourceDialog(QDialog):
 
     def changed(self):
         self.revision += 1
+        self.controls.center_button.setEnabled(self.controls.selection is not None and
+                                               (self.current is not None or self.thread is None))
         self.timer.stop()
         if self.thread:
             self.thread.cancel.set()

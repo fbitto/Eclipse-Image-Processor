@@ -191,6 +191,17 @@ class NativeZoomTests(unittest.TestCase):
 
     def tearDown(self):close_window(self.w)
 
+    def test_full_resolution_choice_only_applies_in_fit(self):
+        w = self.w
+        w.chk_verify_preview.setChecked(True)
+        for zoom in (.5, 1, 2):
+            w.image_label.set_zoom(zoom)
+            self.assertFalse(w.chk_verify_preview.isEnabled())
+            self.assertIn('half resolution' if zoom == .5 else 'native resolution', w.lbl_view_state.text())
+        w.image_label.set_zoom(None)
+        self.assertTrue(w.chk_verify_preview.isEnabled())
+        self.assertTrue(w.chk_verify_preview.isChecked())
+
     def test_50_percent_button_precedes_100_and_requests_native(self):
         w=self.w
         self.assertEqual([button.text() for button in w.zoom_buttons.buttons()],['Fit','50%','100%','200%'])

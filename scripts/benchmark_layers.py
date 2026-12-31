@@ -5,7 +5,7 @@ Add --layers nafe wow to measure a pair. The recipe reconstructs the December
 2026 handoff and is independent of saved GUI preferences. Never writes images.
 """
 import argparse
-from contextlib import suppress
+from contextlib import ExitStack, suppress
 import hashlib
 import json
 from pathlib import Path
@@ -59,18 +59,43 @@ def run():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('source', type=Path)
     parser.add_argument('--layers', nargs='+')
+    parser.add_argument('--circle', type=float, nargs=3, metavar=('X', 'Y', 'R'))
+    parser.add_argument('--crop-first', type=int, nargs=4, metavar=('X', 'Y', 'W', 'H'))
+    parser.add_argument('--workers', type=int, help='Cap isolated NAFE levels or guided WOW block workers')
+    parser.add_argument('--wow-noise', type=float, default=3.)
+    trace = parser.add_mutually_exclusive_group()
+    trace.add_argument('--trace-arrays', type=Path, help='Write named array lifetimes to a new JSONL file')
+    trace.add_argument('--native-trace', type=Path, help='Write a separate allocation capture (optional Memray)')
     parser.add_argument('--curve-edit', choices=('nafe', 'wow'),
                         help='Also time a native cached composition after changing radial opacity')
     args = parser.parse_args()
-    source = load_source(str(args.source), None, None)
+    if args.trace_arrays and args.layers not in (['nafe'], ['wow']):
+        parser.error('--trace-arrays requires --layers nafe or --layers wow in isolation')
+    if args.workers is not None:
+        from core import ael_nafe, ael_wow
+        limits = {'nafe': ael_nafe.MAX_LEVEL_WORKERS, 'wow': ael_wow.MAX_BLOCK_WORKERS}
+        if not args.layers or len(args.layers) != 1 or not 1 <= args.workers <= limits.get(args.layers[0], 0):
+            parser.error('--workers requires isolated NAFE (1–8) or WOW (1–4)')
+    if not 0 <= args.wow_noise <= 5:
+        parser.error('--wow-noise must be in [0,5]')
+    source = load_source(str(args.source), args.circle, None)
     a = source['full']
     control = recipe(source, args.layers)
+    control['wow_noise_reduction'] = args.wow_noise
     if args.curve_edit and not control[args.curve_edit + '_enabled']:
         parser.error('--curve-edit requires its layer to be enabled')
     print('RECIPE', json.dumps(control, sort_keys=True))
     control.update(valid_mask=np.isfinite(a), statistics_mask=source['coverage'])
     params = prepare_parameters(control, a.shape, source['preview'].shape, a.shape)
-    original = digest(a)
+    if args.crop_first:
+        from core.export_crop import ExportCrop
+        crop = ExportCrop(*args.crop_first, mode='first')
+        a = crop.cut(a)
+        params = crop.prepare(params, a)
+    original = digest(source['full'])
+    print('INPUT', json.dumps(dict(master=source['full'].shape, crop=args.crop_first,
+          valid_fraction=float(params['valid_mask'].mean()), worker_cap=args.workers,
+          available=psutil.virtual_memory().available)))
     engine, worker = LayerEngine(), FilterWorker()
     process = psutil.Process()
     stop = Event()
@@ -90,19 +115,38 @@ def run():
 
     before = swap()
     monitor = Thread(target=sample)
-    with diagnostic_job(report, 'Benchmark'):
+    with diagnostic_job(report, 'Benchmark'), ExitStack() as stack:
+        if args.workers is not None:
+            from unittest.mock import patch
+            if args.layers == ['nafe']:
+                preferred = ael_nafe.preferred_workers
+                stack.enter_context(patch.object(ael_nafe, 'preferred_workers',
+                    lambda *a: min(args.workers, preferred(*a))))
+            else:
+                stack.enter_context(patch.object(ael_wow, 'MAX_BLOCK_WORKERS', args.workers))
+        if args.trace_arrays:
+            from scripts.research.filter_buffers import trace_arrays
+            inputs = dict(source, input_valid=control['valid_mask'])
+            stack.enter_context(trace_arrays(args.trace_arrays, inputs, params))
+        if args.native_trace:
+            import memray
+            stack.enter_context(memray.Tracker(args.native_trace, native_traces=True))
         monitor.start()
         try:
             start, cpu = time.perf_counter(), time.process_time()
             engine.prepare(worker, a, params)
             elapsed = time.perf_counter() - start
             cpu = (time.process_time() - cpu) / elapsed / (psutil.cpu_count() or 1)
+            final_rss = process.memory_info().rss
         finally:
             stop.set()
             monitor.join()
+    peak = max(peak, final_rss)
     print('RESULT', json.dumps(dict(seconds=elapsed, cpu_percent=100*cpu,
           rss_start=initial, rss_peak=peak, incremental_bytes_per_pixel=(peak-initial)/a.size,
-          swap_before=before, swap_after=swap(), shape=a.shape, missing=int(source['missing']))))
+          swap_before=before, swap_after=swap(), shape=a.shape, missing=int(a.size-params['valid_mask'].sum()),
+          rss_end=final_rss, tracked_end=engine.memory.used,
+          reserved_end=engine.memory.reserved, pins_end=len(engine.memory.pins))))
     for name, variant, settings, _ in requests(params):
         layer = engine.layer(worker, a, settings, name, variant, calculate=False)
         print('HASH', variant or name, digest(layer['image']), digest(layer['alpha']))
@@ -116,7 +160,7 @@ def run():
         image = engine.render(worker, a, edited, {}, calculate=False)
         seconds = time.perf_counter() - start
         print('CURVE', json.dumps(dict(layer=args.curve_edit, seconds=seconds, hash=digest(image))))
-    if digest(a) != original:
+    if digest(source['full']) != original:
         raise RuntimeError('Filter batch modified the source')
 
 

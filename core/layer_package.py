@@ -149,7 +149,8 @@ def _produce_layers(worker, source, valid, params, display, rgb, colour_report, 
                        nxt_post=display.get('nxt_post'), dark_structure=display.get('dark_structure', {}), **({'neutral_grade': display['neutral_grade']} if 'neutral_grade' in display else {}))
         base_colour = None
     engine=engine_for(worker)
-    from .radial_profile import layer_mask
+    from .radial_profile import contrast_plane, layer_mask
+    from .limb_protection import protected_alpha
     def write(label,image,alpha,mode,amount,mask=None,**metadata):
         if mask is not None:
             metadata['mask_file'] = label + '_RADIAL_MASK.tif'
@@ -187,7 +188,9 @@ def _produce_layers(worker, source, valid, params, display, rgb, colour_report, 
     for name,variant,p,enabled in requests(params):
         layer=engine.layer(worker,source,p,name,variant)
         amount=round(opacity(name,p,enabled)*float(display.get('blend',1))*255)/255
-        write(LABELS.get(variant,name.upper()),layer['image'],layer['alpha'],layer['mode'],amount,
+        image = contrast_plane(p, variant or name, layer['image'])
+        alpha = protected_alpha(source, p, name, layer['alpha'], engine.memory, layer['image'])
+        write(LABELS.get(variant,name.upper()),image,alpha,layer['mode'],amount,
               mask=layer_mask(p, variant or name, source.shape, lazy=strip_preview is not None),
               filter=name,variant=variant,normalization=layer['mapping'],
               operator_strength=p.get(name+'_str',100))

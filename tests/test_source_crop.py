@@ -72,6 +72,26 @@ class SourceTests(unittest.TestCase):
         wait_for_gui(w)
         self.assertEqual(w.source_crop, self.crop, w.status_label.text())
 
+    def test_source_edit_keeps_native_transition_and_never_replaces_a_measured_gap(self):
+        w = self.window()
+        self.load_crop(w)
+        w.sl_limb_width.setValue(25)
+        self.assertEqual(w.limb.boundary()['mode'], 'contour')
+        w.edit_source_crop()
+        w._source_dialog.controls.set_crop(ExportCrop(95, 55, 180, 130))
+        w._source_dialog.accept()
+        wait_for_gui(w)
+        np.testing.assert_allclose(w.limb.boundary()['axes'][:2], [85, 65], atol=.01)
+        self.assertEqual(w.collect_filter_parameters(w.full_raw_image.shape)['limb_width_px'], 2.5)
+        previous = w.source_crop
+        w.edit_source_crop()
+        w._source_dialog.controls.set_crop(ExportCrop(95, 55, 102, 130))
+        w._source_dialog.accept()
+        wait_for_gui(w)
+        self.assertEqual(w.source_crop, previous)
+        self.assertEqual(w.limb.boundary()['mode'], 'contour')
+        self.assertIn('complete measured', w.status_label.text())
+
     def test_source_and_export_help_use_their_own_pixel_origins(self):
         from PySide6.QtWidgets import QAbstractButton, QComboBox, QLineEdit, QSlider, QSpinBox, QWidget
         w = self.window()
@@ -263,6 +283,80 @@ class SourceTests(unittest.TestCase):
             self.assertFalse(dialog.previews)
             self.assertFalse(dialog.timer.isActive())
             dialog.reject()
+
+    def test_initial_center_uses_solar_metadata_clamps_and_supports_undo(self):
+        w = self.window()
+        original = decode_source(str(self.path))
+        original.metadata.update(sun=[19., 220., 30.], moon=[180., 120., 30.])
+        w._open_crop_editor(original)
+        dialog = w._source_dialog
+        controls = dialog.controls
+        self.assertTrue(controls.center_button.isVisible())
+        self.assertFalse(controls.center_button.isEnabled())
+        controls.set_crop(ExportCrop(60, 30, 101, 81))
+        controls.center_button.click()
+        self.assertEqual(controls.selection.bounds, (0, 159, 101, 81))
+        dialog.undo.click()
+        self.assertEqual(controls.selection.bounds, (60, 30, 101, 81))
+        dialog.redo.click()
+        self.assertEqual(controls.selection.bounds, (0, 159, 101, 81))
+        dialog.reject()
+
+    def test_initial_center_maps_thumbnail_to_original_pixels(self):
+        w = self.window()
+        image = np.ones((601, 1601), np.float32)
+        y, x = np.ogrid[:601, :1601]
+        image[(x-1040)**2 + (y-336)**2 <= 80**2] = np.nan
+        tifffile.imwrite(self.path, image)
+        dialog = self.open(w)
+        dialog.controls.set_crop(ExportCrop(20, 10, 301, 201))
+        dialog.controls.center_button.click()
+        self.assertFalse(dialog.apply.isEnabled())
+        dialog.accept()
+        self.assertIs(w._source_dialog, dialog)
+        until(lambda: dialog.thread is None)
+        self.assertTrue(dialog.apply.isEnabled())
+        self.assertEqual(dialog.controls.selection.bounds, (890, 236, 301, 201))
+        dialog.reject()
+
+    def test_initial_center_keeps_selection_if_detection_fails(self):
+        w = self.window()
+        tifffile.imwrite(self.path, np.ones_like(self.pixels))
+        dialog = self.open(w)
+        dialog.controls.set_crop(self.crop.rect)
+        dialog.controls.center_button.click()
+        until(lambda: dialog.thread is None)
+        self.assertEqual(dialog.selected(), self.crop)
+        self.assertTrue(dialog.apply.isEnabled())
+        self.assertIn('No disk found', dialog.status.text())
+        dialog.reject()
+
+    def test_initial_center_preserves_locked_dimensions_and_undo(self):
+        w = self.window()
+        dialog = self.open(w)
+        dialog.aspect.setCurrentText('16:9')
+        dialog.controls.fields[3].setValue(81)
+        before = dialog.selected()
+        dialog.controls.center_button.click()
+        until(lambda: dialog.thread is None)
+        self.assertEqual(dialog.selected().shape, before.shape)
+        self.assertNotEqual(dialog.selected(), before)
+        dialog.undo.click()
+        self.assertEqual(dialog.selected(), before)
+        self.assertEqual(dialog.aspect.currentText(), '16:9')
+        dialog.reject()
+
+    def test_initial_center_does_not_replace_a_newer_manual_selection(self):
+        w = self.window()
+        dialog = self.open(w)
+        dialog.controls.set_crop(ExportCrop(0, 0, 100, 100))
+        dialog.controls.center_button.click()
+        newer = ExportCrop(30, 40, 100, 100)
+        dialog.controls.set_crop(newer)
+        until(lambda: dialog.thread is None)
+        self.assertEqual(dialog.controls.selection, newer)
+        self.assertTrue(dialog.controls.center_button.isEnabled())
+        dialog.reject()
 
     def test_initial_crop_checks_size_before_detection(self):
         w = self.window()
@@ -477,6 +571,48 @@ class SourceTests(unittest.TestCase):
         five = SourceCrop(100, 40, 180, 160, 360, 240)
         with self.assertRaisesRegex(ValueError, '6 required'):
             projected_inputs(job, five)
+
+    def test_tight_crop_increases_default_sky_grid_without_shrinking_exclusion(self):
+        from core.background import sample_grid
+        w = self.window()
+        self.open(w).use_full()
+        wait_for_gui(w)
+        self.assertEqual(w.sl_background_grid.value(), 5)
+        w.edit_source_crop()
+        dialog = w._source_dialog
+        dialog.controls.set_crop(ExportCrop(100, 40, 160, 160))
+        geometry, radius, grid, points, *_ = dialog.sample_layout[1]
+        self.assertEqual((radius, grid), (3., 15))
+        self.assertLess(len(sample_grid((160, 160), geometry, radius, 5)), 6)
+        self.assertGreaterEqual(len(points), 12)
+        dialog.accept()
+        wait_for_gui(w)
+        self.assertEqual(w.background.points, points)
+        self.assertEqual(w.sl_background_grid.value_label.text(), '15')
+        self.assertEqual(capture_settings(w)['controls']['sl_background_grid']['value'], 15)
+        saved = self.root/'automatic-grid.json'
+        with patch('gui.app.QFileDialog.getSaveFileName', return_value=(str(saved), '')):
+            w.save_settings_action()
+        w.background.clear_samples()
+        w.open_file(str(saved))
+        wait_for_gui(w)
+        self.assertEqual(w.background.points, points)
+        self.assertEqual(w.sl_background_grid.value(), 15)
+        w.edit_source_crop()
+        w._source_dialog.use_full()
+        wait_for_gui(w)
+        self.assertEqual(w.sl_background_grid.value(), 5)
+
+    def test_initial_crop_grid_and_custom_density(self):
+        w = self.window()
+        self.load_crop(w)
+        self.assertEqual(w.sl_background_grid.value(), 15)
+        w.sl_background_grid.setValue(19)
+        w.edit_source_crop()
+        dialog = w._source_dialog
+        dialog.controls.set_crop(ExportCrop(50, 20, 250, 190))
+        self.assertEqual(dialog.sample_layout[1][2], 19)
+        dialog.reject()
 
     def test_sample_loss_notice_with_correction_off_and_export_crop(self):
         w = self.window()

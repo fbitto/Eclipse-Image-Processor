@@ -87,6 +87,9 @@ class ImageView(QWidget):
         self.update()
         self.view_changed.emit()
 
+    def preparing_text(self):
+        return 'Preparing half resolution…' if self.zoom == .5 else 'Preparing native resolution…'
+
     def set_pending(self, pending, message=None):
         self.pending=pending
         self.pending_message=message
@@ -257,7 +260,7 @@ class ImageView(QWidget):
             if self.radial_editor:
                 self.radial_editor.paint_guides(painter, self)
         if self.zoom is not None and (self.pending or self._native is None):
-            message=self.pending_message or ('Updating native view…' if self._native is not None else 'Preparing native resolution…')
+            message = self.pending_message or self.preparing_text()
             box=QRectF(8,8,min(self.width()-16,280),26)
             painter.fillRect(box,QColor(20,20,20,230))
             painter.setPen(QColor('#eeeeee'))

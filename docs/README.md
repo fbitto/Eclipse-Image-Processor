@@ -1,6 +1,6 @@
 # Technical documentation
 
-[Download v0.7.5 for macOS or Windows](https://github.com/fbitto/Eclipse-Image-Processor/releases/tag/v0.7.5) · [Release notes and project compatibility](release-notes-0.7.5.md)
+[Download v0.7.6 for macOS or Windows](https://github.com/fbitto/Eclipse-Image-Processor/releases/tag/v0.7.6) · [Release notes and project compatibility](release-notes-0.7.6.md)
 
 ## Development handoff
 
@@ -54,6 +54,7 @@ Each report describes the build that was tested. Use the current guides above fo
 
 | Report | Scope |
 | --- | --- |
+| [v0.7.6 release notes](release-notes-0.7.6.md) | Source crops, radial contrast, lunar limb protection and natural prominences |
 | [v0.7.5 release notes](release-notes-0.7.5.md) | Editing, recovery, radial masks, memory checks and [release status](roadmap/06-release-readiness.md) |
 | [v0.7.4 release notes](release-notes-0.7.4.md) | Reversible crops, filter scheduling, PSB memory, diagnostics and NoiseXTerminator |
 | [v0.7.3 release notes](release-notes-0.7.3.md) | Solar and lunar geometry, RGB alignment, gradient correction and preview feedback |

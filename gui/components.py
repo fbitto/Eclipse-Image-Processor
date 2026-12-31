@@ -343,6 +343,27 @@ CHECKBOX_STYLE = """
             """
 
 
+class _SectionButton(QPushButton):
+    """Keep mouse focus for shortcuts, but draw the underline only for keyboard users."""
+
+    keyboard_focus = False
+
+    def focusInEvent(self, event):
+        self.keyboard_focus = event.reason() in (Qt.FocusReason.TabFocusReason,
+                                                  Qt.FocusReason.BacktabFocusReason)
+        super().focusInEvent(event)
+
+    def mousePressEvent(self, event):
+        self.keyboard_focus = False
+        super().mousePressEvent(event)
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        if self.keyboard_focus and self.hasFocus():
+            painter = QPainter(self)
+            painter.fillRect(0, self.height() - 1, self.width(), 1, QColor("#80bfff"))
+
+
 class CollapsibleSection(QWidget):
     """Collapsible UI container with optional filter enable/bypass checkbox."""
 
@@ -371,11 +392,14 @@ class CollapsibleSection(QWidget):
         header_layout.setContentsMargins(8, 4, 8, 4)
         header_layout.setSpacing(6)
 
-        self.toggle_btn = QPushButton()
+        self.toggle_btn = _SectionButton()
         self.toggle_btn.setToolTip(f"Show or hide the controls for {title}.")
         self.toggle_btn.setFlat(True)
+        self.toggle_btn.setCheckable(True)
+        self.toggle_btn.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.toggle_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.toggle_btn.setStyleSheet("QPushButton { color: #dddddd; background: transparent; border: none; text-align: left; font-size: 12px; font-weight: 500; padding: 2px 0; }")
+        self.toggle_btn.setStyleSheet("QPushButton { color: #dddddd; background: transparent; border: none; text-align: left; font-size: 12px; font-weight: 500; padding: 2px 0; }"
+                                      "QPushButton:hover { background: #414141; }")
         self.toggle_btn.clicked.connect(self.toggle_expanded)
         header_layout.addWidget(self.toggle_btn, stretch=1)
 
@@ -406,7 +430,9 @@ class CollapsibleSection(QWidget):
 
     def _update_header_text(self):
         arrow = "▼" if self.is_expanded else "▶"
-        self.toggle_btn.setText(f"{arrow}  {self.title_text}")
+        self.toggle_btn.setChecked(self.is_expanded)
+        self.toggle_btn.setAccessibleName(self.title_text)
+        self.toggle_btn.setText(f"{arrow}  " + self.title_text.replace("&", "&&"))
 
     def toggle_expanded(self):
         self.is_expanded = not self.is_expanded
@@ -424,3 +450,36 @@ class CollapsibleSection(QWidget):
         if self.has_checkbox and self.chk_active is not None:
             return self.chk_active.isChecked()
         return True
+
+
+class FilterGroup(CollapsibleSection):
+    """Sidebar group whose expansion belongs to the window, not the recipe."""
+
+    def __init__(self, title, expanded):
+        super().__init__(title, is_expanded=expanded)
+        self.header_frame.setStyleSheet("QFrame { background: #393939; border: none; }")
+        self.content_widget.setStyleSheet("")
+        self.content_layout.setContentsMargins(0, 0, 0, 0)
+        self.content_layout.setSpacing(4)
+        self.toggle_btn.setStyleSheet(self.toggle_btn.styleSheet() +
+                                      "QPushButton { font-size: 11px; font-weight: 600; }")
+        self.count = QLabel()
+        self.count.setToolTip('Active layers still apply when this group is closed. Expand the group to see which layers are active.')
+        self.header_frame.layout().addWidget(self.count)
+
+    def toggle_expanded(self):
+        super().toggle_expanded()
+        self.refresh_count()
+
+    def watch_filters(self):
+        for section in self.findChildren(CollapsibleSection):
+            section.toggled_active.connect(self.refresh_count)
+        self.refresh_count()
+
+    def refresh_count(self):
+        active = sum(section.is_filter_active() for section in self.findChildren(CollapsibleSection)
+                     if section.has_checkbox and not section.isHidden())
+        text = f"{active} active" if active and not self.is_expanded else ""
+        self.count.setText(text)
+        self.count.setVisible(bool(text))
+        self.toggle_btn.setAccessibleDescription(text)

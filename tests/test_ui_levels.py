@@ -35,19 +35,26 @@ class UILevelTests(unittest.TestCase):
         w = self.w
         layout = w.appearance_layout
         ordered = (
-            w.sl_psb_exposure.parameter_row, w.chk_neutral_grade,
+            w.sl_psb_exposure.parameter_row, w.btn_psb_preview, w.lbl_psb_presentation,
+            w.chk_neutral_grade,
             w.sl_corona_temperature.parameter_row, w.sl_sky_temperature.parameter_row,
             w.sl_sky_level.parameter_row, w.sl_dark_structure_amount.parameter_row,
             w.sl_dark_structure_layers.parameter_row, w.sl_dark_structure_iterations.parameter_row,
-            w.chk_prominences, w.sl_prominence_exposure.parameter_row,
-            w.sl_prominence_contrast.parameter_row, w.sl_prominence_saturation.parameter_row,
-            w.sl_prominence_edge_softness.parameter_row, w.prominence_view,
-            w.btn_psb_preview, w.lbl_psb_presentation,
+            w.prominence_layout.parentWidget().parentWidget(),
         )
         positions = [layout.indexOf(widget) for widget in ordered]
         self.assertEqual(positions, sorted(set(positions)))
         self.assertGreaterEqual(positions[0], 0)
-        self.assertEqual(w.chk_prominences.text(), 'Original prominences and chromosphere')
+        layout = w.prominence_layout
+        ordered = (
+            w.sl_prominence_exposure.parameter_row,
+            w.sl_prominence_contrast.parameter_row, w.sl_prominence_saturation.parameter_row,
+            w.sl_prominence_edge_softness.parameter_row, w.prominence_view,
+        )
+        positions = [layout.indexOf(widget) for widget in ordered]
+        self.assertEqual(positions, sorted(set(positions)))
+        self.assertGreaterEqual(positions[0], 0)
+        self.assertEqual(w.chk_prominences.text(), 'Active')
         w.ui_level.setCurrentIndex(1)
         self.assertFalse(w.sl_dark_structure_amount.isHidden())
         self.assertTrue(w.sl_dark_structure_layers.isHidden())
@@ -98,6 +105,7 @@ class UILevelTests(unittest.TestCase):
         for level in (0, 1, 2):
             w.ui_level.setCurrentIndex(level)
             w.sl_nafe_opacity.setValue(77)
+            w.sl_limb_width.setValue(25)
             w.sec_fnrgf.chk_active.setChecked(True)
             w.sl_dark_structure_amount.setValue(30)
             w.sl_psb_exposure.setValue(120)
@@ -111,6 +119,7 @@ class UILevelTests(unittest.TestCase):
                 w.btn_reset_filters.click()
                 self.assertEqual(w._preview_revision, revision+1)
             self.assertEqual(w.sl_nafe_opacity.value(), 40)
+            self.assertEqual(w.sl_limb_width.value(), 0)
             self.assertEqual(w.combo_normalization_mode.currentIndex(), 0)
             self.assertFalse(w.chk_statistics_bright.isChecked())
             self.assertEqual(w.sec_nrgf.is_filter_active(), level == 0)

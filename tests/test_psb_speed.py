@@ -242,6 +242,7 @@ class MemoryRouteTests(unittest.TestCase):
         points = [[1., 1.], [1.9841, .7452], [3.95, .342], [5.75, .2]]
         self.params['radial_profiles'] = {name:dict(enabled=True, points=points)
                                           for name in ('mgn', 'tangential')}
+        self.params.update(nrgf_enabled=True, radial_contrast=dict(nrgf=dict(enabled=True, points=points)))
         folder, old, new, package, _ = self._both('corona radial · 日食')
         spooled = self.root/'spooled.psb'
         with patch.object(PSDImage, 'open', side_effect=AssertionError('full document read')):

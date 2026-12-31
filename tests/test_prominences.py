@@ -29,6 +29,128 @@ def scene():
 
 
 class ProminenceTests(unittest.TestCase):
+    def test_fine_tones_only_changes_natural_chroma_around_pivot(self):
+        rgb, p = scene()
+        rgb[50, 60:101] = np.linspace(.05, 1.05, 41)[:, None]*[1., .24, .12]
+        rgb[51, 61] = [1., -.01, .1]
+        rgb.setflags(write=False)
+        normal = prominence_settings(rgb, p, 0, .85, natural=True)
+        fine = prominence_settings(rgb, p, 0, .85, natural=True, fine_tones=True)
+        self.assertNotIn('fine_tones', normal)
+        self.assertIn('1.65', fine['highlight_curve'])
+        old, mask = prominence_layer(rgb, p, dict(normal, reference=1.))
+        new, alpha = prominence_layer(rgb, p, dict(fine, reference=1.))
+        np.testing.assert_array_equal(mask, alpha)
+        self.assertFalse(alpha[51, 61] or alpha[64, 104])
+        np.testing.assert_array_equal(new.max(2), old.max(2))
+        np.testing.assert_array_equal(new[50, 80], old[50, 80])
+        self.assertLess(new[50, 70, 1], old[50, 70, 1])
+        self.assertGreater(new[50, 90, 1], old[50, 90, 1])
+        self.assertTrue((np.diff(new[50, 60:101].astype(int), axis=0) >= 0).all())
+        for natural, sat in ((False, .85), (True, 0.)):
+            images = [prominence_layer(rgb, p, prominence_settings(
+                rgb, p, 0, sat, natural=natural, fine_tones=flag))[0] for flag in (False, True)]
+            np.testing.assert_array_equal(*images)
+        with self.assertRaises(ValueError):
+            prominence_settings(rgb, p, natural=True, fine_tones='yes')
+        with self.assertRaises(ValueError):
+            prominence_layer(rgb, p, dict(fine, fine_tones=1))
+
+    def test_natural_curve_ramp_thin_arcs_and_bypass(self):
+        rgb,p = scene()
+        rgb[50,60:101] = np.linspace(.035,.95,41)[:,None]*[1.,.24,.12]
+        before = rgb.copy()
+        settings = prominence_settings(rgb,p,0,.65)
+        self.assertNotIn('natural',settings)
+        legacy,mask = prominence_layer(rgb,p,settings)
+        for contrast in (.5,1.,2.):
+            new = prominence_settings(rgb,p,0,.65,contrast,natural=True)
+            image,alpha = prominence_layer(rgb,p,new)
+            np.testing.assert_array_equal(alpha,mask)
+            self.assertTrue(np.all(np.diff(image[50,60:101].astype(int),axis=0)>=0))
+            self.assertTrue(np.all(image[50,60:101]>legacy[50,60:101]))
+            fast,m = prominence_layer(rgb,p,new,masked_only=True)
+            np.testing.assert_array_equal(fast[m>0],image[m>0])
+            np.testing.assert_array_equal(m,mask)
+            gray,_ = prominence_layer(rgb,p,dict(new,saturation=0))
+            self.assertFalse(np.ptp(gray,axis=2).any())
+            self.assertFalse(image[64,104].any())
+        np.testing.assert_array_equal(rgb,before)
+        np.testing.assert_array_equal(legacy,prominence_layer(rgb,p,dict(settings,natural=False))[0])
+
+    def test_natural_continuum_is_bounded_and_excludes_invalid_samples(self):
+        rgb,p = scene()
+        rgb *= [1,1,.25]
+        rgb[64,102] = [1.,-.01,.01]
+        rgb[64,103] = [1.,np.inf,.01]
+        st = prominence_settings(rgb,p,0,.85,natural=True)
+        self.assertEqual(st['blue_gain'],3.2)
+        image,m = prominence_layer(rgb,p,st)
+        self.assertFalse(m[64,102:105].any())
+        self.assertFalse(image[64,102:105].any())
+        self.assertGreater(m[64,101],0)
+        for gain in (0,np.inf,np.nan,4):
+            with self.assertRaises(ValueError):
+                prominence_layer(rgb,p,dict(st,blue_gain=gain))
+        self.assertEqual(prominence_settings(np.zeros_like(rgb),p,natural=True)['blue_gain'],1.)
+        with self.assertRaises(ValueError):
+            prominence_settings(rgb,p,natural='yes')
+
+    def test_natural_synthetic_motion_and_false_colour(self):
+        from core.export_crop import ExportCrop
+        y,x = np.indices((192,240))
+        rng = np.random.default_rng(16)
+        p = dict(sx=118.,sy=97.,sr=60.,limb=dict(mode='contour',axes=[121.,92.,62.,57.,13.]))
+        hole = (np.hypot(x-116,y-92)<60)&(np.hypot(x-125,y-92)<60)
+        arc = np.abs(np.hypot(x-121,y-92)-64)<.6
+        line = arc & (x>145)&(abs(y-93)>4)
+        for colour in ([1.,1.,1.],[1.3,1.,.55]):
+            rgb = (.05+x[...,None]*.0004)*colour
+            rgb[...,0] += .00008  # 0.2 px displacement on the ramp
+            rgb += rng.normal(0,.0001,rgb.shape)
+            rgb[hole] = np.nan
+            rgb[90,186] = 1.
+            rgb[line] = [.5,.07,.08]
+            rgb[93,62] = [.06,.006,.003]
+            rgb[88:91,183:186] = [1.,.2,.1]
+            rgb[89,184] = np.nan
+            original = rgb.copy()
+            for mode in ('circle','ellipse','contour'):
+                p['limb']['mode'] = mode
+                g = p if mode!='circle' else dict(p,limb=None)
+                st = prominence_settings(rgb,g,0,.85,natural=True)
+                im,m = prominence_layer(rgb,g,st)
+                self.assertTrue((m[line]>0).all())
+                truth = line.copy()
+                truth[93,62] = True
+                truth[88:91,183:186] = True
+                truth[89,184] = False
+                self.assertFalse(m[~truth].any())
+                self.assertGreater(m[93,62],0)
+                self.assertTrue(np.isfinite(im).all())
+                self.assertFalse(m[hole].any())
+                scaled = prominence_settings(rgb*8,g,0,.85,natural=True)
+                np.testing.assert_array_equal(prominence_layer(rgb*8,g,scaled)[0],im)
+            crop = ExportCrop(4,4,228,184,'first')
+            r,geom = crop.cut(rgb),crop.parameters(p)
+            a,b = prominence_layer(r,geom,prominence_settings(r,geom,0,.85,natural=True))
+            np.testing.assert_array_equal(a,crop.cut(im))
+            np.testing.assert_array_equal(b,crop.cut(m))
+            np.testing.assert_array_equal(rgb,original)
+
+    def test_natural_cancel_and_replay(self):
+        from core.cancellation import ProcessingCancelled,cancellation_scope
+        from threading import Event
+        rgb,p = scene()
+        token = Event()
+        st = prominence_settings(rgb,p,natural=True)
+        with self.assertRaises(ProcessingCancelled), cancellation_scope(token,check_at_exit=False):
+            token.set()
+            prominence_layer(rgb,p,st)
+        a,m = prominence_layer(rgb,p,st)
+        self.assertTrue(m.any())
+        self.assertTrue(a.any())
+
     def test_strips_preserve_float_rounding_and_black_companion(self):
         rng = np.random.default_rng(16)
         image = rng.integers(0, 65536, (135, 62, 3), dtype=np.uint16)[:, ::2]
@@ -243,6 +365,31 @@ class ProminenceTests(unittest.TestCase):
             self.assertFalse(np.array_equal(plain,presented))
             np.testing.assert_array_equal(plain[mask==0],presented[mask==0])
             self.assertEqual(sorted(v.name for v in root.glob('*prominences')),['finalFalse_prominences','finalTrue_prominences'])
+
+    def test_natural_export_receipt_and_pixels(self):
+        rgb,p = scene()
+        source = rgb[...,0].copy()
+        st = prominence_settings(rgb,p,0,.85,natural=True)
+        im,m = prominence_layer(rgb,p,st)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for fmt in ('psb','tiff'):
+                dest = root/(fmt+'.tif')
+                export_images(source,p,{},str(dest),'original.tif',source_rgb=rgb,original_rgb=rgb,
+                              processed=source,export_layers=True,layers_format=fmt,export_prominences=True,
+                              prominence_exposure_ev=0,prominence_saturation=.85,natural_prominences=True)
+                folder = root/(fmt+'_prominences')
+                with tifffile.TiffFile(folder/'PROMINENCES.tif') as f:
+                    self.assertTrue(json.loads(f.pages[0].description)['natural'])
+                    np.testing.assert_array_equal(f.asarray(),prominence_tiff(im,m))
+                np.testing.assert_array_equal(tifffile.imread(folder/'PROMINENCES_MASK.tif'),m)
+            np.testing.assert_array_equal(tifffile.imread(root/'psb.tif'),tifffile.imread(root/'tiff.tif'))
+            layer = PSDImage.open(root/'psb_PS_layers.psb')[-1]
+            for info,ch in zip(layer._record.channel_info,layer._channels):
+                c = int(info.id)
+                if c != -1:
+                    actual = np.frombuffer(ch.get_data(160,128,16,2),dtype='>u2').reshape(source.shape)
+                    np.testing.assert_array_equal(actual,m if c==-2 else im[...,c])
 
     def test_tiff_package_preserves_unmasked_rgb_and_editable_mask_receipt(self):
         from core.layer_package import export_layered_package

@@ -32,3 +32,17 @@ def close_window(window):
                 raise AssertionError('Window did not finish closing')
             QTest.qWait(10)
         QTest.qWait(1)
+
+
+def check_inspector_tooltips(test, dialog):
+    from PySide6.QtWidgets import QAbstractButton, QComboBox, QWidget
+
+    tips = dialog.in_window_tooltips
+    for control in dialog.findChildren(QWidget):
+        if isinstance(control, (QAbstractButton, QComboBox)):
+            test.assertTrue(control.toolTip().strip(), control.accessibleName() or repr(control))
+        if control.toolTip() and control.isVisible():
+            tips.show_text(control, control.rect().center())
+            test.assertTrue(dialog.rect().contains(tips.panel.geometry()), control.toolTip())
+            test.assertGreaterEqual(tips.label.height(), tips.label.heightForWidth(tips.label.width()))
+    tips.panel.hide()

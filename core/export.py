@@ -9,6 +9,7 @@ import tifffile
 from PIL import Image
 from .export_crop import assembly_bytes, compact_psb, prepared_rgb_bytes
 from .radial_profile import mask_count
+from .limb_protection import protection_bytes
 from .filters import NumericalFilters, CPU_CORES
 from .presentation import psb_presentation_settings
 from .colour import neutralize_tse, set_luminosity
@@ -52,7 +53,7 @@ def export_images(source, parameters, display, file_path, original_path,
                   original_rgb=None, export_prominences=False, prominence_exposure_ev=-2.,
                   prominence_saturation=1., warmth=0., prominence_contrast=1., prominence_edge_softness=3.,
                   warmth_background=None, general_warmth=0., reduce_green_sky=False, green_reduction=.75,
-                  linear_baseline=None, crop=None):
+                  linear_baseline=None, crop=None, natural_prominences=False, prominence_fine_tones=False):
     """Compute/write in the caller's worker; source and cached output stay untouched."""
     from .layer_engine import LayerEngine, engine_for
     from .result_cache import mask_revisions
@@ -109,10 +110,12 @@ def export_images(source, parameters, display, file_path, original_path,
     grade_radius = (warmth_background['geometry'][2] if grade is not None
                     and (warmth_background or {}).get('geometry') is not None else None)
 
+    protection = protection_bytes(source.shape, parameters)
+
     def assembly(room=0):
-        return assembly_bytes(source.size, source_rgb is not None,
+        return protection + assembly_bytes(source.size, source_rgb is not None,
                               export_layers and layers_format == 'psb', bool(post), compact=compact,
-                              masks=masks, grades=grades, prominences=export_prominences, dark=dark, room=room,
+                              masks=masks, grades=grades, prominences=export_prominences, dark=dark, room=room-protection,
                               calibrate=calibrate_colour, correction=color_correction, grade_radius=grade_radius)
 
     output_bytes = assembly()
@@ -229,7 +232,10 @@ def export_images(source, parameters, display, file_path, original_path,
             from .prominences import prominence_settings, prominence_layer
             if original_rgb is None or np.shape(original_rgb) != (*source.shape, 3):
                 raise ValueError('Prominences require the original loaded RGB on the same canvas')
-            settings=prominence_settings(original_rgb,parameters,prominence_exposure_ev,prominence_saturation,prominence_contrast,prominence_edge_softness)
+            settings = prominence_settings(
+                original_rgb, parameters, prominence_exposure_ev, prominence_saturation,
+                prominence_contrast, prominence_edge_softness, natural=natural_prominences,
+                fine_tones=prominence_fine_tones)
             image,mask=prominence_layer(original_rgb,parameters,settings)
             prominences=(image,mask,settings)
         colour_rgb, colour_report = source_rgb, dict(method='none') if source_rgb is not None else None

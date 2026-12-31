@@ -41,13 +41,23 @@ def capture_settings(window):
             values[name] = dict(kind='combo', value=index, text=_selector_text(name, widget, index))
     sections={name:dict(active=widget.is_filter_active(),expanded=widget.is_expanded)
         for name,widget in vars(window).items() if isinstance(widget,CollapsibleSection)}
+    # Keep untouched projects readable by versions with strict widget lists.
+    for key in ('chk_natural_prominences', 'chk_prominence_fine_tones', 'chk_fnrgf_adaptive_fade'):
+        if not values[key]['value']:
+            del values[key]
+    if not values['sl_limb_width']['value']:
+        del values['sl_limb_width']
+    if not sections['sec_limb']['expanded']:
+        del sections['sec_limb']
     crop = window.export_crop.selection
     paused = window.export_crop.paused
     source_crop = window.source_crop
     hidden = window.background.hidden_samples
     from copy import deepcopy
     profiles = getattr(window, 'radial_profiles', {})
+    contrast = getattr(window, 'radial_contrast', {})
     return dict(**({'radial_profiles': deepcopy(profiles)} if profiles else {}),
+                **({'radial_contrast': deepcopy(contrast)} if contrast else {}),
                 **({'source_crop': asdict(source_crop)} if source_crop and (hidden or paused or not source_crop.entire) else {}),
                 **({'paused_export_crop': asdict(paused)} if paused else {}),
                 **({'hidden_background_samples': [list(p) for p in hidden]} if hidden else {}),
@@ -62,6 +72,7 @@ def filter_widgets(window):
     from core.layer_engine import ORDER
     sections=[getattr(window,'sec_'+name) for name in (*ORDER,'achf')]
     sections += list(getattr(window,'achf_cards',{}).values())
+    sections.append(window.sec_limb)
     return {name:widget for name,widget in controls(window).items()
             if any(section.isAncestorOf(widget) for section in sections)}
 
@@ -72,6 +83,8 @@ def initialize_filter_defaults(window):
     settings=capture_settings(window)
     names=filter_widgets(window)
     values={name:record for name,record in settings['controls'].items() if name in names}
+    values['sl_limb_width'] = dict(kind='slider', value=0)
+    values['chk_fnrgf_adaptive_fade'] = dict(kind='check', value=False)
     for name in ORDER+('achf',):
         values['sl_'+name+'_opacity']['value']=getattr(RESET_OPACITIES, name)
     values['sl_larson_sekanina_str']['value']=25
@@ -159,7 +172,8 @@ def validate_settings(window,settings):
     from core.radial_profile import validate_profiles
     if isinstance(settings, dict):
         validate_profiles(settings.get('radial_profiles', {}))
-    optional_crops = {'radial_profiles', 'export_crop', 'paused_export_crop', 'source_crop', 'hidden_background_samples'}
+        validate_profiles(settings.get('radial_contrast', {}), contrast=True)
+    optional_crops = {'radial_profiles', 'radial_contrast', 'export_crop', 'paused_export_crop', 'source_crop', 'hidden_background_samples'}
     if not isinstance(settings,dict) or set(settings) - optional_crops != {'limb','background_samples','controls','sections','geometry','auto_calculate','ui_mode'}:
         raise ValueError('Settings do not match the current format')
     source_crop = SourceCrop.read(settings['source_crop']) if 'source_crop' in settings else None
@@ -182,6 +196,7 @@ def validate_settings(window,settings):
     nxt = {'chk_nxt', 'sl_nxt_intensity', 'sl_nxt_colour'}
     if isinstance(values, dict) and not nxt.intersection(values):
         optional.update(nxt)
+    optional.update(('chk_natural_prominences', 'chk_prominence_fine_tones'))
     optional.update(('chk_neutral_grade', 'sl_corona_temperature', 'sl_sky_temperature', 'sl_sky_level'))
     optional.update(('chk_rgb_protect_edge', 'chk_rgb_alignment', 'chk_atmospheric_gradient', 'sl_gradient_strength', 'sl_gradient_angle'))
     optional.update(f'sl_rgb_offsets.{i}' for i in range(4))
@@ -195,6 +210,10 @@ def validate_settings(window,settings):
         expected=bool if kind=='check' else int
         if record.get('kind')!=kind or type(value) is not expected:
             raise ValueError(f'Invalid control value: {name}')
+        if name.startswith('sl_prominence_') and not widget.minimum() <= value <= widget.maximum():
+            raise ValueError('Invalid prominence slider value')
+        if name == 'sl_limb_width' and not widget.minimum() <= value <= widget.maximum():
+            raise ValueError('Invalid lunar transition width')
         legacy_wow = name=='combo_wow_bilateral' and record.get('text') in {
             0: ('Standard WOW',), 1: ('Edge-aware WOW (adjustable bilateral)',),
             2: ('AEL bilateral',)}.get(value, ())
@@ -280,6 +299,7 @@ def restore_settings(window,settings, *, source_shape=None):
 def _apply_settings(window,settings):
     from copy import deepcopy
     window.radial_profiles = deepcopy(settings.get('radial_profiles', {}))
+    window.radial_contrast = deepcopy(settings.get('radial_contrast', {}))
     window.export_crop.restore_project(window._restoring_source_shape, settings)
     widgets=controls(window)
     values={k:v for k,v in settings['controls'].items() if k != 'sl_achf_background'}
@@ -302,6 +322,8 @@ def _apply_settings(window,settings):
         window.combo_normalization_mode.setCurrentIndex(0)
         window.prominence_view.setCurrentIndex(0)
         window.chk_prominences.setChecked(False)
+        window.chk_natural_prominences.setChecked(False)
+        window.chk_prominence_fine_tones.setChecked(False)
         window.sl_prominence_exposure.setValue(-200)
         window.sl_prominence_saturation.setValue(65)
         window.sl_prominence_contrast.setValue(20)
@@ -330,6 +352,8 @@ def _apply_settings(window,settings):
                     widget.setValue(record['value'])
         for name,record in values.items():
             if record['kind']=='check':widgets[name].setChecked(record['value'])
+        if 'sec_limb' not in settings['sections'] and window.sec_limb.is_expanded:
+            window.sec_limb.toggle_expanded()
         for name,record in settings['sections'].items():
             section=getattr(window,name)
             # ACHF inclusion is canonical in controls; cards persist expansion only.

@@ -124,7 +124,7 @@ def _residual(q, points):
     return np.hypot(dx, dy) - radius
 
 
-def fit_gap(image):
+def fit_gap(image, moon=None):
     """Return a closed disk-like missing component and robust fits, or no fit."""
     h, w = image.shape
     missing = (~np.isfinite(image)).astype(np.uint8)
@@ -138,6 +138,9 @@ def fit_gap(image):
             break
         x, y, width, height = cv2.boundingRect(contour)
         if not x or not y or x+width >= w or y+height >= h or len(contour) < 12:
+            continue
+        # A partial stack crop can leave a closed detector hole elsewhere.
+        if moon is not None and cv2.pointPolygonTest(contour, tuple(moon[:2]), False) < 0:
             continue
         if min(width, height) < .7*max(width, height):
             continue
@@ -166,12 +169,28 @@ def fit_gap(image):
         ellipse[4] = np.rad2deg(ellipse[4]) % 180
         return dict(circle=circle.tolist(), ellipse=ellipse.tolist(), ellipse_rms=rms,
                     circle_rms=float(np.sqrt(np.mean(_residual(circle, points)**2)))), contour[:, 0]
+    # A missing outer frame can hide a separate gap from RETR_EXTERNAL.
+    # Only a verified stack reference can identify the nested component.
+    if moon is not None:
+        mx, my, radius = moon
+        seed = round(mx), round(my)
+        if 0 <= seed[0] < w and 0 <= seed[1] < h and missing[seed[1], seed[0]]:
+            _, _, _, (x, y, width, height) = cv2.floodFill(missing, None, seed, 2, flags=8)
+            if (0 < x < x+width < w and 0 < y < y+height < h and
+                    radius < min(width, height) and max(width, height) < 3*radius):
+                x, y = x-1, y-1
+                fit, points = fit_gap(image[y:y+height+2, x:x+width+2])
+                if fit and cv2.pointPolygonTest(points, (mx-x, my-y), False) >= 0:
+                    for key in ('circle', 'ellipse'):
+                        fit[key][0] += x
+                        fit[key][1] += y
+                    return dict(fit, nested=True), points + np.array([x, y], np.int32)
     return {}, None
 
 
 def measure(image, path, fallback, header=None, *, context=None):
     info, coverage = coronahdr_context(path, image.shape) if context is None else context
-    fits, contour = fit_gap(image)
+    fits, contour = fit_gap(image, info.get('moon'))
     estimate = fits.get('circle') or info.get('moon')
     if estimate is None:
         estimate = list(fallback(image) if callable(fallback) else fallback)
@@ -204,7 +223,8 @@ def restored_model(saved, measured):
         raise ValueError('Matching CoronaHDR filter margin is required for this project')
     if saved['mode'] in ('contour', 'ellipse') and not measured['fit']:
         raise ValueError('Saved lunar boundary is unavailable')
-    if saved['mode'] == 'auto' and bool(prior.get('fit')) != bool(measured['fit']):
+    if (saved['mode'] == 'auto' and bool(prior.get('fit')) != bool(measured['fit'])
+            and not measured['fit'].get('nested')):
         raise ValueError('The measured lunar boundary differs from the saved source')
     return dict(measured, reference=_circle(prior.get('reference')),
                 solar_reference=_circle(prior.get('solar_reference')))

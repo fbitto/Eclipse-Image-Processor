@@ -1,6 +1,6 @@
 # Application architecture
 
-This guide describes the [v0.7.5 development candidate](release-notes-0.7.5.md). See the [documentation index](README.md) for algorithm and export details.
+This guide describes the [v0.7.6 release](release-notes-0.7.6.md). See the [documentation index](README.md) for algorithm and export details.
 
 ## Entry point and responsibilities
 

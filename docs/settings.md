@@ -16,7 +16,15 @@ EIP saves a local recovery JSON after about 1.5 seconds of inactivity following 
 
 After an interruption, use **Recover…** above the image and choose **Restore** by timestamp and source name. Save the recovered settings in your project folder. Use **Discard** to remove the old snapshot once the saved project reopens correctly. A normal exit removes the current session’s temporary snapshot. Closing normally still requires **Save Settings Only** or an export to keep your work.
 
-Projects with radial edits add an optional `radial_profiles` field to version 5. Each filter or ACHF variant stores an enabled flag and pairs of solar radii and fractional opacity. Projects without this field open with uniform opacity. Earlier builds reject the additional field. Portable filter presets have their own `eip-filter-preset` format and open through **Presets**.
+Projects with radial edits add an optional `radial_profiles` field to version 5. Each filter or ACHF variant stores an enabled flag and pairs of solar radii and fractional opacity. Projects without this field open with uniform opacity. Earlier builds reject the additional field. EIP v0.7.6 separately stores optional `radial_contrast` records for `nrgf` and `fnrgf` using the same point format. Missing curves, disabled curves and 100% curves keep the original pixels. Loading a preset without contrast clears previous contrast edits. Older versions including v0.7.5 reject files with the new field. Remove both contrast curves with **Uniform** before saving a separate backward-compatible copy. Portable filter presets have their own `eip-filter-preset` format and open through **Presets**.
+
+[Natural prominences](processing.md#natural-prominences) uses optional controls `chk_natural_prominences` and `chk_prominence_fine_tones` in version 5 projects and recovery snapshots. Unchecked controls are omitted. Missing means off. Original remembers a checked Fine tones option for the next switch to Natural. Before saving a copy for a build without Fine tones, select Natural and clear Fine tones. Also select Original if the build predates Natural.
+
+A portable filter preset saved with **Prominences → Active** includes the selected rendering, Fine tones when checked and four sliders. Older prominence presets restore Fine tones off. Turn off Active before saving a filter-only preset. Filter-only presets leave the image’s prominence settings intact. Inspector zoom, strip path, pinned regions and diagnostic views are temporary.
+
+**Soft lunar limb** is an [editable photographic preset](processing.md#lunar-limb-protection). It saves as ordinary filter settings. Applying a preset with RHEF active from Basic switches to Standard so RHEF remains enabled. Opening a saved project still uses its saved interface level. The built-in preset picks the FNRGF ring width from the current solar radius when applied. A saved copy keeps the chosen width.
+
+EIP v0.7.6 stores Lunar Limb Protection in tenths of a native pixel as `sl_limb_width`. Zero is omitted and older presets reset the width to zero. Collapse the panel and reset the width before saving for an older build. Keep the original project for a nested stack contour that an older build cannot detect. A previously saved automatic reference circle stays circular when a newly recovered stack gap is available. You can explicitly select **Observed contour** in Expert.
 
 ## Opening a CoronaHDR master
 
@@ -41,7 +49,7 @@ All coordinates are in native pixels with the origin at the top left. The two re
 | `source_crop` | Working rectangle in the original image, with the original width and height. The minimum size is 4 × 4 pixels. |
 | `export_crop` | Output rectangle relative to the working image. Mode `full` processes the working image first. Mode `first` calculates filters on the selection. |
 | `paused_export_crop` | Saved output rectangle in original coordinates. While paused, export uses the whole working image. |
-| `background_samples` | Active manual sky positions as working-image pixel pairs, or null for automatic positions. |
+| `background_samples` | Active sky positions as working-image pixel pairs, including generated grids and manual edits. A null value lets EIP generate positions when needed. |
 | `hidden_background_samples` | Manual positions that no longer fit, stored as original order, original X and original Y. Active and hidden samples together are limited to 5,000. |
 
 For a source crop starting at (800, 600), an export crop starting at (120, 40) begins at (920, 640) in the original. EIP shifts the active rectangle when you move the working frame. If the export rectangle falls partly outside the source crop or matches it exactly, EIP pauses it. Expand the working frame to surround it with extra space on at least one side to restore it. **Reset** in the export controls clears an active or paused rectangle.

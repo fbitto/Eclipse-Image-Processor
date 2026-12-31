@@ -19,7 +19,7 @@ def prepare_parameters(parameters, full_shape, preview_shape, target_shape):
     p = deepcopy({key: value for key, value in parameters.items()
                   if not key.startswith(("pre_stretch", "noise_gate", "bilateral"))})
     sy, sx = target_shape[0] / full_shape[0], target_shape[1] / full_shape[1]
-    if p.get("radial_profiles") and sx != sy:
+    if (p.get("radial_profiles") or p.get("radial_contrast")) and sx != sy:
         p["radial_axis_ratio"] = float(np.sqrt(sx / sy))
     p["sx"] = (p["sx"] + .5) * sx - .5
     p["sy"] = (p["sy"] + .5) * sy - .5

@@ -16,6 +16,7 @@ from .parallelism import CPU_CORES, layer_workers, filter_cpu_budget
 from .image_data import observed_image
 from .result_cache import mask_revisions, parameter_signature
 from .memory import IMAGE_MEMORY
+from .limb_protection import fnrgf_limb_mask, protected_alpha, protection_bytes
 from .filter_history import FilterHistory
 from .presentation import normalized_base
 from .layer_scheduler import Task, dispatch, serial_peak
@@ -327,7 +328,7 @@ class LayerEngine:
                   (k.startswith(name+'_') and not k.endswith(('_enabled','_opacity')))}
         if name=='achf' or name=='tangential' and params.get('tangential_encoding','normalization')=='normalization' or name=='fnrgf' and params.get('fnrgf_mode')=='continuous':
             controls['normalization_mode']=params.get('normalization_mode','compatible')
-        for key in ('achf_variants','achf_adaptive_strength','achf_variant'):
+        for key in ('achf_variants','achf_adaptive_strength','achf_variant','fnrgf_adaptive_fade'):
             controls.pop(key,None)
         if name == 'achf':
             if variant == 'adaptive':
@@ -437,16 +438,10 @@ class LayerEngine:
         shared = 6 * source.size if count and cached is None else 0
         return cached, shared
 
-    def _observations(self, source, params):
-        """One immutable float32 canvas and masks per source/support revision."""
+    @staticmethod
+    def prepare_observations(source, params):
+        """Build private native or preview observations without touching layer caches."""
         from .statistics_support import statistics_support
-        signature = self._observation_signature(params)
-        entries = self._entries(source)
-        slot = ('observations', None)
-        with self._lock:
-            cached = entries.get(slot)
-            if cached is not None and cached[0] == signature:
-                return cached[1]
         prepared, valid = observed_image(source, params.get('valid_mask'), dtype=np.float32)
         if params.get('valid_mask') is not None:
             valid = valid.copy()
@@ -465,6 +460,18 @@ class LayerEngine:
         for array in arrays:
             array.setflags(write=False)
         check_cancelled()
+        return arrays
+
+    def _observations(self, source, params):
+        """One immutable float32 canvas and masks per source/support revision."""
+        signature = self._observation_signature(params)
+        entries = self._entries(source)
+        slot = ('observations', None)
+        with self._lock:
+            cached = entries.get(slot)
+            if cached is not None and cached[0] == signature:
+                return cached[1]
+        arrays = self.prepare_observations(source, params)
         with self._lock:
             batch = _batch.get()
             account = batch[2] if batch and batch[:2] == (self, id(source)) else self.memory
@@ -506,13 +513,14 @@ class LayerEngine:
         ael=name == 'achf' and variant != 'adaptive'
         ael_wow=name == 'wow' and p.get('wow_mode') == 'ael_bilateral'
         separate_ael=p.get('statistics_separate_ael',False)
-        ael_support=valid if separate_ael else valid & statistics
+        # _observations already restricts immutable statistics to valid pixels.
+        ael_support=valid if separate_ael else statistics
         if name == 'nrgf':
             from .nrgf import nrgf_layer
             values, mapping = nrgf_layer(prepared, p, valid & statistics,targets=valid)
         elif name == 'nafe':
             from .ael_nafe import nafe_layer
-            values, mapping = nafe_layer(prepared,p,valid & statistics,targets=valid)
+            values, mapping = nafe_layer(prepared,p,statistics,targets=valid)
         elif ael_wow:
             from .ael_wow import ael_wow_layer
             values, mapping = ael_wow_layer(prepared,p,ael_support,statistics=statistics if separate_ael else None)
@@ -631,8 +639,7 @@ class LayerEngine:
             alpha*=ramp*ramp*(3-2*ramp)
         if name == 'fnrgf' and params.get('fnrgf_apply_mask',0):
             yy,xx=np.ogrid[:source.shape[0],:source.shape[1]]
-            r=np.hypot(xx-params['sx'],yy-params['sy'])/params['sr']
-            alpha*=1-float(params['fnrgf_apply_mask'])/100*np.clip(1-np.abs(r-1)/.05,0,1)
+            alpha *= fnrgf_limb_mask(np.hypot(xx-params['sx'], yy-params['sy']), params)
         if revised and (name=='achf' and (not ael or p.get('achf_ael_parameters',{}).get('encoding','normalization')=='normalization') or name=='tangential' and params.get('tangential_encoding','normalization')=='normalization' or name=='fnrgf' and p.get('fnrgf_mode')=='continuous'):
             mapping=dict(mapping,normalization_revision='EIP revised 2026-11-08',compatibility='original implementation remains available')
         from .presentation import quantize_u16
@@ -716,11 +723,12 @@ class LayerEngine:
              mask_revisions(params):
             # Filters finish before we allocate the composition workspace. Keep
             # their cached outputs pinned and charged across the handoff.
+            workspace = source.size * 40 + protection_bytes(source.shape, params)
             if calculate:
-                computed = self.prepare(worker, source, params, assembly=source.size * 40)
+                computed = self.prepare(worker, source, params, assembly=workspace)
                 if not computed and requests(params):
                     print('[FUSION] Reusing calculated layers; no filters recalculated')
-            with self.memory.reserve('Layer composition', source.size * 40):
+            with self.memory.reserve('Layer composition', workspace):
                 result = self._render(worker, source, params, display, calculate, base)
                 self.memory.track(result)
                 return result
@@ -733,8 +741,9 @@ class LayerEngine:
         reveal=float(display.get('blend',1.))
         if not np.isfinite(reveal) or not 0 <= reveal <= 1:
             raise ValueError('Reveal must be between zero and one')
-        from .radial_profile import active_profile, mask_rows
+        from .radial_profile import active_profile, contrast_plane, mask_rows
         layers=[]
+        has_contrast = False
         for name,variant,p,enabled in requests(params):
             check_cancelled()
             amount=round(opacity(name,p,enabled)*reveal*255)/255
@@ -746,7 +755,10 @@ class LayerEngine:
             if layer is None:
                 return None
             if amount:
-                layers.append((layer['image'],layer['alpha'],layer['mode'],amount,active_profile(p, variant or name)))
+                image = contrast_plane(p, variant or name, layer['image'])
+                has_contrast |= image is not layer['image']
+                alpha = protected_alpha(source, p, name, layer['alpha'], self.memory, layer['image'])
+                layers.append((image,alpha,layer['mode'],amount,active_profile(p, variant or name)))
         # Every blend works per pixel: fixed row strips on helper threads, each strip
         # blending the layers in order, give the same values bit for bit.
         base=np.asarray(base)
@@ -754,10 +766,10 @@ class LayerEngine:
             # Mismatched canvases: whole-frame blending, with the same result or error as before.
             result=base.copy()
             for image,alpha,mode,amount,points in layers:
-                coverage = alpha.astype(float)/65535
+                coverage = alpha[:].astype(float)/65535
                 if points:
                     coverage *= mask_rows(params, points, base.shape[1], 0, len(base))/65535
-                result=blend(result,image.astype(float)/65535,coverage,mode,amount)
+                result=blend(result,image[:].astype(float)/65535,coverage,mode,amount)
             return result.astype(np.float32)
         result=np.empty(base.shape,np.float32)
         def strip(bounds):
@@ -772,7 +784,7 @@ class LayerEngine:
             result[y0:y1]=part
         # Keep the temporary radial distance/interpolation arrays bounded on
         # wide masters. Uniform curves take exactly the original strip path.
-        if any(layer[-1] for layer in layers):
+        if has_contrast or any(layer[-1] for layer in layers):
             rows = min(256, max(1, 262144 // base.shape[1]))
             map_in_threads(strip, row_strips(base.shape[0], rows))
         else:

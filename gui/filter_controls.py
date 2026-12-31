@@ -119,12 +119,19 @@ def add_controls(window):
     window.combo_fnrgf_mode.setToolTip('Continuous blends fitted brightness and spread between rings. Reference-compatible treats rings separately. Check at 100% for concentric bands.')
     window.sec_fnrgf.content_layout.insertWidget(0, window.combo_fnrgf_mode)
     window.combo_fnrgf_mode.currentIndexChanged.connect(lambda _: window.on_filter_slider_released(window.sec_fnrgf))
+    adaptive = window.chk_fnrgf_adaptive_fade = QCheckBox('Adaptive limb fade')
+    adaptive.setToolTip('Soften the inner edge using FNRGF brightness and the lunar boundary. Try a Boundary fade of 24 native pixels (6 preview pixels on a 6,000 px image). Narrow fades can strengthen arcs. Check both sides at 100%.')
+    layout = window.sec_fnrgf.content_layout
+    layout.insertWidget(layout.indexOf(window.sl_fnrgf_fade.parameter_row)+1, adaptive)
+    adaptive.toggled.connect(window.on_layer_mix_changed)
     def mode_changed():
         continuous = window.combo_fnrgf_mode.currentData() == 'continuous'
+        adaptive.setEnabled(continuous and window.sl_fnrgf_fade.value() > 0)
         for name in ('smooth', 'fade', 'ridge', 'robust'):
             slider = getattr(window, 'sl_fnrgf_'+name)
             slider.parameter_row.setEnabled(continuous)
     window.combo_fnrgf_mode.currentIndexChanged.connect(mode_changed)
+    window.sl_fnrgf_fade.valueChanged.connect(mode_changed)
     mode_changed()
     window.chk_rhef_symmetric = QCheckBox('Use the same exponent for both tails')
     window.chk_rhef_symmetric.setChecked(True)
@@ -190,6 +197,8 @@ def collect_controls(window):
         params['tangential_outer'] = 0.
     params['larson_sekanina_mode']=window.combo_larson_input.currentData()
     params['fnrgf_mode'] = window.combo_fnrgf_mode.currentData()
+    if window.chk_fnrgf_adaptive_fade.isChecked():
+        params['fnrgf_adaptive_fade'] = True
     params['mgn_sigmas'] = tuple(sl.value()/100 for sl in window.sl_mgn_sigmas)
     params['mgn_weights'] = tuple(sl.value()/100 for sl in window.sl_mgn_weights)
     params['wow_bilateral'] = window.sl_wow_bilateral.value()/10 if window.combo_wow_bilateral.currentIndex() else None
@@ -230,7 +239,7 @@ def add_advanced_mode(window, header_layout):
                 window.sl_wow_bilateral, window.combo_nrgf_partial_annuli,
                 window.combo_nafe_sigma, window.combo_nafe_window,
                 window.combo_rhef_mode, window.sl_rhef_rad, window.sl_rhef_bin,
-                window.chk_rhef_symmetric, window.chk_tangential_outer,
+                window.chk_rhef_symmetric, window.chk_tangential_outer, window.chk_fnrgf_adaptive_fade,
                 window.sl_achf_boost,
                 window.chk_statistics_lunar, window.chk_statistics_bright,window.chk_statistics_separate_ael,
                 window.sl_statistics_guard, window.sl_statistics_percentile,

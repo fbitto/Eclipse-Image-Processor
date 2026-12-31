@@ -106,7 +106,7 @@ def measure_export(memory, source_path):
             print('SAMPLED_PEAK_BYTES', json.dumps(peaks), flush=True)
 
 
-def run(folder, graded, normalization='revised', crop=None):
+def run(folder, graded, normalization='revised', crop=None, *, contrast=False, limb_width=0):
     if not __debug__:
         raise RuntimeError('Run validation without -O so all verification checks are enabled')
     folder = folder.absolute()
@@ -123,6 +123,15 @@ def run(folder, graded, normalization='revised', crop=None):
     original = digest(mono), digest(rgb)
     valid = np.isfinite(mono)
     params = filter_parameters(circle, mono.shape, source['preview'].shape, normalization)
+    if limb_width:
+        # The generator has a known circular gap. Leave observed pixels
+        # between it and the NRGF cutoff to exercise a real alpha transition.
+        params.update(limb=dict(mode='contour', axes=[*circle, circle[2], 0.]),
+                      limb_width_px=limb_width, nrgf_rad=11)
+    if contrast:
+        params['radial_contrast'] = dict(
+            nrgf=dict(enabled=True, points=[[1., .2], [1.3, .6], [2., 1.], [4., .75], [6., .3]]),
+            fnrgf=dict(enabled=True, points=[[1., .8], [2., .45], [3., 1.]]))
     params.update(valid_mask=valid, statistics_mask=valid)
     display = {}
     background = None
@@ -210,6 +219,8 @@ if __name__ == '__main__':
                         help='Use the roadmap reference (revised) or the GUI default (compatible)')
     parser.add_argument('--crop-first', nargs=4, type=int, metavar=('X', 'Y', 'WIDTH', 'HEIGHT'),
                         help='Load the full master and calculate filters on this native rectangle')
+    parser.add_argument('--contrast', action='store_true', help='Exercise independent NRGF and FNRGF contrast curves')
+    parser.add_argument('--limb-width', type=float, default=0, help='Test the inner transition in native pixels')
     args = parser.parse_args()
     crop = ExportCrop(*args.crop_first, mode='first') if args.crop_first else None
-    run(args.folder, args.graded, args.normalization, crop)
+    run(args.folder, args.graded, args.normalization, crop, contrast=args.contrast, limb_width=args.limb_width)

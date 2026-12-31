@@ -140,7 +140,7 @@ def decode_source(file_path):
     retained = sum(a.nbytes for a in (full, source_rgb, coverage, thumbnail) if a is not None)
     log('IMAGE', f'Original {w} × {h} | Retained {retained/2**20:.1f} MiB')
     return Original(file_path, full, source_rgb, white, header, metadata, coverage, thumbnail, img.dtype,
-                    1 if img.ndim == 2 else min(img.shape[0], img.shape[-1]))
+                    1 if img.ndim == 2 else min(img.shape[0], img.shape[-1]), thumbnail_stride=stride)
 
 
 def prepare_source(original, crop, geometry, detect_limb):
@@ -208,6 +208,8 @@ def render_snapshot(job):
         scratch += rgb.size * 12
     if job.get('prominences_enabled') and job.get('original_rgb') is not None:
         scratch += job['original_rgb'].size * 16
+        if job.get('inspection') is not None:
+            scratch += 32*1024**2 + job['original_rgb'].shape[0]*job['original_rgb'].shape[1]*2
     with memory.pin(source, job.get('source_identity'), rgb, job.get('original_rgb'),
                     job.get('fallback')), memory.reserve('Preview', scratch):
         from core.result_cache import mask_revisions
@@ -307,10 +309,25 @@ def _render_snapshot(job, params):
     final = finish_presentation(final, engine.edge_alpha(source, params))
     if job.get('prominences_enabled') and job.get('original_rgb') is not None:
         from core.prominences import prominence_settings, prominence_layer
+        from core.prominence_inspection import inspect, saturation_colours
         original=job['original_rgb']
-        settings=prominence_settings(original,job['psb_params'],job['prominence_exposure_ev'], job.get('prominence_saturation', 1.), job.get('prominence_contrast', 1.), job.get('prominence_edge_softness', 3.))
+        inspection = job.get('inspection')
+        natural = job.get('natural_prominences', False)
+        settings = prominence_settings(
+            original, job['psb_params'], job['prominence_exposure_ev'], job.get('prominence_saturation', 1.),
+            job.get('prominence_contrast', 1.), job.get('prominence_edge_softness', 3.),
+            natural=natural or inspection is not None, fine_tones=job.get('prominence_fine_tones', False))
+        settings['natural'] = natural
         # Select before reduction: averaging RGB first can erase thin red structures.
-        image,mask=prominence_layer(original,job['psb_params'],settings,masked_only=True)
+        layers = prominence_layer(original, job['psb_params'], settings, masked_only=True,
+                                  both_masks=inspection is not None)
+        image, mask = layers[:2]
+        job['prominence_colours'] = saturation_colours(original, mask, settings)
+        if inspection is not None:
+            proof = inspect(original, final, job['psb_params'], settings, image, layers[1:], *inspection)
+            job['prominence_proof'] = proof
+            engine.memory.track(*proof['coordinates'], *(a for a in proof['views'] if a is not None))
+        del layers
         coverage=mask.astype(np.float32)/65535.
         reduced=source.shape != original.shape[:2]
         size=(source.shape[1],source.shape[0])

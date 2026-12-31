@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>At the lunar limb · EIP</title>
+<style>
+*{box-sizing:border-box}body{background:#121519;color:#ece9e1;max-width:1600px;margin:auto;padding:1.2rem;font:15px/1.45 system-ui}
+h1{font-size:1.5rem;margin:0} header,nav{display:flex;align-items:center;gap:.7rem;flex-wrap:wrap;margin-bottom:.6rem}
+small,summary{color:#bdc6cf}select,button{background:#222830;color:inherit;border:1px solid #49515b;border-radius:6px;padding:.45rem;max-width:100%;font:inherit}
+button,summary{cursor:pointer}a,output,b{color:#ffc480}a{margin-right:1rem}input{flex:1;accent-color:#ffc480}
+#view{height:61vh;overflow:auto;background:black;cursor:grab;touch-action:none}
+#frame{margin:auto;position:relative}img{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+#edge{position:absolute;height:100%;width:1px;background:#ffe4b388}
+#stats{overflow-x:auto}table{border-collapse:collapse;font-variant-numeric:tabular-nums}td,th{padding:.25rem .55rem;border-bottom:1px solid #333;text-align:right}th:first-child{text-align:left}
+p{margin:.5rem 0}#note{min-height:1.5em;color:#bac4ce}button:hover{border-color:#ffc480}
+</style>
+<header><h1>At the lunar limb</h1><small>CoronaHDR × EIP &nbsp; / &nbsp; L7.15 &nbsp; / &nbsp; private study</small></header>
+<nav>
+<select id="camera" aria-label="Acquisition"><option value="A">Nikon Z50 II</option><option value="J">Canon EOS 90D</option><option>Sony</option><option>EcMov</option></select>
+<select id="group" aria-label="Study"><option value="crop">Native crops</option><option value="blind">Anonymous pairs</option><option value="field">Full field</option><option value="maps">Diagnostics</option></select>
+<label>A <select id="left"></select></label><label>B <select id="right"></select></label>
+<button id="reveal" hidden>Reveal order</button>
+<select id="zoom" aria-label="Zoom"><option value="0">Fit</option><option value="1">1:1</option><option value="2">2×</option><option value="4">4×</option><option value="8">8×</option></select>
+<output id="scale"></output></nav>
+<div id="view" tabindex="0" aria-label="Comparison. Drag to pan, press space to switch"><div id="frame">
+<img id="a" alt="A"><img id="b" alt="B"><div id="edge"></div></div></div>
+<nav><button id="onlyA">A</button><input id="split" type="range" min="0" max="100" value="50" aria-label="A B split">
+<button id="onlyB">B</button><button id="blink">Switch · space</button><button id="reset">50 / 50</button></nav>
+<p id="note"></p>
+<div id="stats"></div><p id="links"></p>
+<details><summary>How to read these images</summary>
+<p>Choose a zoom and drag to inspect both images together. One image pixel spans one CSS pixel at 1:1. Use A or B to view the same point without a divider. Full fields may take a few seconds. Black gaps have no contributing data.</p>
+<p>The stack uses Continuous FNRGF then RHEF at 40% each. Singles, mixtures and radial trials use the 2.5 px transition. Mixed layers share an opacity chosen to match outer gradient RMS. Texture includes noise. The master has a separate asinh display. Print is an artistic darkening and desaturation. These are comparison PNGs, not linear observations.</p>
+<p>Response is the full blend change around middle gray. Alpha shows the original unprotected mask. Signed differences use the off stack as zero. Detail is the signed residual from a 3 px normalized Gaussian ×6. Grain is absolute 0.8 px residual ×20 and includes real texture. Deficit is estimated missing optical support ×5 in the first 32 px. It is zero outside the test region and on missing samples. Normal encodes the contour direction in gray.</p></details>
+<script>
+const data=/*DATA*/;
+const $=id=>document.getElementById(id);
+const view=$('view'),frame=$('frame'),split=$('split'),left=$('left'),right=$('right');
+const labels={off:'Transition off',soft:'2.5 px',light:'20% each · 2.5 px',linear:'Linear 6 px',wide:'Smooth 8 px',split:'Two scales 8 / 16 px',direction:'Normal dependent',radial:'Radial opacity',contrast:'FNRGF radial contrast',nafeMix:'Stack + NAFE',wowMix:'Stack + WOW',achfMix:'Stack + adaptive ACHF',continuous:'Continuous FNRGF',fnrgf:'Reference FNRGF',base:'EIP base',master:'Linear HDR · asinh',field:'Full · off',protected:'Full · 2.5 px',taper:'Full · radial taper',print:'Artistic print'};
+const name=k=>labels[k]||k.replaceAll('_',' ').toUpperCase();
+let camera,group,keys,drag,shown=false,epoch=0;
+function choose(){
+ camera=$('camera').value;
+ const real=['A','J'].includes(camera);
+ $('group').options[2].disabled=!real;
+ if(!real && $('group').value==='field') $('group').value='crop';
+ group=$('group').value;
+ shown=false;
+ $('reveal').hidden=group!=='blind';
+ const crops=Object.keys(data[camera].metrics);
+ keys=group==='blind'?data[camera].labels:group==='field'?['field','protected','taper','print']:['off','soft','master','base',...crops.slice(2)];
+ if(group==='maps'){
+  keys=['off','soft','normal'];
+  for(const k of ['soft','linear','wide','split','contrast','radial','off'])
+   for(const kind of ['Delta','Gain','Detail','Grain']) keys.push(k+kind);
+  for(const k of crops.slice(12)) keys.push(k+'Alpha',k+'Response');
+  if(real) keys.push('deficit0','deficit1');
+ }
+ for(const menu of [left,right]){
+  menu.length=0;
+  keys.forEach((key,i)=>menu.add(new Option(group==='blind'?'View '+(i+1):name(key),key)));
+ }
+ right.selectedIndex=1;
+ $('zoom').value=0;
+ draw();
+}
+function slide(value){
+ if(value!==undefined)split.value=value;
+ $('b').style.clipPath='inset(0 0 0 '+split.value+'%)';
+ $('edge').style.left=split.value+'%';
+ $('edge').hidden=+split.value===0||+split.value===100;
+}
+function zoom(center=false){
+ const img=$('a');
+ if(!img.naturalWidth)return;
+ const x=center?.5:(view.scrollLeft+view.clientWidth/2)/Math.max(frame.offsetWidth,view.clientWidth);
+ const y=center?.5:(view.scrollTop+view.clientHeight/2)/Math.max(frame.offsetHeight,view.clientHeight);
+ const z=+$('zoom').value||Math.min(view.clientWidth/img.naturalWidth,view.clientHeight/img.naturalHeight);
+ frame.style.width=img.naturalWidth*z+'px';frame.style.height=img.naturalHeight*z+'px';
+ view.scrollLeft=frame.offsetWidth*x-view.clientWidth/2;view.scrollTop=frame.offsetHeight*y-view.clientHeight/2;
+ frame.style.imageRendering=z>1?'pixelated':'auto';
+ $('scale').textContent=img.naturalWidth+' × '+img.naturalHeight+' · '+Math.round(z*100)+'%';
+}
+function measurements(){
+ const blind=group==='blind'&&!shown;
+ const pair=[left.value,right.value];
+ const metrics=pair.map(k=>data[camera].metrics[k]);
+ $('note').textContent=blind?'Anonymous order. Inspect both limbs and the prominence before revealing.':pair.map((k,i)=>(i?'B · ':'A · ')+name(k)).join('     /     ');
+ $('stats').innerHTML='';$('links').innerHTML='';
+ if(blind)return;
+ if(metrics.every(Boolean)&&group!=='maps'){
+  let html='<table>';
+  for(const [field,title,cols] of [['bands','Gap distance · px',[0,1,2,4,8,16,32,64,'128+']],['sectors','Inner 16 px · sector',[0,1,2,3,4,5,6,7]]]){
+   html+='<tr><th>'+title+'</th>'+cols.map(x=>'<th>'+x+'</th>').join('')+'</tr>';
+   metrics.forEach((m,i)=>html+='<tr><th>'+(i?'B':'A')+' · mean %</th>'+m[field].map(x=>'<td>'+(x??'–')+'</td>').join('')+'</tr>');
+  }
+  $('stats').innerHTML='<p>'+metrics.map((m,i)=>(i?'B':'A')+' · inner 32 px step p99 <b>'+m.jump+' pp</b>, outer detail <b>'+m.outer+'%</b>').join(' &nbsp; / &nbsp; ')+'</p>'+html+'</table>';
+ }
+ const files=['appearance','profiles','onset','adaptive','layers','gates','cutoff96','geometry','sector'].map(f=>camera+'/'+f);
+ if(['A','J'].includes(camera))files.push(...['edge','held','optical-real','registration'].map(f=>'opt'+camera+'/'+f));
+ files.push('intervals','references','optical-truth','wide-truth','variable-truth','phase/sampling');
+ $('links').innerHTML=files.map(f=>'<a href="'+f+'.csv">'+f.split('/').pop()+'</a>').join(' ');
+ if(group==='blind')$('links').innerHTML+='<a href="'+camera+'/blind.png">Native strips</a><a href="'+camera+'/reveal.txt">Order</a>';
+}
+async function draw(){
+ const rev=++epoch;
+ const path=k=>(k.startsWith('deficit')?'opt':'')+camera+'/'+k+'.png';
+ const urls=[path(left.value),path(right.value)];
+ frame.style.visibility='hidden';$('note').textContent='Loading…';$('stats').innerHTML='';$('links').innerHTML='';
+ try{
+  const images=await Promise.all(urls.map(async url=>{const img=new Image();img.src=url;await img.decode();return img}));
+  if(rev!==epoch)return;
+  if(images[0].naturalWidth!==images[1].naturalWidth||images[0].naturalHeight!==images[1].naturalHeight)throw Error('Different grids');
+  const center=$('a').naturalWidth!==images[0].naturalWidth;
+  $('a').src=urls[0];$('b').src=urls[1];
+  await Promise.all([$('a').decode(),$('b').decode()]);
+  if(rev!==epoch)return;
+  zoom(center);slide();measurements();frame.style.visibility='visible';
+ }catch(e){if(rev===epoch)$('note').textContent='Unable to load this pair. '+e}
+}
+$('camera').onchange=$('group').onchange=choose;
+left.onchange=right.onchange=draw;
+$('zoom').onchange=()=>zoom();window.onresize=()=>zoom();
+$('reveal').onclick=()=>{shown=true;measurements()};
+split.oninput=()=>slide();$('onlyA').onclick=()=>slide(100);$('onlyB').onclick=()=>slide(0);$('reset').onclick=()=>slide(50);
+$('blink').onclick=()=>slide(+split.value>=50?0:100);
+document.onkeydown=e=>{if(e.code==='Space'&&!e.repeat&&!['INPUT','SELECT'].includes(e.target.tagName)){e.preventDefault();$('blink').click()}};
+view.onpointerdown=e=>{view.setPointerCapture(e.pointerId);drag=[view.scrollLeft+e.clientX,view.scrollTop+e.clientY]};
+view.onpointermove=e=>{if(drag){view.scrollLeft=drag[0]-e.clientX;view.scrollTop=drag[1]-e.clientY}};
+view.onlostpointercapture=()=>drag=null;
+choose();
+</script></html>

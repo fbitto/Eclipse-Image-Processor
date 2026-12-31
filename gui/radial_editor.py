@@ -8,7 +8,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox,
     QDoubleSpinBox, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget)
 
 from core.layer_engine import LABELS, ORDER, VARIANTS, requests
-from core.radial_profile import opacity_curve
+from core.radial_profile import CONTRAST_LAYERS, opacity_curve
 from .components import InWindowTooltips
 
 _UNIFORM = [[1., 1.], [2., 1.], [4., 1.], [6., 1.]]
@@ -20,7 +20,7 @@ class Graph(QWidget):
         self.editor = editor
         self.drag = False
         self.setMinimumSize(380, 170)
-        self.setToolTip('Drag a point to change its radius and opacity. Use the fields below for precise values.')
+        self.setToolTip('Drag a point to change its radius and weight. Use the fields below for precise values.')
 
     def plot(self):
         return QRectF(self.rect()).adjusted(42, 12, -22, -28)
@@ -76,9 +76,9 @@ class Graph(QWidget):
 class RadialEditor(QDialog):
     def __init__(self, window, params):
         super().__init__(window)
-        self.setWindowTitle('Radial opacity')
+        self.setWindowTitle('Radial curves')
         self.main_window = w = window
-        self.original = deepcopy(w.radial_profiles)
+        self.original = deepcopy((w.radial_profiles, w.radial_contrast))
         self.clip = None
         self.timer = QTimer(self)
         self.timer.setSingleShot(True)
@@ -94,13 +94,20 @@ class RadialEditor(QDialog):
             self.layers.addItem(label + (' · active' if k in active else ''), k)
         if active:
             self.layers.setCurrentIndex(self.layers.findData(active[0]))
-        layout.addWidget(self.layers)
+        selector = QHBoxLayout()
+        layout.addLayout(selector)
+        selector.addWidget(self.layers, 1)
+        self.kind = QComboBox()
+        self.kind.addItems(['Opacity', 'Contrast'])
+        self.kind.setAccessibleName('Radial control')
+        self.kind.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.kind.setToolTip('Each layer has opacity. NRGF and FNRGF also have independent contrast.')
+        selector.addWidget(self.kind)
         self.note = QLabel()
         self.note.setWordWrap(True)
-        self.note.setToolTip('Global opacity sets the maximum strength. The curve scales this maximum at each radius.')
         layout.addWidget(self.note)
         self.readout = QLabel()
-        self.readout.setToolTip('Approximate opacity at the selected point with full coverage, before rounding. Inactive layers remain off.')
+        self.readout.setToolTip('Value at the selected point before rounding. Inactive layers remain off.')
         layout.addWidget(self.readout)
         self.graph = Graph(self)
         layout.addWidget(self.graph)
@@ -131,6 +138,7 @@ class RadialEditor(QDialog):
             box.setSingleStep(.05 if box is self.radius else 1)
             box.setSuffix(suffix)
             box.setToolTip(tip)
+            box.lineEdit().setToolTip(tip)
             box.valueChanged.connect(self.changed)
             line.addWidget(box)
         self.add = button(line, '+', 'Insert a point on the curve after the selected point.', self.insert)
@@ -138,8 +146,8 @@ class RadialEditor(QDialog):
         line = row()
         self.bypass = QCheckBox('Bypass')
         self.show_mask = QCheckBox('Show mask')
-        self.bypass.setToolTip('Temporarily use the global opacity everywhere while retaining these points.')
-        self.show_mask.setToolTip('Inspect the curve alone on the canvas. White means full layer opacity, black means zero.')
+        self.bypass.setToolTip('Temporarily use 100% of this control everywhere. Keep the points.')
+        self.show_mask.setToolTip('Inspect the curve alone on the canvas. White means 100% and black means 0% of the selected control.')
         self.bypass.toggled.connect(self.changed)
         self.show_mask.toggled.connect(w.image_label.update)
         line.addWidget(self.bypass)
@@ -147,7 +155,7 @@ class RadialEditor(QDialog):
         button(line, 'Copy', 'Copy these points to use on another layer.', self.copy)
         self.paste = button(line, 'Paste', 'Replace this curve with the copied points.', lambda: self.replace(self.clip))
         self.paste.setEnabled(False)
-        button(line, 'Uniform', 'Remove the curve and use 100% of global opacity at all radii.', self.reset)
+        button(line, 'Uniform', 'Reset only this curve to 100% at all radii.', self.reset)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
@@ -156,6 +164,7 @@ class RadialEditor(QDialog):
                             else 'Discard all curve edits from this dialog.')
         layout.addWidget(buttons)
         self.layers.currentIndexChanged.connect(self.load)
+        self.kind.currentIndexChanged.connect(self.load)
         self.load()
         w.image_label.radial_editor = self
         w.image_label.update()
@@ -163,13 +172,28 @@ class RadialEditor(QDialog):
 
     def load(self):
         self.key = self.layers.currentData()
-        record = self.main_window.radial_profiles.get(self.key, {})
+        multiply = self.key in CONTRAST_LAYERS
+        self.kind.setEnabled(multiply)
+        if not multiply:
+            with QSignalBlocker(self.kind):
+                self.kind.setCurrentIndex(0)
+        self.contrast = self.kind.currentIndex() == 1
+        self.profiles = self.main_window.radial_contrast if self.contrast else self.main_window.radial_profiles
+        record = self.profiles.get(self.key, {})
         with QSignalBlocker(self.bypass):
             self.bypass.setChecked(not record.get('enabled', True))
         self.points = deepcopy(record.get('points', _UNIFORM))
-        self.note.setText('Multiply can change overall brightness as opacity falls. Check for bright rings.'
-                          if self.key in ('fnrgf', 'nrgf') else
-                          'Opacity is relative to the layer slider. The nearest endpoint applies beyond the curve.')
+        self.weight.setToolTip('Percentage of the original contrast around mid-gray.' if self.contrast
+                               else 'Percentage of this layer’s global opacity.')
+        self.weight.lineEdit().setToolTip(self.weight.toolTip())
+        if self.contrast:
+            self.note.setText('0% gives mid-gray and still darkens the image. Contrast is applied to exported '
+                              'layer pixels. Save the project to edit it again.')
+        elif multiply:
+            self.note.setText('Lower opacity can brighten the corona. Try Contrast to soften detail with less brightening.')
+        else:
+            self.note.setText('Opacity is relative to the layer slider. The nearest endpoint applies beyond the curve.')
+        self.note.setToolTip(self.note.text())
         self.refresh(0)
 
     def rescale(self):
@@ -200,7 +224,9 @@ class RadialEditor(QDialog):
     def redraw(self):
         amount = self.maximums[self.key]
         factor = 100 if self.bypass.isChecked() else self.weight.value()
-        self.readout.setText(f'{self.radius.value():g} R   ·   {amount:g}% × {factor:g}%   ≈   {amount*factor/100:.2f}% opacity')
+        value = (f'{factor:g}% contrast' if self.contrast else
+                 f'{amount:g}% × {factor:g}%   ≈   {amount*factor/100:.2f}% opacity')
+        self.readout.setText(f'{self.radius.value():g} R   ·   {value}')
         self.graph.update()
         self.main_window.image_label.update()
 
@@ -229,13 +255,13 @@ class RadialEditor(QDialog):
         self.changed()
 
     def reset(self):
-        self.main_window.radial_profiles.pop(self.key, None)
+        self.profiles.pop(self.key, None)
         self.load()
         self.timer.start(180)
 
     def changed(self):
         self.points[self.index] = [self.radius.value(), self.weight.value()/100]
-        self.main_window.radial_profiles[self.key] = dict(enabled=not self.bypass.isChecked(),
+        self.profiles[self.key] = dict(enabled=not self.bypass.isChecked(),
                                                      points=deepcopy(self.points))
         self.add.setEnabled(len(self.points) < 16 and self.radius.value()+.0001 <= self.radius.maximum())
         if not self.graph.drag:
@@ -274,6 +300,6 @@ class RadialEditor(QDialog):
         self.main_window.image_label.radial_editor = None
         self.main_window.image_label.update()
         if not result:
-            self.main_window.radial_profiles = self.original
+            self.main_window.radial_profiles, self.main_window.radial_contrast = self.original
         self.main_window.render_matrix_to_screen()
         super().done(result)

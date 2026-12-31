@@ -119,8 +119,10 @@ def export_plan(engine, source, params, rgb, layers, folder, crop=None, post=Fal
                    prominences=prominences, dark=dark, calibrate=calibrate,
                    correction=correction, grade_radius=grade_radius)
     retained = sum(task.output for task in tasks)
-    regular = assembly_bytes(pixels, rgb, psb, post, room=float('inf'), **options)
-    assembly = assembly_bytes(pixels, rgb, psb, post, room=room-copy-shared-retained, **options)
+    from .limb_protection import protection_bytes
+    protection = protection_bytes(source.shape, params)
+    regular = protection + assembly_bytes(pixels, rgb, psb, post, room=float('inf'), **options)
+    assembly = protection + assembly_bytes(pixels, rgb, psb, post, room=room-copy-shared-retained-protection, **options)
     if correction and not compact:
         assembly += 128 * output
     final, temporary = _disk_bytes(output, rgb, layers, len(filters), masks, linear=linear,

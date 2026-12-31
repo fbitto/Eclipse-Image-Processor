@@ -9,7 +9,7 @@ from core.export_crop import ExportCrop
 from core.export_estimate import forecast
 from core.layer_engine import LayerEngine, VARIANTS
 from core.pipeline import prepare_parameters
-from core.radial_profile import layer_mask, mask_rows, opacity_curve, validate_profiles
+from core.radial_profile import contrast_plane, layer_mask, mask_rows, opacity_curve, validate_profiles
 
 
 class RadialTests(unittest.TestCase):
@@ -96,6 +96,66 @@ class RadialTests(unittest.TestCase):
         expected = 1 - alpha/65535 * (128/255) * (layer_mask(p, 'mgn', source.shape)/65535)
         np.testing.assert_allclose(result, expected, rtol=1e-7)
         self.assertTrue((alpha[1:] == 32768).all())
+
+    def test_contrast_uses_native_pixel_centers_and_preserves_input(self):
+        from core.psb_stream import RowPlane
+        from tempfile import TemporaryDirectory
+        p = dict(sx=7.25, sy=4.75, sr=3., radial_contrast=dict(nrgf=self.profile))
+        image = np.random.default_rng(6).integers(0, 65536, (15, 27), dtype=np.uint16)
+        original = image.copy()
+        validate_profiles(p['radial_contrast'], contrast=True)
+        with self.assertRaises(ValueError):
+            validate_profiles(dict(wow=self.profile), contrast=True)
+        self.assertIs(contrast_plane(p, 'fnrgf', image), image)
+        weights = mask_rows(p, self.profile['points'], 27, 0, 15)/65535.
+        expected = np.rint((.5 + weights*(image/65535.-.5))*65535).astype(np.uint16)
+        preview = prepare_parameters(p, image.shape, (5, 3), (5, 3))
+        np.testing.assert_array_equal(contrast_plane(preview, 'nrgf', image[1::3, 4::9])[:],
+                                      expected[1::3, 4::9])
+        with TemporaryDirectory() as folder:
+            cropped = ExportCrop(3, 2, 15, 9)
+            plane = contrast_plane(p, 'nrgf', RowPlane.stage(folder, image))
+            np.testing.assert_array_equal(cropped.cut(plane)[:], cropped.cut(expected))
+        np.testing.assert_array_equal(image, original)
+        self.profile['enabled'] = False
+        self.assertIs(contrast_plane(p, 'nrgf', image), image)
+        self.profile.update(enabled=True, points=[[1, 1], [3, 1]])
+        self.assertIs(contrast_plane(p, 'nrgf', image), image)
+
+    def test_zero_contrast_uses_strength_adjusted_midpoint(self):
+        points = dict(enabled=True, points=[[1, 0], [3, 0]])
+        p = dict(self.params, radial_contrast=dict(fnrgf=points))
+        pixels = np.array([[0, 2048, 65535]], dtype=np.uint16)
+        for strength, expected in ((100, 32768), (50, 49151), (0, 65535)):
+            plane = contrast_plane(dict(p, fnrgf_str=strength), 'fnrgf', pixels)
+            np.testing.assert_array_equal(plane[:], expected)
+
+    def test_contrast_only_edit_and_cancel_reuse_cached_filter(self):
+        from core.filters import FilterWorker
+        from core.cancellation import ProcessingCancelled
+        from core.memory import MemoryBudget
+        engine = LayerEngine(MemoryBudget(limit=1 << 30))
+        source = np.random.default_rng(13).random((128, 160), dtype=np.float32)
+        params = dict(sx=80., sy=64., sr=20., nrgf_enabled=True, nrgf_opacity=40,
+                      valid_mask=np.isfinite(source))
+        worker = FilterWorker()
+        def render():
+            return engine.render(worker, source, params, {}, base=source)
+        original = render()
+        cached = engine.layer(worker, source, params, 'nrgf', calculate=False)
+        pixels = cached['image'].copy()
+        with patch.object(engine, '_calculate', side_effect=AssertionError('cache miss')):
+            params['radial_contrast'] = dict(nrgf=self.profile)
+            with patch('core.radial_profile.check_cancelled', side_effect=ProcessingCancelled):
+                with self.assertRaises(ProcessingCancelled):
+                    render()
+            self.assertFalse(engine.memory.pins)
+            self.assertEqual(engine.memory.reserved, 0)
+            changed = render()
+            self.assertTrue(np.any(original != changed))
+            np.testing.assert_array_equal(cached['image'], pixels)
+            self.profile['enabled'] = False
+            np.testing.assert_array_equal(render(), original)
 
     def test_forecast_observes_native_cache_and_crop_first(self):
         from core.filters import FilterWorker

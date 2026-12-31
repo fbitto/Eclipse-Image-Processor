@@ -10,6 +10,8 @@
 
 When you open an image directly, **Prepare Image** normally opens before disk detection and filtering. Opening an [EIP project](settings.md) restores its working area instead. Drag to draw a rectangle, adjust its edges or enter native pixel coordinates measured from the top left. Use **Preview brightness** to find faint streamers. The slider affects only the editor. **Apply Crop** sets the working area. **Use Full Image** keeps the entire frame.
 
+After selecting a smaller area, click **Center on Sun** to move the rectangle without resizing it. The image edges limit how far it can move. **Prepare Image** uses the solar center from verified CoronaHDR metadata when available. Otherwise it estimates the center from the lunar disk in the thumbnail. The Sun and Moon can be offset, so check the framing before applying. If detection fails, the selection stays in place. **Edit Source Crop** uses the current solar coordinates.
+
 Use **Undo** and **Redo** in **Prepare Image** or **Edit Source Crop** to revisit up to 100 changes to the rectangle and aspect lock. Each drag counts as one change. The buttons show the keyboard shortcuts in their tooltips. Zoom, preview brightness, sky sample visibility and the choice of preview stay as you set them. Making a new crop edit after Undo clears the redo history. Closing the dialog clears its history, so use **Reset** to preview the full frame before deciding whether to apply it.
 
 ### Revise a filtered crop
@@ -24,15 +26,21 @@ The editor remembers the last three selections with a filtered preview until you
 
 Switch to **Original** to compare or adjust the rectangle without running filters. This cancels pending preview work. Switch back to **Filtered** to resume. Applying from either view keeps the cached filtered preview if it matches the selected rectangle. Live updates skip external NXT processing. Applying the change prepares the source again with the selected settings, including NXT. With automatic calculation disabled, press **Calculate** for the new filter result.
 
-When editing an existing crop, include both the solar and lunar centers. If either center falls outside the rectangle, EIP pauses preview calculations and disables **Apply Crop** in both views. Choose **Center on Sun** or enlarge the rectangle to continue. The initial **Prepare Image** dialog runs before disk detection, so it checks only the minimum size of 4 × 4 pixels.
+When editing an existing crop, include both the solar and lunar centers. If either center falls outside the rectangle, EIP pauses preview calculations and disables **Apply Crop** in both views. Choose **Center on Sun** or enlarge the rectangle to continue. The initial **Prepare Image** dialog checks only the minimum size of 4 × 4 pixels. Centering is optional and leaves the full-resolution geometry check until after you confirm the crop.
 
 ### Keep enough sky for the fit
 
-Leave sky around the corona. EIP rebuilds regular grids for the new frame. It keeps manual sky samples in their original positions and hides any whose sampling patches cross the frame edge or the corona exclusion circle. The editor shows how many positions are active, restored or hidden. Larger frames use larger patches, so expanding the frame can restore some samples and hide others.
+Leave sky around the corona. The default automatic grid uses **5 × 5** candidate positions on the full image and **15 × 15** on a source crop. Restoring the full frame returns the automatic default to 5 × 5. The exclusion radius stays the same. You can choose a different density under **Background Gradient → Samples per row**.
+
+EIP rebuilds regular grids for the new frame. It keeps manual sky samples in their original positions and hides any whose sampling patches cross the frame edge or the corona exclusion circle. The editor shows how many positions are active, restored or hidden. Larger frames use larger patches, so expanding the frame can restore some samples and hide others.
 
 In **Edit Source Crop**, turn on **Sky samples** to inspect the proposed frame in either **Filtered** or **Original**. Green squares mark retained samples or automatic grid positions. Cyan plus signs show manual samples that would return, and pink crosses show those that would remain hidden or become hidden. The dashed circle marks the corona exclusion radius. Drag the crop edges to see the markers update, even when too few samples fit to apply the crop. These guides are off by default and never appear in exports. To add or remove positions, use **Background Gradient → Show / edit sky samples** in the main window.
 
-Only active samples contribute to the fit. Background equalization needs at least six positions for a plane or twelve for a quadratic surface. Neutral color grading needs six when trimming manual samples and can retry a sparse automatic grid at higher density. The editor checks positions only. The fit can still fail if samples are clustered, contaminated or missing too many pixels.
+![A 1,600 × 1,600 crop with 48 green sky sample markers in the corners outside the dashed exclusion circle](images/crop-sky-samples.png)
+
+*On this crop the 15 × 15 grid leaves 48 candidate positions outside the exclusion circle. The 5 × 5 grid leaves 12.*
+
+The editor checks each patch at its rounded native pixel position and counts duplicates only once. The fit can still reject patches with fewer than 90% valid pixels or contaminated sky. Background equalization needs at least six well-spaced positions for a plane or twelve for a quadratic surface. Neutral color grading needs six when trimming manual samples and can retry a sparse automatic grid at higher density.
 
 **Restore Full Image** recovers the original frame. Hidden samples return when their patches fit again, including after saving and reopening settings. Samples you delete stay deleted. **Regenerate samples** and changes to grid density or exclusion radius replace the whole sample set, including hidden positions. Older settings can only restore positions they recorded.
 
@@ -52,7 +60,7 @@ An amber ring spins in the lower-right corner during preview calculations and re
 
 **Cancel preview** stops filter calculation at the next safe point. The button disappears during the final render. [Export](psb-export.md) uses the same three-second delay.
 
-**Fit** normally calculates on a preview up to 1,500 pixels on its longest side. Check **Full-resolution preview** to calculate at native resolution while fitting the result to the window. **50%** always calculates at half the working width and height, even with that box checked. **100%** and **200%** request native calculations. Wait for the view to be ready. At 100%, one image pixel occupies one physical screen pixel. At 200%, the same pixel occupies a 2 × 2 block. Zooming in adds no new evidence.
+**Fit** normally calculates on a preview up to 1,500 pixels on its longest side. Check **Full-resolution preview (Fit)** to calculate at native resolution while fitting the result to the window. Fixed zoom levels disable this checkbox and preserve your choice for when you return to Fit. **50%** always calculates at half the working width and height, even with that box checked. **100%** and **200%** request native calculations. Wait for the view to be ready. At 100%, one image pixel occupies one physical screen pixel. At 200%, the same pixel occupies a 2 × 2 block. Zooming in adds no new evidence.
 
 At 50%, 100% or 200%, drag, scroll or use arrow keys to pan. While cropping or editing sky samples, use middle-drag for panning. Ctrl-click / Command-click moves the disk center. Returning to Fit restores fast numerical editing unless **Full-resolution preview** is checked.
 
@@ -98,11 +106,88 @@ In Expert mode, **Protect emission (experimental)** uses linear RGB to mask prob
 
 The optional **Lunar guard** adds a statistics exclusion in native pixels. The default is zero. No mode fills unavailable data. The controls and reference geometry travel with version 5 projects. Reopen with the original source and matching CoronaHDR settings when using coverage or the conservative margin.
 
+### CoronaHDR coverage and motion
+
+Open a master with its verified companion. In **Solar Disk Geometry**, choose **Inspect CoronaHDR coverage and motion**. The inspector reads the current working image and settings. It leaves the image, filter settings, undo history, project and exports unchanged. An export-only crop does not change this view.
+
+1. Choose **Limb** or **Full**. Scroll to zoom, drag to pan and click to pin a pixel. Click again to resume following the pointer. Zoom in to inspect narrow features that can disappear in a reduced view. The readout uses native pixel centers and shows original coordinates for a source crop.
+2. Compare the **white measured gap**, **yellow solar reference** and **cyan lunar track**. Cyan dots mark measured centers. Choose an exposure to see its fitted circle and offsets from the current solar center and radius. Exposure numbers are CoronaHDR input indices in integration order. Elapsed times appear when supplied. The actual stacked gap can be elliptical or irregular. Track motion includes fit and registration uncertainty. A shared Sun and Moon estimate needs an independent solar check.
+3. Use **Detector coverage** to see where at least half the accepted frames covered the detector position. Violet marks the region occulted in some exposures and observed in others. **Contributing frames** counts positive weights. **Exposure diversity** counts distinct known shutter times, including repeated times only once. **Selected exposure** highlights where that frame contributed within the swept region. The companion records individual contributions only there. An unknown count outside this region does not mean zero. Older companions may have only detector coverage.
+4. Choose **Filter support** and select a filter or ACHF variant. Teal pixels qualify for statistics and output, amber for output alone, and blue for statistical input alone. The masks reflect the selected boundary, coverage, exclusions and applicable solar limits. An eligible sample can still lack enough neighbors or ring samples. For actual layer transparency, calculate an active filter with **Full-resolution preview** first. Reopen the inspector and choose **Native layer alpha** for a matching cached layer marked **native**. This shows alpha before the limb transition, radial opacity and blending.
+5. Choose **Unresolved saturation** when the companion provides this map. Orange marks a missing pixel where every eligible view carried a saturation flag. Teal marks an observed sample, even if some frames clipped. Other missing samples stay black. Zoom in and hide the white gap outline to see small islands. A missing map leaves the cause unknown. EIP ignores a malformed map or one that flags observed pixels.
+
+   If a dark spot looks wider in the photograph than on this map, check the orange area at 400%. EIP darkens observed neighbors to soften the edge of a gap. The orange area records CoronaHDR's rejection decision. A nearby clipped sensor sample can trigger that decision even when the central sample is below white. Lowering prominence exposure cannot recover missing RGB. See the [detector study](roadmap/long-term/07-27-saturation-footprint.md).
+
+**Open retained weights…** is optional. Choose the original CoronaHDR job’s **result** folder containing `master.fits`, `report.json`, `contributions.fits`, `weight.fits` and per-frame weight files. EIP checks the master digest, frame order, shutter times, masks, counts and summed weights. With matching data, counts and diversity cover the working image. **Effective contributors** is (Σw)² / Σ(w²). **Largest weight share** is the fraction supplied by the strongest frame. The pixel readout also shows the weight sum. These measures describe the concentration of weights. They cannot establish registration accuracy or prove that a feature is real.
+
+**Short exposure share (≤4 ms)** becomes available after weight verification if every frame has a known shutter time. The percentage is the sum of weights from exposures of 1/250 s or shorter divided by the total weight at the selected pixel. Violet means 0% and gold means 100%. This cutoff was chosen for the [Nikon and Canon study](roadmap/long-term/07-26-exposure-support.md). Bright coronal features can also depend on short exposures. Keep the retained job if you need the weight maps later. The saturation map travels with compatible companions.
+
+Check the fastest shutter in the sequence before interpreting a violet map. In the [Canon R5 study](roadmap/long-term/07-28-lunar-radius.md), the shortest lights were 20 ms, so the ≤4 ms share was zero even where those frames contributed. A clean blue channel alone cannot establish the red detail of a clipped prominence. Adjusting the displayed lunar boundary leaves the underlying exposure measurements unchanged.
+
+![Read-only CoronaHDR inspector showing effective contributors at the moving limb](images/coronahdr-inspector.png)
+
+*At this pixel 11 frames supplied five shutter times. Unequal weights reduced the effective count to 3.38. The strongest frame contributed 43.6%.*
+
+### Lunar Limb Protection
+
+1. Open the CoronaHDR companion with its matching master. In **Expert**, turn on the disk overlay and compare the white contour with the blue Moon reference. A missing outer frame can surround a separate lunar gap. When the summary reports this, the initial selection remains **Reference Moon circle** for compatibility. Choose **Observed contour** to follow the newly recovered gap. **Automatic boundary** also uses it when explicitly selected. Keep the solar center and the stack margin unchanged.
+2. Compare the base with one enhancement layer at a time. If a distinct step begins on **observed** pixels outside the gap, open **Lunar Limb Protection** under Preparation. **Transition (native px)** is available in all three modes. Enter **2** and compare with **0** using A/B. Try **2.5** only if a step remains. Double-click the slider to reset. Width ranges from 0 to 2.5, with 0 off. Values up to 0.5 leave the first pixel centre unchanged. **Protect emission** pauses the transition to avoid suppressing detail twice. Turning it off restores the saved width.
+3. Check both sides at **100%**. The fast preview samples a smaller grid and can miss narrow transitions. The width changes composition immediately when calculated layers are available. In manual mode use **Calculate** after changing the boundary or statistical support. Inspect faint rays, bright beads and the original prominence layer separately.
+
+In the [two-camera comparison](hdr-contributions.md#appearance), a 2.5 px transition softened the edge of a Continuous FNRGF and RHEF stack with both layers at 40%. Lowering both to 20% made the arc less visible and reduced fine contrast farther out. Check the original color and texture before choosing a setting.
+
+![Lunar Limb Protection at the maximum trial width](images/lunar-limb-protection.png)
+
+**Repeated rings or one bright edge?** If you see repeated concentric bands with FNRGF set to **Reference-compatible**, compare **Continuous · observed support** at the same opacity. Check the original prominence color and faint structures again. For a single edge that follows the Moon, inspect the CoronaHDR contributions and the observed contour first. [See how the four-master comparison distinguishes these effects](registration-stability.md#identifying-the-concentric-bands).
+
+**A bright collar with Continuous FNRGF** can appear where Multiply starts darkening the corona. Use **Observed contour** for the moving Moon and keep the solar reference fixed. Save **Set A**, isolate FNRGF at 20% opacity and compare **Boundary fade** at 16 and 24 native pixels. Check both sides at 100%. A wider fade reduces nearby ray contrast. Keep the narrower setting if delicate rays disappear.
+
+The control uses **preview pixels** and affects both radial limits. Multiply the desired native width by the preview scale. A working crop up to 1,500 px on its longest side uses 16 and 24 directly. For a 6,000 px working image with a 1,500 px preview, use 4 and 6. An export-only crop keeps the full working size. These [seven-crop checks](roadmap/long-term/07-29-contour-onset.md) used FNRGF alone with uniform opacity. The presets below already shape the onset through radial curves.
+
+**Adaptive limb fade** is optional in **Expert → FNRGF → Continuous · observed support**. Start with **Observed contour** for a moving Moon and a **Boundary fade** equivalent to 24 native pixels. Calculate once, then toggle the checkbox immediately below the width. Compare a faint ray and a prominence on each side at 100%. Toggling reuses the fitted layer even in manual mode. The inner edge can look slightly brighter. An 8-native-pixel fade strengthened some arcs in the Nikon and Canon tests.
+
+The fade uses the brightness of the FNRGF layer and distance to the chosen lunar outline. The solar rings, outer fade, original RGB and prominence selection stay fixed. A fitted or manual ellipse uses that ellipse. Observed contour uses the connected central gap and ignores detached holes. If EIP cannot find that gap, the ordinary fade remains in effect. Reference-compatible mode and zero width bypass the option. Both limb presets clear it.
+
+The setting starts off, including in older projects. PSB and layered TIFF store the effect in FNRGF transparency. Re-edit the fade in EIP. An optional radial opacity mask stays separately editable. This adjustment cannot repair black gaps in the source or repeated bands from other filters.
+
+**For a photographic starting point**, save your current view with **Set A**. Open **Presets** and choose one of the two FNRGF + RHEF looks. In manual mode press **Calculate**. Compare both limbs, a fine ray and a prominence at 100%. **Undo** restores the previous setup in one step.
+
+- **Soft lunar limb** keeps more enhancement near the Sun. Its editable radial masks rise from 30% at 1 solar radius to 100% at 1.2. At 1 radius each layer contributes up to 12% opacity.
+- **Smooth start** is useful when a bright or dark arc follows the yellow solar reference across the moving Moon's outline. Both masks start at zero with a flat slope at 1 radius, reach 40% at 1.05 and 100% at 1.2. That gives 0%, 16% and 40% effective opacity before other masks. Fine texture near the limb gets less enhancement. A real brightness step can become more visible. [See the comparisons and limits](roadmap/long-term/07-18-elliptical-limb.md).
+
+Both presets activate only Continuous FNRGF and Continuous RHEF at 40% each. Other filters keep their settings. Basic switches to Standard so RHEF stays available. Both keep the selected lunar geometry, coverage, emission protection, source crop, background and color settings. For a moving Moon, review **Observed contour** or **Fitted ellipse** in Expert separately. Solar masks stay circular. If a black gap also appears in the source, check the CoronaHDR frame count and [**Inspect limb… → Diagnostics**](#inspect-prominences). Neither preset fills missing observations.
+
+- **Lunar Limb Protection** is set to 2.5 native pixels. **Protect emission** still pauses it.
+- **Radial curves…** shows the two editable opacity curves. Both stay at 100% from 1.2 through 3 solar radii. FNRGF fades to zero by 5.9, just inside its 6-radius cutoff. If you change the cutoff, adjust the last point too.
+- Applying either preset replaces the two opacity curves and bypasses any FNRGF contrast curve while keeping its points. It turns off FNRGF’s separate boundary fade. Other layers’ curves stay intact. [Soft lunar limb measurements](optical-onset.md#soft-lunar-limb-preset).
+
+The transition makes a layer more transparent just outside the lunar-connected region where the filter has no result on observed samples. It affects NRGF, both FNRGF modes, RHEF, MGN and AEL bilateral WOW. A missing neighbour alone causes no fade. A fully supported edge can look identical at every width. A distant cutoff outside the local lunar window also stays unchanged. Existing solar masks, radial contrast and the original RGB stay independent. A soft prominence edge still shows some of the changing corona underneath. A large width can produce a bright collar on Multiply layers or weaken genuine detail. Reduce width or opacity if that happens. Repeated bands farther out in reference FNRGF deserve a comparison with **Continuous**.
+
+The setting travels with projects, recovery and filter presets. Reset Filter Settings clears it. Layered TIFF and PSB store the transition in the filter's transparency channel. Reopen the EIP project to revise it. The radial opacity mask remains editable. When a source crop would discard a measured contour, keep the full boundary or use **Process full image** with an export crop. [Measurements and limitations](lunar-limb-study.md)
+
+#### Checking a remaining limb artifact
+
+Save **Set A** and inspect the same spot at 100% after native processing finishes. Use [Inspect limb…](#inspect-prominences) to follow a feature around the Moon. At 200% or 400%, check it in the rectangular view too. The unwrapped view can repeat pixels on a sloping edge.
+
+| What you see | What to compare |
+| --- | --- |
+| Black gap that follows the moving Moon | Check the original RGB and the CoronaHDR frame count. A pixel with no observation stays dark. A pixel outside the conservative statistics mask can still contain real emission. |
+| Faint concentric band beyond the first few pixels | Toggle RHEF alone. Bright knots entering a solar ring can change the contrast along other rays. Try reducing RHEF opacity and compare the opposite side. Wider bins can move the band. Keep the coverage mask enabled. |
+| Uneven angular texture in Continuous FNRGF | In Expert compare harmonic regularization at 0.010 and 0.100. Check fine rays in both views. The higher value reduced variation between exposure groups in two tests, with little effect on the ring. |
+| Colored outline near a pink structure | Bypass the corona grade separately from the prominence layer. If the outline disappears with grading, check exposure and grade before changing prominence saturation. Lower exposure can darken faint streamers. |
+| Gritty sky or a circular change in texture | Toggle WOW, MGN and RHEF individually. Check the end of each radial curve against a long streamer and nearby sky. A fixed outer fade can remove ray contrast along with grain. |
+
+If a red feature repeats in several short exposures, compare it with **View Original** and check its frame count in [CoronaHDR coverage and motion](#coronahdr-coverage-and-motion). Repetition alone cannot tell you whether it belongs in a filter’s statistics. Keep coverage enabled. A narrow edge touching the black disk can come from the two-pixel display transition. A band farther out that follows a solar circle deserves a separate RHEF comparison.
+
+When comparing with an Hα photograph, check the UTC time, image orientation and solar center. Look for several widely separated features. The brightest part of an arch can shift with height. A match within two degrees can still be several pixels off. A dark patch in either image gives no reason to erase a feature or fill a gap. See the [independent emission study](roadmap/long-term/07-25-independent-emission.md).
+
+[Four-camera comparisons](roadmap/long-term/07-22-photography.md) · [Emission and coverage tests](roadmap/long-term/07-24-emission-confidence.md)
+
 ## Sky samples and background equalization
 
 **Neutral color grade** uses sky samples even with equalization off. Check the sample positions before adjusting coronal color. Avoid streamers, bright stars and the edge of the frame.
 
-**Background Gradient** equalization is optional and off by default. On linear inputs, enable **Equalize background gradient**, choose a coronal exclusion radius and review **Show / edit sky samples**. The radius defaults to 3 disk radii and goes up to 6. The candidate grid defaults to 5 samples per row and goes up to 25. Green squares are sky samples, and the dashed yellow circle excludes the corona and lunar disk. Left-click adds a sample, right-click removes a nearby one, and middle-drag pans while editing. Changing radius or grid density regenerates samples. In manual mode, press Calculate to apply changes.
+**Background Gradient** equalization is optional and off by default. On linear inputs, enable **Equalize background gradient**, choose a coronal exclusion radius and review **Show / edit sky samples**. The radius defaults to 3 disk radii and goes up to 6. The candidate grid defaults to 5 samples per row on the full image and 15 on a crop. You can increase it to 25. Green squares are sky samples, and the dashed yellow circle excludes the corona and lunar disk. Left-click adds a sample, right-click removes a nearby one, and middle-drag pans while editing. Changing radius or grid density regenerates samples. In manual mode, press Calculate to apply changes.
 
 **Background model** selects **Plane (degree 1)**, the default, or **Quadratic (degree 2)** for smooth curvature. Changing the model keeps your sky samples and updates the preview when automatic calculation is enabled. The correction robustly fits each RGB channel (or mono) to native patch medians, requiring at least 6 samples for a plane or 12 for a quadratic surface, distributed over both axes. It subtracts spatial variation only, preserving the fitted mean sky level; it does not make the sky black or subtract a constant colour cast. Original source arrays remain available when disabled. Enhancement, color grading and export use the corrected working input. The model and sample positions are saved in JSON; they are regenerated for a new image. NaNs and explicit missing-data masks remain excluded; finite zeros are measurements. Sky samples containing faint corona can bias either fitted model: inspect and edit them. Method references: [Siril background extraction](https://siril.readthedocs.io/en/stable/processing/background.html) and [Seti Astro ABE](https://github.com/setiastro/setiastrosuitepro/blob/main/src/setiastro/saspro/abe.py).
 
@@ -159,18 +244,28 @@ Use the toolbar above the image to compare edits, save presets and estimate expo
 
 - **Undo** and **Redo** move through up to 60 project edits per open image. Use the platform undo and redo shortcuts or the buttons. A drag counts as one edit. The source crop dialog keeps its own history until you apply a crop. Undoing that crop rebuilds the working canvas from the decoded original.
 - **Set A** stores the current settings. Make changes, then use **Set B**. Click **A** or **B** to recall either complete project state. Each slot belongs to the current source. Zoom and pan stay in place for comparisons on the same canvas. Changing the source crop returns the view to Fit. With automatic calculation disabled, press Calculate after changing a numerical filter.
-- **Presets** saves or loads a portable filter recipe. It includes layer selection, filter parameters, opacities, statistics options and radial curves. The current source, geometry, sample positions, crops and appearance stay with the image. Load a preset through this menu. Use **Open Image / Settings** for complete projects and [Recover…](settings.md#automatic-recovery) for interrupted sessions.
-- **Estimate…** checks the destination folder without writing files. It reports cached filters, expected time, extra image memory and disk space, including temporary PSB channels. It uses recent filter timings from this window where available. With an export crop, it compares both processing modes. The actual export logs a fresh estimate for the chosen mode. [Read the assumptions](performance-scheduling-results.md#estimate-assumptions).
+- **Presets** saves or loads a portable filter recipe. It includes layer selection, filter parameters, opacities, statistics options and radial curves. Saving with **Prominences** active includes Original or Natural and the four sliders. Loading a preset without those settings leaves the prominence controls alone. Source, geometry, sample positions, crops and other appearance settings stay with the image. Load a preset through this menu. Use **Open Image / Settings** for complete projects and [Recover…](settings.md#automatic-recovery) for interrupted sessions.
+- **Estimate…** opens the report directly and checks free space in the source image folder without writing files. It reports cached filters, expected time, extra image memory and disk space, including temporary PSB channels. It uses recent filter timings from this window where available. With an export crop, it compares both processing modes. The actual export logs a fresh estimate for the chosen destination and mode. [Read the assumptions](performance-scheduling-results.md#estimate-assumptions).
 
 ### Radial opacity
 
-Choose **Radial opacity…** and select an enhancement layer. Each of the four ACHF variants has its own curve. A radius of 1 R is the reference solar limb. Drag a point or select it and type a radius and percentage. The dashed guide follows the selected point. **+** and **−** insert and remove points. Keep 2–16 points in increasing order.
+Choose **Radial curves…**, select an enhancement layer and choose **Opacity**. Each of the four ACHF variants has its own curve. A radius of 1 R is the reference solar limb. Drag a point or select it and type a radius and percentage. The dashed guide follows the selected point. **+** and **−** insert and remove points. Keep 2–16 points in increasing order.
 
 ![ACHF ISO 04 radial opacity curve with point 2 at 74.52% near two solar radii](images/radial-opacity.png)
 
 At a global opacity of 10%, the selected point gives about 7.45% opacity before source coverage and rounding. The curve passes through every point without flattening along a continuous rise or fall. It levels off at peaks, valleys and the two ends. Beyond the endpoints the opacity stays constant. New points start on the existing curve. **Show mask** displays the curve alone. White gives full slider strength and black gives zero. NRGF and FNRGF use Multiply, so a steep change can create a brightness ring. Inspect these transitions at native resolution.
 
 Use **Copy** and **Paste** between layers, **Bypass** to retain the curve temporarily or **Uniform** to remove it. **OK** records the edits together. **Cancel** restores the starting curves. Changing the curve reuses the computed filter planes. It leaves noise estimation, normalization, lunar protection and missing pixels unchanged. The PSB stores a separate editable user mask. TIFF layer packages include a corresponding grayscale mask for the Photoshop script.
+
+### Radial contrast
+
+Choose **Radial curves…**, then **NRGF** or **FNRGF** and **Contrast**. Try 70% at 1 R and 100% at 2 R with **Opacity** uniform. Inspect fine rays and brightness at 100% zoom. Both FNRGF modes support contrast. Legacy FNRGF can retain rings and a substantial brightness shift.
+
+![NRGF radial contrast with a 20% point at the limb](images/radial-contrast.png)
+
+The curve scales variations around mid-gray in the encoded layer before Multiply blending. **100%** keeps the original samples. **0%** removes the layer's detail but gray still darkens the image. Use opacity to hide the layer. The two controls act independently and reducing both can still cause strong brightening. Each has its own points, **Bypass** and **Uniform**. **Show mask** displays the selected weights, including while bypassed. The mask is an approximate screen guide. Check very steep transitions on the actual native render with **Show mask** off.
+
+Save the project to edit contrast again. TIFF and PSB include the effect in the filter pixels. The editable mask still represents opacity alone. Undo/Redo, A/B, recovery and presets include both curves. Other filters retain opacity only. See the [image-quality comparisons](radial-quality.md#results-and-recommendation) for the limits of each blend mode.
 
 ### Reset and save
 
@@ -268,7 +363,32 @@ EIP fits red/green and blue/green trends in the sky-subtracted corona between 1.
 
 The PSB contains a hidden **Scaled input preview (16-bit)**, storing the working RGB (including enabled background correction) or mono input divided by its recorded storage scale. Negative values clip in this 16-bit reference; floating working-source and validity files preserve numerical mono input information. This quantized preview is not a recoverable linear master. Use the companion float32 working sources and validity for numerical data. See [presentation and export details](psb-export.md).
 
-**Original prominences and chromosphere** optionally creates a dark image from the originally loaded RGB, before background extraction, filters or color grading. Its independent **Prominences (EV)** exposure runs from 0 to +5 in Basic and Standard modes and −3 to +5 in Expert mode (new-session default 0), relative to the original red limb highlights. Negative values in older recipes remain active, with a notice in Basic or Standard mode until you edit them. Expert **Prominence contrast** runs from 0.5 to 2.0 (default 1.0), adjusting the separate soft highlight curve without changing the mask. Preview the image on black or its mask with the selector below it. In composition view it appears whether PSB presentation is on or off; presented TIFF/JPEG include the selected prominence layer.
+In **Appearance → Prominences**, enable **Active** to restore prominences and the chromosphere as a separate layer from the originally loaded RGB, before background extraction, filters or color grading. Its independent **Exposure (EV)** exposure runs from 0 to +5 in Basic and Standard modes and −3 to +5 in Expert mode (new-session default 0), relative to the original red limb highlights. Negative values in older recipes remain active, with a notice in Basic or Standard mode until you edit them. Expert **Contrast** runs from 0.5 to 2.0 (default 1.0), adjusting the separate soft highlight curve without changing the mask. Preview the image on black or its mask with the selector below it. In composition view it appears whether PSB presentation is on or off; presented TIFF/JPEG include the selected prominence layer.
+
+#### Natural prominences
+
+Open the **Prominences** panel, enable **Active** and choose **Natural**. This changes the highlight curve and compensates for a blue deficit estimated near the limb. **Original** keeps the previous curve. Switching between them leaves all four sliders where you set them.
+
+1. Try **0 EV**, contrast **1** and edge softness **3 px**. If you previously used +3 or +5 EV, return to 0 EV first. At high exposure the new curve can wash out the cores.
+2. Use the same **Saturation** slider for either look. The track samples selected RGB through the current rendering. It estimates the layer color before blending and stays plain if the mask is empty. **65%** gives soft pink highlights. **85%** gives deeper rose edges and more internal separation. Judge against your own corona grade at 100%. The upper end uses the full color of the selected curve.
+3. For paler bright knots and richer rose midtones, try **Fine tones**. Toggle it at 100% in **Inspect limb…** and check the thin rim for noise. The difference is subtle and disappears at zero saturation. It leaves the mask and peak channel unchanged. Original ignores the setting and remembers it for Natural.
+4. Compare **Preview composition**, **Preview prominences on black** and **Preview prominence mask**. A gap without data stays empty. This mode cannot recover clipped detail or add faint emission the red mask missed.
+5. Clear **Active** to bypass the layer and keep your adjustments. **Reset** clears Fine tones and returns to Original, 0 EV, contrast 1, saturation 65%, edge softness 3 px and composition preview. Double-click one slider to reset just that value. Type a number and press Enter for precise edits. **Protect emission** separately changes how the corona filters operate.
+
+The curve uses the loaded RGB before channel alignment, sky correction and color grading. Cropping changes the available reference samples. Review the final crop at native scale. See the [measurements and limitations](prominence-rendering.md).
+
+#### Inspect prominences
+
+Choose **Inspect limb…** and leave the resizable window open while adjusting the panel. **Large**, **Small** and **Thin rim** show candidate regions in native working-image coordinates. These labels describe the selection, not a physical identification. A slot can be empty. Choose its name under **Place in**, click the long strip to set the center, then click inside the crop to refine it. **Auto regions** clears manual selections.
+
+- The narrow overview covers 360° clockwise from image right. Click it to scroll. The larger strip runs along the lunar limb with sky above. Use **Active boundary** for the selected processing geometry. Where available, **Measured gap** follows irregularities in the stack and **Fitted ellipse** follows its smooth fit. If a circular recipe has a measured gap, the inspector initially follows the gap. These choices only move the inspection strip.
+- Set 100%, 200% or 400% for all views together. Check fine structures in the rectangular crops. The unwrapped strip resamples positions and may skip or repeat pixels. If the footer says **reduced corona**, use **Use native corona** to request a 100% main preview. Allow the filter calculation and presentation to finish before judging the final blend.
+- Hold **Corona**, **Original** or **Natural** to compare the same area instantly. Corona shows the composition underneath the layer. The other two use your current slider values. Holding Natural includes Fine tones when checked. Release to return. The main window’s **View Original** instead bypasses processing and pauses inspection.
+- **Diagnostics** shows selection strength in green, the inner edge of its support in cyan and missing or off-canvas pixels in violet. Amber flags positions excluded by the supplied CoronaHDR support mask, including partly occulted pixels when motion information is present. Hatching shows overlap with selected emission. These pixels can still contain genuine RGB. Red indicates a composite channel at the display ceiling. This cannot establish sensor saturation or recover missing detail.
+
+Inspection never changes the rendered photograph or exported masks. Zoom, pins, comparison buttons and the overlay stay out of projects and history. The rendering, [Fine tones](roadmap/long-term/07-19-emission-fidelity.md) and sliders participate in Undo/Redo, A/B, saved projects and recovery. [Study, measurements and limits](roadmap/long-term/07-17-prominence-inspection.md)
+
+#### Original curve example
 
 ![A red prominence on the left lunar limb at 200% zoom beside the Expert prominence controls](images/prominence-support.png)
 
@@ -276,7 +396,7 @@ The PSB contains a hidden **Scaled input preview (16-bit)**, storing the working
 
 The automatic mask selects red excess with soft transitions and an outer fade from 1.3 to 1.5 lunar radii. Its colour score discounts yellow/orange continuum so a warm corona does not become a dark ring when the low-exposure layer is blended. It does not exclude the lunar disk geometrically: observed pixels inside the fitted circle remain available, and original dark lunar signal stays faint. Review it for noise, colour casts and correct geometry; this is an editable presentation selection, not a physical separation of emissions. Monochrome input cannot supply original red prominences. Saturated colour or pixels already removed from the loaded HDR cannot be recovered by lowering exposure.
 
-**Prominence edge softness (px)** adjusts the inward mask feather from 0–20 native image pixels (default 3). Increase it to soften the blend boundary; 0 disables feathering. Large values can make prominences appear fainter, and local feature thickness limits the effective width. It preserves image detail and protects thin chromosphere features without expanding the selection. Use **Preview prominence mask** to inspect it. Preview and exports use the same mask.
+**Edge softness (px)** adjusts the inward mask feather from 0–20 native image pixels (default 3). Increase it to soften the blend boundary; 0 disables feathering. Large values can make prominences appear fainter, and local feature thickness limits the effective width. It preserves image detail and protects thin chromosphere features without expanding the selection. Use **Preview prominence mask** to inspect it. Preview and exports use the same mask.
 
 ## Photoshop layers
 
@@ -290,6 +410,6 @@ Read the stack from the bottom up. The six highlighted filter layers sit between
 
 - RGB is retained for color presentation; filters use float32 luminance (`0.299 R + 0.587 G + 0.114 B`). Nonfinite values and zero-alpha pixels are missing data. Not all source metadata is preserved.
 - Lunar/statistical exclusions differ from missing-data masks. Verify the center, radius and bright-limb exclusions before trusting radial enhancement.
-- **Prominence saturation (%)** softens intense reds; default 65%, with 100% preserving source saturation. Use Prominences (EV) to reduce brightness independently. The mask is unchanged.
+- **Prominences → Saturation (%)** softens intense reds; default 65%, with 100% preserving source saturation. Use the panel’s Exposure (EV) to reduce brightness independently. The mask is unchanged.
 - PSB and final display images use a black backdrop. Filter layers retain transparency. Display products are not linear masters or scientific brightness measurements.
 - Fast preview and native processing can differ because resampling changes noise and local statistics. Full-resolution verification is authoritative; it does not establish astrophysical reality or eliminate filter artifacts.

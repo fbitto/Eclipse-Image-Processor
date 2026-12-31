@@ -83,6 +83,7 @@ class Original:
     thumbnail: np.ndarray
     dtype: np.dtype
     channels: int
+    thumbnail_stride: int = 1
 
     @property
     def canvas(self):

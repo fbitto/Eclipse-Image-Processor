@@ -1,6 +1,8 @@
 # L2 — Profile and optimize NAFE, WOW and remaining bottlenecks
 
-[Long-term plan](README.md) · [Session handoff](../README.md) · Proposed follow-up, no assigned release
+[Long-term plan](README.md) · [Session handoff](../README.md) · In progress, no assigned release
+
+**30 December 2026.** The [first memory analysis](02-memory-analysis.md) covers NAFE followed by guided WOW on a 24 GiB Mac. The [first implementation trial](02-memory-analysis.md#nafe-implementation-trial) shortens NAFE input lifetimes and reuses observed support masks. The v0.7.5 numerical reference and scheduler claims remain the controls. Repeat the measurements on Windows before changing FFT policy. The [WOW Gaussian experiment](02-memory-analysis.md#next-experiments) remains open.
 
 ## Starting point
 

@@ -165,6 +165,12 @@ def larson_sekanina_residual(image, cx, cy, radius, radial_increment=0.,
     if target_valid is not None:
         if np.shape(target_valid) != a.shape:raise ValueError('Larson-Sekanina target validity must match image')
         targets=np.asarray(target_valid,bool) & available & outside
+    # A constant field has zero rotational detail. Interpolation roundoff
+    # would otherwise become full-scale texture when the input span is zero.
+    check_cancelled()
+    np.logical_or(support, targets, out=available)
+    if np.min(a, where=available, initial=np.inf) == np.max(a, where=available, initial=-np.inf):
+        return result
     signal = np.where(support, a, 0)
     weights = support.astype(float)
     half_width = min(nearby_delta, angular_increment, 180-angular_increment)

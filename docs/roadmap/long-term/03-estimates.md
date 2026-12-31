@@ -8,6 +8,10 @@ The Estimate dialog already predicts both crop modes without calculating filters
 
 The [04 cold runs](../04-validation-results.md#full-size-staged-exports) pair the disk allowance with sampled use and report peak claims separately from process RSS. Estimates now include staged filter pairs when sufficient disk is available. Compare partially cached, snapshot-heavy and cropped jobs separately before changing the allowances.
 
+The [L2 filter measurements](02-memory-analysis.md) give isolated cold peaks for two crop sizes on a synthetic 73 MP source and a real FITS reference. Keep NAFE sorting separate from the simultaneous inverse transforms. For guided WOW include the Gaussian workspace even after the row workers finish. Match the retained master, padding, worker count, noise setting and live headroom before comparing estimates. These runs exclude presentation, disk staging and encoding the export files.
+
+For the [revised NAFE implementation](02-memory-analysis.md#nafe-implementation-trial) compare the serial sorting peak with the parallel inverse-transform peak. Use the actual worker count after admission. The difference in live allocation peaks cannot be subtracted directly from a whole-process forecast.
+
 ## Proposed work
 
 1. Pair the prediction shown immediately before a job with its outcome. Separate cold, fully cached and partially cached filter runs. Include both crop modes, grading, prominence masks, source copies, PSB spooling and TIFF packages.

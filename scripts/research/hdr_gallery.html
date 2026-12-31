@@ -1,0 +1,63 @@
+<!doctype html><meta charset="utf-8"><title>L7.14 • Native comparison</title>
+<style>
+body{background:#12171c;color:#e3e7ed;font:15px system-ui;margin:1.6rem;max-width:1280px}
+select,button,input{font:inherit;background:#243440;color:white;padding:5px;border:1px solid #536674}
+nav{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:10px 0}
+#view{max-height:73vh;overflow:auto;background:black}
+#pair{position:relative}img{display:block;width:100%;image-rendering:pixelated}
+#after{position:absolute;inset:0}a{color:#8edcdb}table{border-collapse:collapse}
+td,th{padding:6px;border-bottom:1px solid #43505c;text-align:right}
+small{color:#aabdc8}#compare{flex:1}
+</style>
+<h1>Moving limb • L7.14</h1>
+<p>Native registered crops. Left of the slider is the archived recipe, right is the experiment. Black gaps are missing. No independent white balance or stretch.</p>
+<nav><select id="camera"><option value="A">Nikon • 26 frames</option><option value="J">Canon • 63 frames</option></select>
+<select id="stage"><option value="stack">Continuous + RHEF • 40%</option><option value="master">Linear RGB • asinh</option>
+<option value="base">EIP color base</option><option value="nrgf">NRGF</option><option value="fnrgf">Reference FNRGF</option>
+<option value="continuous">Continuous FNRGF</option><option value="rhef">RHEF</option>
+<option value="fade">EIP transition • 2.5 px</option><option value="light">Transition and both layers at 20%</option>
+<option value="difference">Stack difference • ×10</option></select>
+<select id="candidate"><option value="bounded4">Support-limited 4 px</option><option value="smooth4">Smooth 4 px</option>
+<option value="smooth12">Smooth 12 px</option><option value="archive">Archived HDR</option></select>
+<select id="zoom"><option value="1">1×</option><option value="2">2×</option><option value="4">4×</option></select></nav>
+<nav><button id="left">Before</button><input id="compare" type="range" min="0" max="100" value="50"><button id="right">After</button>
+<select id="maps"><option value="">Show image comparison</option></select></nav>
+<div id="view"><div id="pair"><img id="before" alt="Reference"><img id="after" alt="Experiment"></div></div>
+<p id="note"></p>
+<small>Zoom in CSS pixels, nearest neighbour. Asinh maps 30 × linear RGB divided by the archived 99.99th percentile through asinh, then divides by asinh(30). EIP uses the archived presentation. Single layers use 40%. The transition views compare against the original 40% stack without transition. Difference shows signed RGB change from the original stack at 50% gray. All images are clipped to 8-bit display. No display transforms enter scientific scores.</small>
+<div id="numbers"></div><p id="files"></p>
+<script>
+const [data,labels]=/*DATA*/;
+const el=id=>document.getElementById(id);
+function slide(){el('after').style.clipPath='inset(0 0 0 '+el('compare').value+'%)'}
+function resetMaps(){
+ const items=el('maps');items.length=1;
+ for(const [k,v] of Object.entries(labels)) items.add(new Option(v,k));
+ data[el('camera').value].frames.forEach((v,i)=>items.add(new Option('Share '+i+' • '+(1000*v).toFixed(2)+' ms','frame'+i)));
+}
+function draw(){
+ const k=el('camera').value, path='Audit'+k+'/', mode=el('stage').value, test=el('candidate').value;
+ const map=el('maps').value, diff=mode==='difference', same=['fade','light','difference'].includes(mode);
+ el('pair').style.width=((k==='A'?1024:1030)*el('zoom').value)+'px';
+ el('before').src=path+(map?'maps/'+map:'archive/'+(same?'stack':mode))+'.png';
+ el('after').hidden=!!map;
+ el('after').style.display=map?'none':'block';
+ el('after').src=map?el('before').src:path+test+'/'+(diff&&test==='archive'?'stack':mode)+'.png';
+ el('note').textContent=map?'Black 0 to white 1, clipped. Shares and reliability diagnostics only cover the observed inner 66 px. Transfer uses swept pairs. All detector footprints cover this crop.':diff&&test==='archive'?'Choose an experiment for differences.':'Use Before and After to alternate at a fixed position.';
+ slide();
+ let html='';
+ for(const [name,title,keys] of [['radial','Median effective count by band start in px',[0,1,2,4,8,16,32,64,128]],['angular','Median absolute exchanged green by clockwise sector from right (%)',[0,1,2,3,4,5,6,7]]]){
+ const ref=data[k][name].archive, alt=data[k][name][test];
+ html+='<h3>'+title+'</h3><table>';
+ for(const [label,values] of [['Band or sector',keys],['Archive',ref],[test,alt]])html+='<tr><th>'+label+'</th>'+values.map(v=>'<td>'+v+'</td>').join('')+'</tr>';
+ html+='</table>';
+ }
+ el('numbers').innerHTML=html;
+ el('files').innerHTML=['appearance.csv','scores.csv','bounded-scores.csv','sensitivity.csv','events.csv','radiometry.csv','splits.csv','emission.csv','frames.csv',test+'/layers.csv',test+'/sectors.csv'].map(f=>'<a href="'+path+f+'">'+f+'</a>').join(' · ');
+}
+el('camera').onchange=()=>{resetMaps();draw()};
+for(const k of ['candidate','stage','zoom','maps'])el(k).onchange=draw;
+el('compare').oninput=slide;
+for(const [id,value] of [['left',100],['right',0]])el(id).onclick=()=>{el('compare').value=value;slide()};
+resetMaps();draw();
+</script>

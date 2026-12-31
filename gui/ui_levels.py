@@ -147,5 +147,7 @@ def apply_ui_level(window, *, recalculate=True):
     text=('Basic: disabled '+', '.join(disabled)+'. Numeric settings retained.' if disabled else
           'Basic uses AEL variants; excluded filters are off.' if basic else '')
     window.ui_level_note.setText(text);window.ui_level_note.setVisible(bool(text))
+    for group in window.sidebar_groups:
+        group.refresh_count()
     if changed and recalculate and not getattr(window,'_restoring_settings',False):
         window.dispatch_pipeline_request_if_auto()

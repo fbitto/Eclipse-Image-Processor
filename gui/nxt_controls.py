@@ -12,7 +12,7 @@ from .factories import create_slider_float
 
 
 def build_nxt(w, layout):
-    w.sec_nxt = CollapsibleSection('NOISEXTERMINATOR · EXPERIMENTAL',
+    w.sec_nxt = CollapsibleSection('NoiseXTerminator · Experimental',
                                    has_checkbox=False, is_expanded=False)
     w.sec_nxt.toggle_btn.setToolTip('Run local NoiseXTerminator on linear RGB before filtering, on the enhanced image afterward, or at both stages. Inspect removed signal for lost detail.')
     panel = w.sec_nxt.content_layout

@@ -1,6 +1,6 @@
 # config.py - Global configuration and styling for Eclipse Image Processor
 
-APP_VERSION = "0.7.5"
+APP_VERSION = "0.7.6"
 
 import os
 
@@ -143,7 +143,8 @@ LIGHTROOM_QSS = '''
         border: 1px solid #777777;
     }
 
-    SourceDialog QCheckBox::indicator:checked {
+    SourceDialog QCheckBox::indicator:checked, CoverageDialog QCheckBox::indicator:checked,
+    ProminenceInspector QCheckBox::indicator:checked {
         background-color: #e5a00d;
         border: 1px solid #f5b025;
     }

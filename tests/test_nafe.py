@@ -8,6 +8,7 @@ import tempfile
 from threading import Event, Lock, current_thread, enumerate as threads
 import unittest
 from unittest.mock import patch
+import weakref
 
 import numpy as np
 from scipy.special import ndtr
@@ -125,6 +126,8 @@ class NAFETests(unittest.TestCase):
             mask=self.m.copy();mask[18:23,20:25]=False
             altered=engine.layer(worker,self.a,dict(self.p,statistics_mask=mask),'nafe')
             self.assertEqual(operator.call_count,3)
+            # The cached statistics mask already excludes all invalid observations.
+            self.assertIs(operator.call_args.args[2], operator.call_args.args[1]['statistics_mask'])
         self.assertFalse(altered['alpha'][~self.m].any())
         self.assertTrue(altered['alpha'][self.m & ~mask].any())
         self.assertEqual(layer['mode'],'Overlay')
@@ -170,6 +173,25 @@ class NAFETests(unittest.TestCase):
         self.assertTrue(np.isnan(q[3:,3:]).all())
         a[0,1]=np.nan
         self.assertTrue(np.isnan(nafe(a,samples,.2,n=3,target_valid=np.ones(a.shape,bool))[0][0,1]))
+
+    def test_float_inputs_are_released_before_inverse_fft(self):
+        from core import ael_nafe
+        forward, inverse = ael_nafe.sfft.rfft2, ael_nafe.sfft.irfft2
+        inputs = []
+
+        def capture(x, **kwargs):
+            inputs.append(weakref.ref(x))
+            return forward(x, **kwargs)
+
+        def check_release(spectrum, **kwargs):
+            self.assertIsNone(inputs[-1]())
+            return inverse(spectrum, **kwargs)
+
+        with filter_budget(1), patch.object(ael_nafe.sfft, 'rfft2', capture), \
+                patch.object(ael_nafe.sfft, 'irfft2', check_release):
+            _, info = nafe(self.a, self.m, .04, n=9)
+        self.assertGreater(info['convolutions'], 0)
+        self.assertEqual(len(inputs), info['convolutions'] + 2)
 
     def test_fft_budget_and_cancellation_never_cache_partial_results(self):
         from core import ael_nafe

@@ -4,7 +4,7 @@ from dataclasses import asdict
 import cv2
 import numpy as np
 
-from core.background import equalize_background, minimum_sky_samples, sample_allowed, sample_grid
+from core.background import default_sky_grid, equalize_background, minimum_sky_samples, sample_allowed, sample_grid
 from core.cancellation import cancellation_scope, check_cancelled
 from core.colour import set_luminosity
 from core.diagnostics import log
@@ -52,6 +52,8 @@ def projected_layout(job, crop):
     samples = source_samples(job)
     removed = 0
     if samples is None:
+        if grid == default_sky_grid(not job['previous'].entire):
+            grid = default_sky_grid(not crop.entire)
         points = sample_grid(crop.shape, center, radius, grid)
     else:
         # Up to 5,000 edited points can move on every drag event.
@@ -93,7 +95,7 @@ def prepare_edit(original, crop, detect, job, cancel):
         base = prepare_source(original, crop, center, detect)
         model = base['model']
         limb = project['limb']
-        if limb['mode'] in ('ellipse', 'contour') and not model['fit']:
+        if boundary['mode'] in ('ellipse', 'contour') and not model['fit']:
             raise ValueError('Include the complete measured lunar boundary or choose a circular boundary.')
         if limb['mode'] in ('auto', 'ellipse', 'contour', 'circle'):
             if limb['mode'] != 'circle' and model['fit']:
@@ -115,6 +117,7 @@ def prepare_edit(original, crop, detect, job, cancel):
             IMAGE_MEMORY.track(prepared['full'], prepared['rgb'], prepared['preview'])
         old = job['previous']
         project['geometry'] = {k: str(v) for k, v in zip('xyr', center)}
+        project['controls']['sl_background_grid']['value'] = fit[2]
         project['limb'] = dict(limb, axes=crop.shift(old, limb['axes']), model=model)
         project['background_samples'] = [list(p) for p in prepared['points']]
         project['source_crop'] = asdict(crop)
